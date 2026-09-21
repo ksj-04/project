@@ -2,8 +2,8 @@ import Image from "next/image";
 
 export default function Home() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-red-50 via-white to-zinc-50 px-6 py-10 font-sans">
-      <main className="w-full max-w-3xl rounded-3xl border border-red-100 bg-white p-8 shadow-[0_20px_60px_rgba(153,27,27,0.08)] sm:p-12">
+    <div className="flex min-h-screen items-center justify-center bg-white px-6 py-10 font-sans">
+      <main className="w-full max-w-3xl rounded-3xl border border-red-100 bg-white p-8 shadow-[0_20px_60px_rgba(153,27,27,0.05)] sm:p-12">
         <div className="mb-8 flex items-center justify-between gap-4">
           <Image
             className="h-8 w-auto"
