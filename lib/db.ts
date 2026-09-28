@@ -1,17 +1,36 @@
 import "server-only";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 // Keep a single connection across dev hot-reloads.
 const globalForDb = globalThis as unknown as { __gameDb?: DatabaseSync };
 
+// Resolve a writable location for the SQLite file. Some hosts (serverless /
+// read-only deploys) can't write to the project directory, so fall back to a
+// temp dir. Set GAME_DB_PATH to point at a persistent volume in production.
+function openDatabase(): DatabaseSync {
+  const candidates = [
+    process.env.GAME_DB_PATH,
+    path.join(process.cwd(), "data", "game.db"),
+    path.join(os.tmpdir(), "tangtang-survivors", "game.db"),
+  ].filter((p): p is string => Boolean(p));
+
+  let lastError: unknown;
+  for (const file of candidates) {
+    try {
+      mkdirSync(path.dirname(file), { recursive: true });
+      return new DatabaseSync(file, { enableForeignKeyConstraints: true });
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError ?? new Error("데이터베이스 파일을 열 수 없습니다.");
+}
+
 function createDb(): DatabaseSync {
-  const dir = path.join(process.cwd(), "data");
-  mkdirSync(dir, { recursive: true });
-  const db = new DatabaseSync(path.join(dir, "game.db"), {
-    enableForeignKeyConstraints: true,
-  });
+  const db = openDatabase();
 
   db.exec(`
     PRAGMA journal_mode = WAL;

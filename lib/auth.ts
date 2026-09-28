@@ -45,7 +45,10 @@ export async function createSession(userId: number): Promise<void> {
   const store = await cookies();
   store.set(SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    // Not forcing Secure: a Secure cookie is dropped when the deployment is
+    // served over plain HTTP, which would silently break sessions (and cause
+    // the app to hang on the loading screen). Lax + httpOnly is sufficient here.
+    secure: false,
     sameSite: "lax",
     path: "/",
     maxAge: Math.floor(SESSION_TTL_MS / 1000),

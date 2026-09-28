@@ -10,7 +10,7 @@ import { CurrencyChip } from "./_components/ui";
 import { getCharacter, equippedItems, type ClientProfile } from "@/lib/game/meta";
 import { readJson } from "@/lib/api";
 
-type View = "loading" | "app" | "game";
+type View = "loading" | "app" | "game" | "error";
 type Tab = "stage" | "character" | "shop" | "ranking";
 
 interface GameUser {
@@ -34,6 +34,7 @@ export default function Home() {
   const [tab, setTab] = useState<Tab>("stage");
   const [rankKey, setRankKey] = useState(0);
   const [gameStage, setGameStage] = useState(0);
+  const [bootError, setBootError] = useState("");
 
   const loadProfile = useCallback(async () => {
     try {
@@ -46,6 +47,8 @@ export default function Home() {
   }, []);
 
   const boot = useCallback(async () => {
+    setView("loading");
+    setBootError("");
     try {
       // Try existing session; otherwise auto-create a guest (no login screen).
       let res = await fetch("/api/auth/me", { cache: "no-store" });
@@ -53,16 +56,26 @@ export default function Home() {
       if (!data.user) {
         res = await fetch("/api/auth/guest", { method: "POST" });
         data = await readJson(res);
+        if (!res.ok) {
+          throw new Error(typeof data.error === "string" ? data.error : "게스트 시작에 실패했습니다.");
+        }
       }
-      if (data.user) {
-        setUser(data.user as GameUser);
-        await loadProfile();
-        setView("app");
+      if (!data.user) throw new Error("세션을 만들 수 없습니다. 쿠키가 차단되어 있는지 확인해 주세요.");
+      setUser(data.user as GameUser);
+
+      // Profile must load, or the app would otherwise hang on the loading screen.
+      const pres = await fetch("/api/profile", { cache: "no-store" });
+      const pdata = await readJson(pres);
+      if (!pres.ok || !pdata.profile) {
+        throw new Error(typeof pdata.error === "string" ? pdata.error : "프로필을 불러오지 못했습니다.");
       }
-    } catch {
-      /* stay on loading; user can refresh */
+      setProfile(pdata.profile as ClientProfile);
+      setView("app");
+    } catch (e) {
+      setBootError(e instanceof Error ? e.message : "서버에 연결하지 못했습니다.");
+      setView("error");
     }
-  }, [loadProfile]);
+  }, []);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -93,6 +106,26 @@ export default function Home() {
         onExit={exitGame}
         onReward={(p) => setProfile(p)}
       />
+    );
+  }
+
+  if (view === "error") {
+    return (
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-[#070b16] px-6 text-center text-slate-300">
+        <div className="text-2xl font-black text-white">
+          <span className="text-sky-400">탕탕</span> 서바이버즈
+        </div>
+        <p className="max-w-sm text-sm font-bold text-rose-300">{bootError}</p>
+        <button
+          onClick={() => void boot()}
+          className="rounded-full bg-sky-500 px-7 py-3 font-black text-white transition-all hover:bg-sky-400 active:scale-95"
+        >
+          다시 시도
+        </button>
+        <p className="max-w-sm text-xs text-slate-500">
+          문제가 계속되면 개발 서버(npm run dev)가 하나만 실행 중인지, 서버에 데이터 저장 권한이 있는지 확인해 주세요.
+        </p>
+      </div>
     );
   }
 
