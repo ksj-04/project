@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { readJson } from "@/lib/api";
 
 interface Entry {
   rank: number;
@@ -28,10 +29,10 @@ export default function Leaderboard({ refreshKey }: { refreshKey: number }) {
     setState("loading");
     try {
       const res = await fetch("/api/scores", { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "불러오기 실패");
-      setEntries(data.leaderboard);
-      setMe(data.me);
+      const data = await readJson(res);
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "불러오기 실패");
+      setEntries((data.leaderboard as Entry[]) ?? []);
+      setMe((data.me as Me) ?? null);
       setState("ok");
     } catch {
       setState("error");

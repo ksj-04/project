@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { postJson } from "@/lib/api";
 
 export interface AuthedUser {
   username: string;
@@ -27,13 +28,7 @@ export default function AuthPanel({ onAuth }: { onAuth: (user: AuthedUser) => vo
         mode === "login"
           ? { username, password }
           : { username, displayName, password };
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "요청에 실패했습니다.");
+      const data = await postJson<{ user: AuthedUser }>(url, body);
       onAuth(data.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : "오류가 발생했습니다.");

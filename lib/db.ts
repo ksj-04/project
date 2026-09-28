@@ -54,6 +54,25 @@ function createDb(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
   `);
 
+  // --- migrations: add profile columns to users if missing ---
+  const cols = new Set(
+    db
+      .prepare("PRAGMA table_info(users)")
+      .all<{ name: string }>()
+      .map((c) => c.name)
+  );
+  const addColumn = (name: string, ddl: string) => {
+    if (!cols.has(name)) db.exec(`ALTER TABLE users ADD COLUMN ${ddl}`);
+  };
+  addColumn("gold", "gold INTEGER NOT NULL DEFAULT 0");
+  addColumn("diamond", "diamond INTEGER NOT NULL DEFAULT 0");
+  addColumn("characters", `characters TEXT NOT NULL DEFAULT '["rookie"]'`);
+  addColumn("equipment", `equipment TEXT NOT NULL DEFAULT '[]'`);
+  addColumn("loadout", `loadout TEXT NOT NULL DEFAULT '{}'`);
+  addColumn("selected_char", `selected_char TEXT NOT NULL DEFAULT 'rookie'`);
+  addColumn("cleared_stage", "cleared_stage INTEGER NOT NULL DEFAULT 0");
+  addColumn("is_admin", "is_admin INTEGER NOT NULL DEFAULT 0");
+
   return db;
 }
 

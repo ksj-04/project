@@ -16,34 +16,42 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "아이디와 비밀번호를 입력해 주세요." }, { status: 400 });
   }
 
-  const user = getDb()
-    .prepare(
-      "SELECT id, username, display_name, pw_hash, best_score, best_stage FROM users WHERE username_ci = ?"
-    )
-    .get<{
-      id: number;
-      username: string;
-      display_name: string;
-      pw_hash: string;
-      best_score: number;
-      best_stage: number;
-    }>(username.toLowerCase());
+  try {
+    const user = getDb()
+      .prepare(
+        "SELECT id, username, display_name, pw_hash, best_score, best_stage FROM users WHERE username_ci = ?"
+      )
+      .get<{
+        id: number;
+        username: string;
+        display_name: string;
+        pw_hash: string;
+        best_score: number;
+        best_stage: number;
+      }>(username.toLowerCase());
 
-  if (!user || !verifyPassword(password, user.pw_hash)) {
+    if (!user || !verifyPassword(password, user.pw_hash)) {
+      return NextResponse.json(
+        { error: "아이디 또는 비밀번호가 올바르지 않습니다." },
+        { status: 401 }
+      );
+    }
+
+    await createSession(user.id);
+
+    return NextResponse.json({
+      user: {
+        username: user.username,
+        displayName: user.display_name,
+        bestScore: user.best_score,
+        bestStage: user.best_stage,
+      },
+    });
+  } catch (e) {
+    console.error("login failed:", e);
     return NextResponse.json(
-      { error: "아이디 또는 비밀번호가 올바르지 않습니다." },
-      { status: 401 }
+      { error: "서버 오류로 로그인에 실패했습니다. 잠시 후 다시 시도해 주세요." },
+      { status: 500 }
     );
   }
-
-  await createSession(user.id);
-
-  return NextResponse.json({
-    user: {
-      username: user.username,
-      displayName: user.display_name,
-      bestScore: user.best_score,
-      bestStage: user.best_stage,
-    },
-  });
 }
