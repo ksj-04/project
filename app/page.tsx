@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import AuthPanel, { type AuthedUser } from "./_components/AuthPanel";
 import Leaderboard from "./_components/Leaderboard";
 import GameClient from "./_components/GameClient";
 import StageSelect from "./_components/StageSelect";
@@ -11,8 +10,15 @@ import { CurrencyChip } from "./_components/ui";
 import { getCharacter, equippedItems, type ClientProfile } from "@/lib/game/meta";
 import { readJson } from "@/lib/api";
 
-type View = "loading" | "auth" | "app" | "game";
+type View = "loading" | "app" | "game";
 type Tab = "stage" | "character" | "shop" | "ranking";
+
+interface GameUser {
+  username: string;
+  displayName: string;
+  bestScore: number;
+  bestStage: number;
+}
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "stage", label: "스테이지", icon: "🗺️" },
@@ -23,7 +29,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
 
 export default function Home() {
   const [view, setView] = useState<View>("loading");
-  const [user, setUser] = useState<AuthedUser | null>(null);
+  const [user, setUser] = useState<GameUser | null>(null);
   const [profile, setProfile] = useState<ClientProfile | null>(null);
   const [tab, setTab] = useState<Tab>("stage");
   const [rankKey, setRankKey] = useState(0);
@@ -41,18 +47,20 @@ export default function Home() {
 
   const boot = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/me", { cache: "no-store" });
-      const data = await readJson(res);
+      // Try existing session; otherwise auto-create a guest (no login screen).
+      let res = await fetch("/api/auth/me", { cache: "no-store" });
+      let data = await readJson(res);
+      if (!data.user) {
+        res = await fetch("/api/auth/guest", { method: "POST" });
+        data = await readJson(res);
+      }
       if (data.user) {
-        setUser(data.user as AuthedUser);
+        setUser(data.user as GameUser);
         await loadProfile();
         setView("app");
-      } else {
-        setUser(null);
-        setView("auth");
       }
     } catch {
-      setView("auth");
+      /* stay on loading; user can refresh */
     }
   }, [loadProfile]);
 
@@ -60,20 +68,6 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void boot();
   }, [boot]);
-
-  const handleAuth = async (u: AuthedUser) => {
-    setUser(u);
-    await loadProfile();
-    setView("app");
-    setRankKey((k) => k + 1);
-  };
-
-  const logout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
-    setUser(null);
-    setProfile(null);
-    setView("auth");
-  };
 
   const startGame = (stageIndex: number) => {
     setGameStage(stageIndex);
@@ -102,38 +96,13 @@ export default function Home() {
     );
   }
 
-  // ----- auth view -----
-  if (view === "auth") {
-    return (
-      <div className="min-h-[100dvh] w-full bg-gradient-to-b from-[#0b1020] via-[#0d1228] to-[#050710] text-white">
-        <div className="mx-auto grid min-h-[100dvh] max-w-6xl items-center gap-10 px-5 py-8 sm:px-8 lg:grid-cols-2">
-          <div>
-            <h1 className="text-3xl font-black tracking-tight sm:text-5xl">
-              <span className="text-sky-400">탕탕</span> 서바이버즈
-            </h1>
-            <p className="mt-3 max-w-md leading-7 text-slate-300">
-              몰려오는 적을 쓸어담는 로그라이크 액션. 캐릭터를 모으고, 장비를 뽑고, 스테이지를
-              정복해 랭킹에 이름을 올리세요.
-            </p>
-            <ul className="mt-6 flex flex-col gap-2 text-sm text-slate-300">
-              <li>🦸 10종 캐릭터와 등급별 장비 뽑기</li>
-              <li>🗺️ 12개 스테이지 · 클리어 보상</li>
-              <li>🎲 레벨업 무작위 강화</li>
-              <li>🏆 회원 전용 실시간 랭킹</li>
-            </ul>
-          </div>
-          <div className="flex justify-center lg:justify-end">
-            <AuthPanel onAuth={handleAuth} />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   if (view === "loading" || !profile || !user) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[#070b16] text-slate-400">
-        불러오는 중...
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-3 bg-[#070b16] text-slate-400">
+        <div className="text-2xl font-black text-white">
+          <span className="text-sky-400">탕탕</span> 서바이버즈
+        </div>
+        <div className="text-sm">불러오는 중...</div>
       </div>
     );
   }
@@ -145,24 +114,15 @@ export default function Home() {
       <header className="flex items-center justify-between gap-2 border-b border-white/5 px-4 py-3">
         <div className="flex items-center gap-2">
           <span className="text-lg font-black">
-            <span className="text-sky-400">탕탕</span>
+            <span className="text-sky-400">탕탕</span> 서바이버즈
           </span>
           {profile.isAdmin && (
-            <span className="rounded-md bg-rose-500 px-2 py-0.5 text-[10px] font-black text-white">
-              관리자
-            </span>
+            <span className="rounded-md bg-rose-500 px-2 py-0.5 text-[10px] font-black text-white">관리자</span>
           )}
         </div>
         <div className="flex items-center gap-2">
           <CurrencyChip kind="gold" amount={profile.gold} />
           <CurrencyChip kind="diamond" amount={profile.diamond} />
-          <button
-            onClick={logout}
-            className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-bold text-slate-300 hover:bg-white/20"
-            title={`${user.displayName} 로그아웃`}
-          >
-            나가기
-          </button>
         </div>
       </header>
 
