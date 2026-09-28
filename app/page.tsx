@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 
 const backgrounds = [
   { name: "흰색", className: "bg-white", swatch: "bg-white border-gray-300" },
@@ -81,9 +82,13 @@ export default function Home() {
       </div>
 
       <main className="w-full max-w-3xl rounded-3xl border border-gray-100 bg-white p-8 shadow-[0_20px_60px_rgba(0,0,0,0.06)] sm:p-12">
-        <span className={`inline-block rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-bold tracking-[0.2em] ${textColor.main}`}>
+        <Link
+          href="/signup"
+          title="회원가입"
+          className={`inline-block rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-bold tracking-[0.2em] transition-all hover:border-gray-400 hover:bg-gray-100 ${textColor.main}`}
+        >
           DONGYANG MIRAE UNIVERSITY
-        </span>
+        </Link>
 
         <h1 className={`mt-6 text-4xl font-black leading-tight tracking-tight sm:text-5xl ${textColor.main}`}>
           동양미래대학교
