@@ -15,7 +15,7 @@ function createDb(): DatabaseSync {
 
   db.exec(`
     PRAGMA journal_mode = WAL;
-    PRAGMA busy_timeout = 5000;
+    PRAGMA busy_timeout = 8000;
 
     CREATE TABLE IF NOT EXISTS users (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,4 +83,15 @@ export function getDb(): DatabaseSync {
     globalForDb.__gameDb = createDb();
   }
   return globalForDb.__gameDb;
+}
+
+/**
+ * True when an error is SQLite's "database is locked/busy". This almost always
+ * means more than one server process is using data/game.db at once (e.g. two
+ * `npm run dev` instances or a leftover zombie process). The fix is to run a
+ * single server, not a code change.
+ */
+export function isLockedError(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message.toLowerCase() : String(e).toLowerCase();
+  return msg.includes("locked") || msg.includes("busy");
 }

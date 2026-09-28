@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getDb, isLockedError } from "@/lib/db";
 import { createSession, normalizeUsername, verifyPassword } from "@/lib/auth";
 
 export async function POST(request: Request) {
@@ -49,6 +49,12 @@ export async function POST(request: Request) {
     });
   } catch (e) {
     console.error("login failed:", e);
+    if (isLockedError(e)) {
+      return NextResponse.json(
+        { error: "데이터베이스가 잠겨 있습니다. 개발 서버(npm run dev)를 하나만 실행하고 있는지 확인해 주세요. 중복 실행된 창을 모두 종료한 뒤 다시 시도하세요." },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { error: "서버 오류로 로그인에 실패했습니다. 잠시 후 다시 시도해 주세요." },
       { status: 500 }
