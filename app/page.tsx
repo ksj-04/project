@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import Image from "next/image";
 
 const backgrounds = [
   { name: "흰색", className: "bg-white", swatch: "bg-white border-gray-300" },
@@ -53,88 +52,87 @@ function ColorPicker<T extends Option>({
   );
 }
 
+const highlights = [
+  { title: "서울 구로구 캠퍼스", text: "서울 구로구에 자리해 지하철 1호선 구일역에서 가깝고 통학하기 편리합니다." },
+  { title: "실무 중심 교육", text: "산업 현장에서 바로 쓰는 기술을 익히는 전문대학으로, 실습과 프로젝트 수업을 중시합니다." },
+  { title: "공학 계열의 전통", text: "1965년 개교 이후 오랫동안 공학 분야 기술 인재를 길러 왔습니다." },
+];
+
+const fields = [
+  "기계 · 로봇",
+  "전기 · 전자",
+  "컴퓨터 · 소프트웨어",
+  "화공 · 생명",
+  "건축 · 디자인",
+  "경영 · 사회",
+];
+
 export default function Home() {
   const [background, setBackground] = useState(backgrounds[0]);
   const [textColor, setTextColor] = useState(textColors[1]);
 
   return (
     <div
-      className={`flex min-h-screen flex-1 flex-col items-center justify-center gap-6 px-6 py-10 font-sans transition-colors duration-300 ${background.className}`}
+      className={`flex min-h-screen flex-1 flex-col items-center gap-6 px-6 py-10 font-sans transition-colors duration-300 ${background.className}`}
     >
       <div className="flex flex-col items-center gap-3">
-        <ColorPicker
-          label="배경색"
-          options={backgrounds}
-          selected={background}
-          onSelect={setBackground}
-        />
-        <ColorPicker
-          label="글자색"
-          options={textColors}
-          selected={textColor}
-          onSelect={setTextColor}
-        />
+        <ColorPicker label="배경색" options={backgrounds} selected={background} onSelect={setBackground} />
+        <ColorPicker label="글자색" options={textColors} selected={textColor} onSelect={setTextColor} />
       </div>
 
-      <main className="w-full max-w-3xl rounded-3xl border border-red-100 bg-white p-8 shadow-[0_20px_60px_rgba(153,27,27,0.05)] sm:p-12">
-        <div className="mb-8 flex items-center justify-between gap-4">
-          <Image
-            className="h-8 w-auto"
-            src="/next.svg"
-            alt="Next.js logo"
-            width={100}
-            height={20}
-            priority
-          />
-          <span className={`rounded-full border border-red-200 bg-red-50 px-3 py-1 text-xs font-bold uppercase tracking-[0.2em] ${textColor.main}`}>
-            Starter
-          </span>
-        </div>
+      <main className="w-full max-w-3xl rounded-3xl border border-gray-100 bg-white p-8 shadow-[0_20px_60px_rgba(0,0,0,0.06)] sm:p-12">
+        <span className={`inline-block rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-bold tracking-[0.2em] ${textColor.main}`}>
+          DONGYANG MIRAE UNIVERSITY
+        </span>
 
-        <div className="space-y-6">
-          <h1 className={`max-w-xl text-3xl font-black leading-tight tracking-tight ${textColor.main} sm:text-4xl`}>
-            To get started, edit the{" "}
-            <code className={`rounded-md bg-red-50 px-2 py-1 font-mono text-[0.9em] ${textColor.strong} ring-1 ring-red-200`}>
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
+        <h1 className={`mt-6 text-4xl font-black leading-tight tracking-tight sm:text-5xl ${textColor.main}`}>
+          동양미래대학교
+        </h1>
+        <p className={`mt-4 text-base font-bold leading-8 sm:text-lg ${textColor.main}`}>
+          서울 구로구에 있는 실무 중심의 전문대학입니다. 공학을 중심으로 여러 분야에서
+          현장에 강한 인재를 길러 냅니다.
+        </p>
 
-          <p className={`max-w-2xl text-base font-bold leading-8 ${textColor.main} sm:text-lg`}>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className={`font-black ${textColor.strong} underline ${textColor.decoration} underline-offset-4`}
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className={`font-black ${textColor.strong} underline ${textColor.decoration} underline-offset-4`}
-            >
-              Learning
-            </a>{" "}
-            center.
+        <section className="mt-10 grid gap-4 sm:grid-cols-3">
+          {highlights.map((item) => (
+            <div key={item.title} className="rounded-2xl border border-gray-100 bg-gray-50 p-5">
+              <h2 className={`text-lg font-black ${textColor.strong}`}>{item.title}</h2>
+              <p className={`mt-2 text-sm leading-6 ${textColor.main}`}>{item.text}</p>
+            </div>
+          ))}
+        </section>
+
+        <section className="mt-10">
+          <h2 className={`text-2xl font-black ${textColor.strong}`}>주요 계열</h2>
+          <ul className="mt-4 flex flex-wrap gap-2">
+            {fields.map((field) => (
+              <li
+                key={field}
+                className={`rounded-full border border-gray-200 px-4 py-2 text-sm font-bold ${textColor.main}`}
+              >
+                {field}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="mt-10">
+          <h2 className={`text-2xl font-black ${textColor.strong}`}>오시는 길</h2>
+          <p className={`mt-3 leading-7 ${textColor.main}`}>
+            서울특별시 구로구 경인로 445
+            <br />
+            지하철 1호선 구일역에서 걸어서 갈 수 있습니다.
           </p>
-        </div>
+        </section>
 
         <div className="mt-10 flex flex-col gap-4 sm:flex-row">
           <a
-            className="flex h-12 items-center justify-center rounded-full bg-red-600 px-6 text-sm font-bold text-white transition-all hover:bg-red-700"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
+            className="flex h-12 items-center justify-center rounded-full bg-gray-900 px-6 text-sm font-bold text-white transition-all hover:bg-gray-700"
+            href="https://www.dongyang.ac.kr"
             target="_blank"
             rel="noopener noreferrer"
           >
-            Deploy Now
-          </a>
-          <a
-            className={`flex h-12 items-center justify-center rounded-full border border-red-200 bg-white px-6 text-sm font-bold ${textColor.strong} transition-all hover:border-red-300 hover:bg-red-50`}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
+            공식 홈페이지 바로가기
           </a>
         </div>
       </main>
