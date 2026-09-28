@@ -1,0 +1,49 @@
+import { NextResponse } from "next/server";
+import { getDb } from "@/lib/db";
+import { createSession, normalizeUsername, verifyPassword } from "@/lib/auth";
+
+export async function POST(request: Request) {
+  let body: { username?: string; password?: string };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "잘못된 요청입니다." }, { status: 400 });
+  }
+
+  const username = normalizeUsername(body.username ?? "");
+  const password = body.password ?? "";
+  if (!username || !password) {
+    return NextResponse.json({ error: "아이디와 비밀번호를 입력해 주세요." }, { status: 400 });
+  }
+
+  const user = getDb()
+    .prepare(
+      "SELECT id, username, display_name, pw_hash, best_score, best_stage FROM users WHERE username_ci = ?"
+    )
+    .get<{
+      id: number;
+      username: string;
+      display_name: string;
+      pw_hash: string;
+      best_score: number;
+      best_stage: number;
+    }>(username.toLowerCase());
+
+  if (!user || !verifyPassword(password, user.pw_hash)) {
+    return NextResponse.json(
+      { error: "아이디 또는 비밀번호가 올바르지 않습니다." },
+      { status: 401 }
+    );
+  }
+
+  await createSession(user.id);
+
+  return NextResponse.json({
+    user: {
+      username: user.username,
+      displayName: user.display_name,
+      bestScore: user.best_score,
+      bestStage: user.best_stage,
+    },
+  });
+}

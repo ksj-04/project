@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "동양미래대학교 소개",
-  description: "서울 구로구에 있는 실무 중심 전문대학, 동양미래대학교를 소개합니다.",
+  title: "탕탕 서바이버즈",
+  description: "몰려오는 적을 처치하는 로그라이크 생존 액션 게임",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
