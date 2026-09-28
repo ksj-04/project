@@ -34,7 +34,9 @@ export async function postJson<T = Record<string, unknown>>(
       body: JSON.stringify(body),
     });
   } catch {
-    throw new Error("서버에 연결할 수 없습니다. 네트워크를 확인해 주세요.");
+    throw new Error(
+      "서버에 연결할 수 없습니다. 개발 서버(npm run dev)가 실행 중인지 확인하고 페이지를 새로고침해 주세요."
+    );
   }
   const data = await readJson(res);
   if (!res.ok) {
