@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "탕탕 서바이버즈",
+  title: "서바이벌 게임",
   description: "몰려오는 적을 처치하는 로그라이크 생존 액션 게임",
 };
 

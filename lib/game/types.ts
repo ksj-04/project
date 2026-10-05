@@ -45,6 +45,7 @@ export interface Bullet {
   hitSet: Set<number>;
   homing: number; // turn rate for missiles, 0 = none
   slow: number; // frost slow factor applied on hit (0 = none)
+  knockback: number; // impulse (px/ms) pushed into the enemy on hit
   trail: boolean;
 }
 

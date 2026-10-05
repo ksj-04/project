@@ -36,6 +36,7 @@ export interface WeaponConfig {
   homing: number;
   slow: number; // 0..1 slow strength, duration handled in engine
   aoe: number; // explosion radius on hit (0 = none)
+  knockback: number; // base knockback impulse applied to enemies on hit
   color: string;
 }
 
@@ -56,6 +57,7 @@ export function weaponConfig(id: WeaponId, level: number): WeaponConfig {
         homing: 0,
         slow: 0,
         aoe: 0,
+        knockback: 0.3 + L * 0.02,
         color: "#fde047",
       };
     case "shotgun":
@@ -72,6 +74,7 @@ export function weaponConfig(id: WeaponId, level: number): WeaponConfig {
         homing: 0,
         slow: 0,
         aoe: 0,
+        knockback: 0.5,
         color: "#fb923c",
       };
     case "smg":
@@ -88,6 +91,7 @@ export function weaponConfig(id: WeaponId, level: number): WeaponConfig {
         homing: 0,
         slow: 0,
         aoe: 0,
+        knockback: 0.1,
         color: "#a5f3fc",
       };
     case "laser":
@@ -104,6 +108,7 @@ export function weaponConfig(id: WeaponId, level: number): WeaponConfig {
         homing: 0,
         slow: 0,
         aoe: 0,
+        knockback: 0.16,
         color: "#f472b6",
       };
     case "orbit":
@@ -120,6 +125,7 @@ export function weaponConfig(id: WeaponId, level: number): WeaponConfig {
         homing: 0,
         slow: 0,
         aoe: 0,
+        knockback: 0.24,
         color: "#c4b5fd",
       };
     case "missile":
@@ -136,6 +142,7 @@ export function weaponConfig(id: WeaponId, level: number): WeaponConfig {
         homing: 0.006 + L * 0.0006,
         slow: 0,
         aoe: 46 + L * 5,
+        knockback: 0.6,
         color: "#fca5a5",
       };
     case "frost":
@@ -152,6 +159,7 @@ export function weaponConfig(id: WeaponId, level: number): WeaponConfig {
         homing: 0,
         slow: 0.5,
         aoe: 0,
+        knockback: 0.22,
         color: "#7dd3fc",
       };
   }
