@@ -19,8 +19,8 @@ export interface CharacterData {
 }
 
 export const CHARACTERS: CharacterData[] = [
-  { id: "gorilla", name: "고릴라", icon: "🦍", desc: "두들기기 특화 맹수 탱커", grade: "common", color: 0x34323b, unlockCost: 0, startWeapon: "melee", stats: { maxHp: 160, moveSpeed: 7.2, damageMult: 1.1, fireRateMult: 1 },
-    abilityName: "대지 강타", ability: "주먹으로 주변을 후려치고, 점프 후 착지하면 쿵! 광역 넉백 + 적 기절. 체력이 가장 높은 든든한 탱커." },
+  { id: "muscle", name: "몸짱", icon: "💪", desc: "근육질 상남자 근접 탱커", grade: "common", color: 0x7a3b2a, unlockCost: 0, startWeapon: "melee", stats: { maxHp: 160, moveSpeed: 7.2, damageMult: 1.1, fireRateMult: 1 },
+    abilityName: "대지 강타", ability: "맨주먹으로 주변을 후려치고, 점프 후 착지하면 쿵! 광역 넉백 + 적 기절. 체력이 가장 높은 든든한 탱커." },
   { id: "ski", name: "스키 해골", icon: "🎿", desc: "스피드/미끄러지기 특화", grade: "common", color: 0xdfe7ef, unlockCost: 120, startWeapon: "bolt", stats: { maxHp: 80, moveSpeed: 11, damageMult: 0.95, fireRateMult: 1.2 },
     abilityName: "얼음 자취", ability: "스키로 전장을 가로지르며 이동 거리에 비례해 뒤쪽에 눈보라와 얼음 가시를 뿌리는 기동형." },
   { id: "gun", name: "총잡이", icon: "🤠", desc: "투사체 연사 특화", grade: "common", color: 0x8a5a33, unlockCost: 150, startWeapon: "spread", stats: { maxHp: 90, moveSpeed: 8, damageMult: 1, fireRateMult: 1.3 },
@@ -29,7 +29,7 @@ export const CHARACTERS: CharacterData[] = [
     abilityName: "궤도 폭격", ability: "레이저 총과 중력장으로 적을 끌어모으고 무작위 궤도 폭격을 요청해 난장판을 만든다." },
   { id: "calcium", name: "칼슘", icon: "💀", desc: "스케이트보드 아크로바틱", grade: "rare", color: 0xe8e2cf, unlockCost: 240, startWeapon: "spread", stats: { maxHp: 85, moveSpeed: 9.5, damageMult: 1.05, fireRateMult: 1.15 },
     abilityName: "트릭 폭발", ability: "스케이트보드 트릭을 성공하면 주변에 불꽃·뼈다귀 파편을 흩뿌려 폭발을 일으키는 힙한 해골." },
-  { id: "chad", name: "메가채드", icon: "💪", desc: "보디빌딩/오라 특화", grade: "rare", color: 0xe0a86a, unlockCost: 260, startWeapon: "orbit", stats: { maxHp: 130, moveSpeed: 7.6, damageMult: 1.1, fireRateMult: 0.95 },
+  { id: "chad", name: "메가채드", icon: "🏋️", desc: "보디빌딩/오라 특화", grade: "rare", color: 0xe0a86a, unlockCost: 260, startWeapon: "orbit", stats: { maxHp: 130, moveSpeed: 7.6, damageMult: 1.1, fireRateMult: 0.95 },
     abilityName: "플렉스 오라", ability: "근육을 과시하는 상남자. 플렉스할 때마다 주변에 충격파 오라와 넉백 버프를 발산한다." },
   { id: "bush", name: "수풀", icon: "🌳", desc: "은신/관통 사격 특화", grade: "rare", color: 0x3f7a39, unlockCost: 280, startWeapon: "laser", stats: { maxHp: 90, moveSpeed: 7.8, damageMult: 1.25, fireRateMult: 1 },
     abilityName: "위장 저격", ability: "제자리에 가만히 있으면 은신. 장총으로 적들을 한 번에 꿰뚫는 치명적인 위장 사격." },

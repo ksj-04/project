@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Game3D from "./_components/Game3D";
+import MenuBackground from "./_components/MenuBackground";
 import { CHARACTERS, META_UPGRADES, STAGES, getCharacter, metaCost, buildEngineOptions, type Grade, type StageData } from "@/lib/game/content3d";
 import { loadSave, unlockCharacter, selectCharacter, buyMeta, resetMeta, setSensitivity, clearStage, type SaveData } from "@/lib/game/save3d";
 
@@ -41,6 +42,12 @@ export default function Home() {
 
   return (
     <main className="relative flex min-h-[100dvh] w-full flex-col items-center overflow-y-auto bg-gradient-to-b from-[#0b1020] to-[#05070f] px-4 py-8 text-white">
+      {screen === "menu" && (
+        <>
+          <MenuBackground />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/35 via-black/55 to-black/85" />
+        </>
+      )}
       <div className="pointer-events-none absolute inset-0 opacity-40 [background:radial-gradient(circle_at_50%_25%,rgba(56,189,248,0.22),transparent_60%)]" />
 
       {/* 상단 바 */}
@@ -53,14 +60,14 @@ export default function Home() {
       {screen === "menu" && (
         <div className="relative z-10 mt-6 flex w-full max-w-md flex-col items-center">
           {/* 타이틀 */}
-          <div className="mb-6 select-none text-center">
+          <div className="mb-6 mt-4 select-none text-center">
             <h1
-              className="text-5xl font-black leading-none tracking-tight sm:text-6xl"
-              style={{ backgroundImage: "linear-gradient(180deg,#ffe98a 0%,#ffb020 48%,#ff6a1a 100%)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent", WebkitTextStroke: "2px #2a1400", filter: "drop-shadow(0 4px 0 rgba(0,0,0,0.5))" }}
+              className="text-6xl font-black leading-none tracking-tight sm:text-7xl"
+              style={{ backgroundImage: "linear-gradient(180deg,#ffe25a 0%,#ff8c1a 45%,#ff3b1a 78%,#c81414 100%)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent", WebkitTextStroke: "3px #2a0a00", filter: "drop-shadow(0 3px 0 rgba(0,0,0,0.6)) drop-shadow(0 0 18px rgba(255,120,20,0.55))" }}
             >
               서바이벌 게임
             </h1>
-            <div className="mt-1 text-sm font-black tracking-[0.3em] text-amber-200/80">ROGUELIKE SURVIVAL</div>
+            <div className="mt-2 text-sm font-black tracking-[0.35em] text-amber-200/90 [text-shadow:_0_2px_4px_rgba(0,0,0,0.8)]">ROGUELIKE SURVIVAL</div>
           </div>
 
           {/* 선택된 캐릭터 / 스테이지 */}
@@ -73,11 +80,11 @@ export default function Home() {
           </div>
 
           <div className="flex w-full flex-col gap-2.5">
-            <MenuRow onClick={() => { setRunKey((n) => n + 1); setScreen("game"); }} tone="from-amber-400 to-amber-600" text="text-black">게임 시작</MenuRow>
-            <MenuRow onClick={() => setScreen("select")} tone="from-emerald-500 to-emerald-700">캐릭터 선택</MenuRow>
-            <MenuRow onClick={() => setScreen("stages")} tone="from-sky-500 to-sky-700">스테이지 선택</MenuRow>
-            <MenuRow onClick={() => setScreen("shop")} tone="from-violet-500 to-violet-700">메타 성장 상점</MenuRow>
-            <MenuRow onClick={() => { try { window.close(); } catch { /* ignore */ } }} tone="from-rose-600 to-rose-800">게임 종료</MenuRow>
+            <MenuRow onClick={() => { setRunKey((n) => n + 1); setScreen("game"); }} tone="from-amber-400 to-amber-600" text="text-black" label="GAME START" sub="게임 시작" />
+            <MenuRow onClick={() => setScreen("select")} tone="from-emerald-500 to-emerald-700" label="SELECT HERO" sub="캐릭터 선택" />
+            <MenuRow onClick={() => setScreen("stages")} tone="from-sky-500 to-sky-700" label="STAGES" sub="스테이지 선택" />
+            <MenuRow onClick={() => setScreen("shop")} tone="from-violet-500 to-violet-700" label="UPGRADES" sub="메타 성장 상점" />
+            <MenuRow onClick={() => { try { window.close(); } catch { /* ignore */ } }} tone="from-rose-600 to-rose-800" label="EXIT" sub="게임 종료" />
           </div>
           <p className="mt-5 text-center text-[11px] font-bold text-slate-500">v1.0 · WASD 이동 · Space 점프 · 마우스 시점 · ESC 메뉴</p>
         </div>
@@ -234,11 +241,12 @@ export default function Home() {
 function BigBtn({ children, onClick, className = "" }: { children: React.ReactNode; onClick: () => void; className?: string }) {
   return <button onClick={onClick} className={`w-64 rounded-full bg-gradient-to-r px-8 py-3.5 text-lg font-black text-white shadow-lg transition-all hover:brightness-110 active:scale-95 ${className}`}>{children}</button>;
 }
-function MenuRow({ children, onClick, tone, text = "text-white" }: { children: React.ReactNode; onClick: () => void; tone: string; text?: string }) {
+function MenuRow({ label, sub, onClick, tone, text = "text-white" }: { label: string; sub?: string; onClick: () => void; tone: string; text?: string }) {
   return (
     <button onClick={onClick}
-      className={`w-full rounded-xl border-2 border-black/60 bg-gradient-to-b ${tone} px-6 py-3 text-xl font-black ${text} shadow-[0_4px_0_rgba(0,0,0,0.5)] transition-all hover:brightness-110 active:translate-y-0.5 active:shadow-[0_2px_0_rgba(0,0,0,0.5)] [text-shadow:_0_1px_1px_rgba(0,0,0,0.5)]`}>
-      {children}
+      className={`flex w-full items-baseline justify-center gap-2 rounded-xl border-2 border-black/60 bg-gradient-to-b ${tone} px-6 py-3 ${text} shadow-[0_4px_0_rgba(0,0,0,0.5)] transition-all hover:brightness-110 active:translate-y-0.5 active:shadow-[0_2px_0_rgba(0,0,0,0.5)] [text-shadow:_0_1px_1px_rgba(0,0,0,0.5)]`}>
+      <span className="text-xl font-black tracking-wide">{label}</span>
+      {sub && <span className="text-xs font-bold opacity-80">{sub}</span>}
     </button>
   );
 }
