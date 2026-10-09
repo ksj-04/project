@@ -13,7 +13,7 @@ export default function MenuBackground() {
     const engine = new Engine3D(
       host,
       { onHud() {}, onLevelUp() {}, onGameOver() {}, onPause() {} },
-      { demo: true, startTheme: 0, startWeapon: "spread", ability: "chad", color: 0x7a3b2a, maxHp: 999999, moveSpeed: 7 }
+      { demo: true, startTheme: 0, startWeapon: "flame", ability: "pyro", color: 0xff7a2a, maxHp: 999999, moveSpeed: 7 }
     );
     engine.start();
     return () => engine.destroy();

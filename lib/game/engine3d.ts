@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { OutlineEffect } from "three/examples/jsm/effects/OutlineEffect.js";
+import { buildCharacterModel } from "./charModel";
 
 // ---------------------------------------------------------------------------
 // 3D 서바이벌 (Three.js) — 메가봉크풍 (풀 기능판 v3)
@@ -18,7 +19,7 @@ export interface Hud3D {
   hp: number; maxHp: number; kills: number; time: number; gold: number; mapName: string; chapter: number;
   keys: number; stamina: number; chestKind: "silver" | "gold" | null;
   boss: BossHud | null; mini: BossHud | null; bossIn: number | null; portal: boolean;
-  minimap: { px: number; pz: number; r: number; dots: MiniDot[] };
+  minimap: { px: number; pz: number; r: number; yaw: number; dots: MiniDot[] };
 }
 export interface Upgrade3D { id: string; title: string; description: string; icon: string; rarity: Rarity; }
 export interface ShopItem { id: string; title: string; description: string; icon: string; cost: number; level: number; maxLevel: number; }
@@ -28,6 +29,7 @@ export interface Engine3DCallbacks {
   onLevelUp: (choices: Upgrade3D[]) => void;
   onGameOver: (result: GameResult3D) => void;
   onPause: (paused: boolean) => void;
+  onMiniKill?: () => void;
 }
 
 type Mode = "playing" | "levelup" | "paused" | "gameover";
@@ -136,15 +138,17 @@ export class Engine3D {
   private maxJumps = 1; private jumpsUsed = 0;
   private joyX = 0; private joyZ = 0;
   private playerColor?: number;
-  private sprintHeld = false; private stamina = 1; private sprinting = false; private slammer = false;
+  private sprintHeld = false; private stamina = 1; private sprinting = false;
   private ability = "none"; private abTimerA = 1.5; private stillTime = 0; private trailAccum = 0;
   private movingNow = false; private stealth = false; private abilityDmgMul = 1;
+  private abTimerB = 2; private shield = 0; private voidGauge = 0; private killStacks = 0;
+  private dualityHeaven = true; private dualityTimer = 10;
   private demo = false; private demoDir = 0; private demoTurnCd = 0;
   private sun!: THREE.DirectionalLight;
   private patches: { mesh: THREE.Mesh; x: number; z: number; r: number; life: number; maxLife: number; dmg: number; slow: number; tick: number }[] = [];
   private keyCount = 0;
   private chests: Chest[] = []; private chestKindNearby: "silver" | "gold" | null = null;
-  private nextMiniTime = 20; private nextSilverChest = 18;
+  private nextMiniTime = 20; private nextSilverChest = 18; private enemyPowerMul = 1;
 
   private level = 1; private xp = 0; private xpToNext = 5; private kills = 0; private gold = 0; private pickupRange = 4.5;
   private damageMult = 1; private fireRateMult = 1; private extraProjectiles = 0; private projectileKnockback = 6;
@@ -205,8 +209,8 @@ export class Engine3D {
     if (opts.maxJumps != null) this.maxJumps = opts.maxJumps;
     if (opts.sensitivity != null) this.camSensitivity = opts.sensitivity;
     if (opts.startWeapon) this.weapons = [{ type: opts.startWeapon, level: 1, timer: 0 }];
-    this.slammer = opts.startWeapon === "melee"; // 고릴라류: 착지 쿵
     this.ability = opts.ability ?? "none";
+    if (this.ability === "herb") this.pickupRange += 2; // 약초꾼: 수집 범위
     this.demo = opts.demo ?? false;
     this.playerColor = opts.color;
     if (opts.startChapter != null && opts.startChapter > 1) this.chapter = opts.startChapter;
@@ -285,8 +289,8 @@ export class Engine3D {
     this.orbMat = new THREE.MeshStandardMaterial({ color: 0x8be9ff, emissive: 0x33c9ff, emissiveIntensity: 1.6 });
     this.xpGeo = new THREE.OctahedronGeometry(0.34);
     this.xpMat = new THREE.MeshStandardMaterial({ color: 0x5dff86, emissive: 0x22cc55, emissiveIntensity: 1.3, flatShading: true });
-    this.goldGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.1, 12);
-    this.goldMat = new THREE.MeshStandardMaterial({ color: 0xffd34d, emissive: 0xffaa00, emissiveIntensity: 1.1, metalness: 0.5, roughness: 0.3 });
+    this.goldGeo = this.makeCoinGeo();
+    this.goldMat = new THREE.MeshStandardMaterial({ color: 0xffd54a, emissive: 0xffb300, emissiveIntensity: 1.2, metalness: 0.45, roughness: 0.28 });
     this.healGeo = this.makeHeartGeo();
     this.healMat = new THREE.MeshStandardMaterial({ color: 0xff3b5c, emissive: 0xff1744, emissiveIntensity: 1.3, roughness: 0.35, flatShading: true });
     this.magnetGeo = this.makeMagnetGeo();
@@ -307,6 +311,22 @@ export class Engine3D {
     const geo = new THREE.ExtrudeGeometry(s, { depth: 0.3, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.08, bevelSegments: 2 });
     geo.center(); geo.scale(0.5, 0.5, 0.5);
     return geo;
+  }
+  // 귀여운 금화(코인) 지오메트리 — 테두리 림 + 앞면 별 엠보스
+  private makeCoinGeo(): THREE.BufferGeometry {
+    const body = new THREE.CylinderGeometry(0.33, 0.33, 0.12, 26); body.rotateX(Math.PI / 2);
+    const rim = new THREE.TorusGeometry(0.33, 0.04, 8, 26);
+    const s = new THREE.Shape();
+    const spikes = 5, outer = 0.17, inner = 0.072;
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? outer : inner;
+      const a = (i / (spikes * 2)) * Math.PI * 2 + Math.PI / 2;
+      const x = Math.cos(a) * r, y = Math.sin(a) * r;
+      if (i === 0) s.moveTo(x, y); else s.lineTo(x, y);
+    }
+    s.closePath();
+    const star = new THREE.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false }); star.translate(0, 0, 0.05);
+    return mergeGeometries([body, rim, star], false) ?? body;
   }
   // 자석(U자 말굽) 지오메트리
   private makeMagnetGeo(): THREE.BufferGeometry {
@@ -358,14 +378,19 @@ export class Engine3D {
       const disc = new THREE.Mesh(new THREE.CircleGeometry(w.r, 40), wmat);
       disc.rotation.x = -Math.PI / 2; disc.position.set(w.x, w.y, w.z); this.envGroup.add(disc);
     }
-    // 맵 끝 고정 벽 (돌벽)
+    // 맵 끝 고정 벽 (아주 높은 돌벽) — 바닥 깊이 아래(-18)까지 내려 파인 곳도 모두 막음
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x6b6256, roughness: 1, flatShading: true, side: THREE.DoubleSide });
-    const wall = new THREE.Mesh(new THREE.CylinderGeometry(ARENA + 2, ARENA + 2, 20, 120, 1, true), wallMat);
-    wall.position.y = 5; wall.receiveShadow = true; this.envGroup.add(wall);
+    const WALL_H = 56, WALL_Y = 10; // 상단 +38, 하단 -18
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(ARENA + 2, ARENA + 2, WALL_H, 128, 1, true), wallMat);
+    wall.position.y = WALL_Y; wall.receiveShadow = true; this.envGroup.add(wall);
+    // 안쪽 보조 벽(이중) — 틈/파인 지면 완전 차단
+    const wall2 = new THREE.Mesh(new THREE.CylinderGeometry(ARENA - 1, ARENA - 1, WALL_H, 128, 1, true), wallMat);
+    wall2.position.y = WALL_Y; this.envGroup.add(wall2);
     // 벽 위 성가퀴(merlon)
     const merlonMat = new THREE.MeshStandardMaterial({ color: this.theme.accent, emissive: this.theme.accent, emissiveIntensity: 0.35, flatShading: true });
-    const merlonGeo = new THREE.BoxGeometry(3, 2.4, 1.6);
-    for (let i = 0; i < 72; i++) { const a = (i / 72) * Math.PI * 2, x = Math.cos(a) * (ARENA + 2), z = Math.sin(a) * (ARENA + 2); const m = new THREE.Mesh(merlonGeo, merlonMat); m.position.set(x, 14.5, z); m.rotation.y = -a; m.castShadow = true; this.envGroup.add(m); }
+    const merlonGeo = new THREE.BoxGeometry(3.2, 3.4, 1.8);
+    const topY = WALL_Y + WALL_H / 2 - 1;
+    for (let i = 0; i < 80; i++) { const a = (i / 80) * Math.PI * 2, x = Math.cos(a) * (ARENA + 2), z = Math.sin(a) * (ARENA + 2); const m = new THREE.Mesh(merlonGeo, merlonMat); m.position.set(x, topY, z); m.rotation.y = -a; m.castShadow = true; this.envGroup.add(m); }
     // 큰 장식물 (나무/바위/수정 등) — 호수/산 피해서 배치
     for (let i = 0; i < 150; i++) { const a = Math.random() * Math.PI * 2, r = 8 + Math.random() * (ARENA - 12); const x = Math.cos(a) * r, z = Math.sin(a) * r; if (this.inWater(x, z)) continue; const prop = this.buildProp(); prop.position.set(x, this.terrainHeight(x, z), z); prop.rotation.y = Math.random() * Math.PI * 2; prop.scale.setScalar(0.8 + Math.random()); this.envGroup.add(prop); }
     // 바닥 장식 (풀숲/낙엽/자갈)
@@ -501,16 +526,12 @@ export class Engine3D {
       this.charRoot.rotation.y = this.playerAngle;
     }
     if (this.jumpQueued) {
-      let jumped = false;
-      if (this.grounded) { this.velY = this.jumpForce; this.grounded = false; this.jumpsUsed = 1; this.sfx.blip(300, 0.12, "sine", 0.05); jumped = true; }
-      else if (this.jumpsUsed < this.maxJumps) { this.velY = this.jumpForce * 0.95; this.jumpsUsed++; this.sfx.blip(440, 0.12, "sine", 0.05); jumped = true; } // 2단(이상) 점프
-      if (jumped && this.ability === "calcium") this.radialShrapnel(10, 12 * this.damageMult, 0xffe14a); // 칼슘: 점프 트릭 폭발
+      if (this.grounded) { this.velY = this.jumpForce; this.grounded = false; this.jumpsUsed = 1; this.sfx.blip(300, 0.12, "sine", 0.05); }
+      else if (this.jumpsUsed < this.maxJumps) { this.velY = this.jumpForce * 0.95; this.jumpsUsed++; this.sfx.blip(440, 0.12, "sine", 0.05); } // 2단(이상) 점프
     }
     this.jumpQueued = false; this.velY -= this.gravity * dt; this.jumpY += this.velY * dt;
     if (this.jumpY <= 0) {
-      const landing = !this.grounded && this.velY < -4; // 공중에서 빠르게 하강 중 착지
       this.jumpY = 0; this.velY = 0; this.grounded = true; this.jumpsUsed = 0;
-      if (landing && this.slammer) this.landSlam();
     }
     this.player.position.y = this.terrainHeight(this.player.position.x, this.player.position.z) + this.jumpY;
     this.animateCharacter(dt, moving);
@@ -557,6 +578,12 @@ export class Engine3D {
       this.camTarget.y + this.camDist * sp,
       this.camTarget.z + this.camDist * cp * Math.cos(this.camYaw)
     );
+    // 벽/지형 통과 방지: 카메라를 아레나 안쪽 + 지면 위로 고정
+    const camR = Math.hypot(this.camera.position.x, this.camera.position.z);
+    const maxR = ARENA - 2.5;
+    if (camR > maxR) { const f = maxR / camR; this.camera.position.x *= f; this.camera.position.z *= f; }
+    const minY = this.terrainHeight(this.camera.position.x, this.camera.position.z) + 1.6;
+    if (this.camera.position.y < minY) this.camera.position.y = minY;
     this.camera.lookAt(this.camTarget);
     // 태양(그림자)이 플레이어를 따라오도록
     this.sun.position.set(this.player.position.x + 24, this.player.position.y + 42, this.player.position.z + 18);
@@ -567,7 +594,7 @@ export class Engine3D {
   private updateSpawns(dt: number) {
     if (!this.boss && !this.portal && this.time >= this.nextBossTime) { this.spawnBoss(); this.nextBossTime = this.time + 9999; }
     if (this.time >= this.nextMiniTime && !this.portal) { this.spawnMiniBoss(); this.nextMiniTime = this.time + 20; }
-    if (this.time >= this.nextSilverChest && this.chests.length < 4) { this.spawnChest("silver"); this.nextSilverChest = this.time + 24; }
+    if (this.time >= this.nextSilverChest && this.chests.length < 4) { const cr = Math.random(); if (cr < 0.70) this.spawnChest("silver"); else if (cr < 0.74) this.spawnChest("gold"); this.nextSilverChest = this.time + 24; }
     if (this.time >= this.nextMagnetDrop) { this.dropPickup(this.spawnPos(), "magnet", 1); this.nextMagnetDrop = this.time + 40; }
     this.spawnTimer -= dt; if (this.spawnTimer > 0) return; this.spawnTimer = this.spawnInterval;
     if (this.enemies.length >= this.maxEnemies) return;
@@ -607,10 +634,10 @@ export class Engine3D {
     obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
     if (elite) for (const m of mats) { m.emissive.setHex(0x00e5ff); m.emissiveIntensity = 0.4; m.userData.be = 0x00e5ff; m.userData.bi = 0.4; }
     this.scene.add(obj);
-    const hp = type.hp * hpScale * (elite ? 4 : 1);
+    const hp = type.hp * hpScale * (elite ? 4 : 1) * this.enemyPowerMul;
     this.enemies.push({
       id: this.enemyUid++, obj, kind: type.id, isBoss: false, isElite: elite, scale, yOffset: type.yOffset,
-      hp, maxHp: hp, speed: type.speed * (elite ? 0.9 : 1), radius: 0.6 * scale, damage: type.damage * (elite ? 1.5 : 1) * this.chapterMul(),
+      hp, maxHp: hp, speed: type.speed * (elite ? 0.9 : 1), radius: 0.6 * scale, damage: type.damage * (elite ? 1.5 : 1) * this.chapterMul() * this.enemyPowerMul,
       contactCd: 0, orbitCd: 0, phase: Math.random() * Math.PI * 2, flash: 0, flashMats: mats, parts,
       knock: new THREE.Vector3(), xp: type.xp * (elite ? 5 : 1), gold: type.gold * (elite ? 6 : 1),
       name: elite ? "엘리트 " + type.id : type.id, bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
@@ -668,21 +695,33 @@ export class Engine3D {
   }
   private spawnBoss() {
     const p = this.spawnPos();
-    const { group, mats } = this.buildBoss();
-    group.position.set(p.x, this.terrainHeight(p.x, p.z) + 2.4, p.z);
+    // 스테이지(테마)별 최종 보스 — 초원순대로 강해지고 용암(삼두룡)이 최강
+    const defs: Record<number, { kind: string; name: string; hpMul: number; dmgMul: number; scale: number; yOff: number; radius: number }> = {
+      0: { kind: "spirit", name: "정령의 신", hpMul: 1.0, dmgMul: 1.0, scale: 2.0, yOff: 0.2, radius: 2.6 },
+      1: { kind: "cleopatra", name: "클레오파트라", hpMul: 1.25, dmgMul: 1.1, scale: 2.0, yOff: 0.1, radius: 2.4 },
+      2: { kind: "yeti", name: "설인 예티", hpMul: 1.5, dmgMul: 1.2, scale: 2.1, yOff: 0.2, radius: 2.8 },
+      3: { kind: "dragon", name: "삼두룡", hpMul: 3.8, dmgMul: 1.9, scale: 2.6, yOff: 0.5, radius: 3.4 },
+      4: { kind: "zombieking", name: "좀비왕", hpMul: 1.75, dmgMul: 1.3, scale: 2.0, yOff: 0.1, radius: 2.6 },
+      5: { kind: "joker", name: "조커", hpMul: 2.1, dmgMul: 1.4, scale: 1.9, yOff: 0.1, radius: 2.4 },
+      6: { kind: "scorpion", name: "거대 전갈", hpMul: 2.4, dmgMul: 1.5, scale: 2.1, yOff: 0.3, radius: 3.0 },
+      7: { kind: "mummy", name: "미라", hpMul: 2.8, dmgMul: 1.6, scale: 2.0, yOff: 0.1, radius: 2.6 },
+    };
+    const def = defs[this.themeIndex] ?? defs[0];
+    const { group, mats } = this.buildBoss(def.kind);
+    group.scale.setScalar(def.scale);
+    group.position.set(p.x, this.terrainHeight(p.x, p.z) + def.yOff, p.z);
     group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
     this.scene.add(group);
-    const cs = 1 + (this.chapter - 1) * 0.18; // 스테이지별 보스 강화 계수
-    const hp = 1300 * this.chapterMul() * (1 + (this.chapter - 1) * 0.35);
+    const hp = 1100 * this.chapterMul() * def.hpMul;
     const boss: Enemy = {
-      id: this.enemyUid++, obj: group, kind: "boss", isBoss: true, isElite: false, scale: 1, yOffset: 2.4,
-      hp, maxHp: hp, speed: 2.3 + (this.chapter - 1) * 0.22, radius: 2.6, damage: 30 * this.chapterMul() * cs, contactCd: 0, orbitCd: 0, phase: 0, flash: 0,
-      flashMats: mats, parts: {}, knock: new THREE.Vector3(), xp: 60 + this.chapter * 8, gold: 90 + this.chapter * 20, name: "거대 마왕 Ch." + this.chapter,
+      id: this.enemyUid++, obj: group, kind: "boss", isBoss: true, isElite: false, scale: def.scale, yOffset: def.yOff,
+      hp, maxHp: hp, speed: 2.2 + (this.chapter - 1) * 0.18, radius: def.radius, damage: 28 * this.chapterMul() * def.dmgMul, contactCd: 0, orbitCd: 0, phase: 0, flash: 0,
+      flashMats: mats, parts: {}, knock: new THREE.Vector3(), xp: 70 + this.chapter * 8, gold: 120 + this.chapter * 20, name: def.name,
       bossTimer: 6, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
       isMini: false, dropsKey: false, stun: 0, slow: 0,
     };
     this.enemies.push(boss); this.boss = boss;
-    this.spawnBurst(group.position, 0xff3030, 44, 9); this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.2, p.z), 0xff3030, 16); this.sfx.blip(90, 0.5, "sawtooth", 0.08);
+    this.spawnBurst(group.position, 0xff3030, 48, 10); this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.2, p.z), 0xff3030, 18); this.sfx.blip(80, 0.6, "sawtooth", 0.09);
   }
 
   // ----- 무기 -----
@@ -717,7 +756,7 @@ export class Engine3D {
     mesh.position.copy(muzzle);
     this.scene.add(mesh);
     const proj: Projectile = { mesh, vel: dir.clone().multiplyScalar(speed), damage: damage * this.damageMult, knockback: this.projectileKnockback, life, pierce, hit: new Set(), age: 0, speed };
-    if (this.ability === "gun") { proj.ricochet = 2; proj.pierce += 1; } // 총잡이 도탄
+    if (this.ability === "archer") { proj.ricochet = 2; proj.pierce += 1; } // 견습 궁수: 도탄·관통
     this.projectiles.push(proj);
     // 발사 모션 + 총구 섬광
     this.attackSwing = 1;
@@ -738,24 +777,7 @@ export class Engine3D {
     }
   }
   // 고릴라 착지 쿵 — 광역 넉백 + 기절
-  private landSlam() {
-    const x = this.player.position.x, z = this.player.position.z, gy = this.terrainHeight(x, z);
-    const radius = 8, dmg = 22 * this.damageMult;
-    this.spawnRing(new THREE.Vector3(x, gy + 0.12, z), 0xffd34d, radius);
-    this.spawnRing(new THREE.Vector3(x, gy + 0.12, z), 0xff8a2a, radius * 0.6);
-    this.spawnBurst(new THREE.Vector3(x, gy + 0.3, z), 0xffd34d, 26, 8);
-    this.spawnHitText(new THREE.Vector3(x, gy, z), "BONK!", "#ffd21e");
-    this.sfx.blip(80, 0.3, "sawtooth", 0.09);
-    for (const e of this.enemies) {
-      const dx = e.obj.position.x - x, dz = e.obj.position.z - z; const d2 = dx * dx + dz * dz;
-      if (d2 <= radius * radius) {
-        const d = Math.sqrt(d2) || 1;
-        this.damageEnemy(e, dmg, new THREE.Vector3(dx / d, 0, dz / d).multiplyScalar(e.isBoss ? 4 : 20));
-        if (!e.isBoss) e.stun = 1.3;
-      }
-    }
-  }
-  // 고릴라 강타 — 주변 적을 후려침
+  // 근접 강타 — 주변 적을 후려침
   private updateMelee(w: Weapon, dt: number) {
     w.timer -= dt; if (w.timer > 0) return;
     const interval = Math.max(0.35, 0.82 - w.level * 0.04);
@@ -779,34 +801,68 @@ export class Engine3D {
   private updateAbilities(dt: number) {
     this.updatePatches(dt);
     if (this.abTimerA > 0) this.abTimerA -= dt;
+    if (this.abTimerB > 0) this.abTimerB -= dt;
     const p = this.player.position;
+    const gy = () => this.terrainHeight(p.x, p.z) + 0.1;
     switch (this.ability) {
-      case "ski": // 얼음 자취: 이동 시 감속 패치
-        if (this.movingNow) { this.trailAccum += dt; if (this.trailAccum >= 0.16) { this.trailAccum = 0; this.addPatch(p.x, p.z, 2.4, 2.0, 5 * this.damageMult, 1.3, 0x9fe6ff); } }
+      case "skiskel": // 얼음 자취: 이동 시 감속 패치
+        if (this.movingNow) { this.trailAccum += dt; if (this.trailAccum >= 0.16) { this.trailAccum = 0; this.addPatch(p.x, p.z, 2.4, 2.0, 5 * this.damageMult, 1.4, 0x9fe6ff); } }
         break;
-      case "tony": // 화염 타이어 자국
-        if (this.movingNow) { this.trailAccum += dt; if (this.trailAccum >= 0.13) { this.trailAccum = 0; this.addPatch(p.x, p.z, 2.1, 1.6, 9 * this.damageMult, 0, 0xff6a2a); } }
+      case "knight": // 수호 강타: 주기적 충격파
+        if (this.abTimerA <= 0) { this.abTimerA = 3; this.playerBlast(p.x, p.z, 6, 16 * this.damageMult, 0x9fb3c8); }
         break;
-      case "space": // 궤도 폭격
-        if (this.abTimerA <= 0) { this.abTimerA = 2.2; const t = this.randomEnemy(30); if (t) this.playerBlast(t.obj.position.x, t.obj.position.z, 5, 24 * this.damageMult, 0x8be9ff); }
+      case "herb": // 약초 치유: 주기 회복
+        if (this.abTimerA <= 0) { this.abTimerA = 4; const b = this.hp; this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.05); if (this.hp > b) { this.spawnRing(new THREE.Vector3(p.x, gy(), p.z), 0x6fae55, 3); this.pushHud(); } }
         break;
-      case "chad": // 플렉스 오라 펄스
-        if (this.abTimerA <= 0) { this.abTimerA = 2.6; this.playerBlast(p.x, p.z, 6.5, 18 * this.damageMult, 0xffcf4d); }
+      case "spirit": // 수호 정령: 오빗 무기 + 보조 충격파
+        if (this.abTimerA <= 0) { this.abTimerA = 5; this.playerBlast(p.x, p.z, 5, 12 * this.damageMult, 0x7fd0ff); }
         break;
-      case "bush": // 위장 저격: 정지 시 은신 + 데미지 2배
-        if (this.movingNow) { this.stillTime = 0; this.stealth = false; this.abilityDmgMul = 1; }
-        else { this.stillTime += dt; if (this.stillTime > 1.2 && !this.stealth) { this.stealth = true; this.abilityDmgMul = 2.2; this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.1, p.z), 0x3f7a39, 4); } }
+      case "pyro": // 작열 강림: 메테오 + 화염진
+        if (this.abTimerA <= 0) { this.abTimerA = 2; const t = this.randomEnemy(34) ?? this.nearestEnemy(60); if (t) { this.playerBlast(t.obj.position.x, t.obj.position.z, 5, 26 * this.damageMult, 0xff7a2a); this.addPatch(t.obj.position.x, t.obj.position.z, 3.6, 2.2, 10 * this.damageMult, 0, 0xff6a2a); } }
         break;
-      case "birdo": // 공중 폭격
-        if (!this.grounded && this.abTimerA <= 0) { this.abTimerA = 0.35; this.playerBlast(p.x, p.z, 3.2, 11 * this.damageMult, 0xff7a1a); }
+      case "plague": // 역병 전염: 독 장판
+        if (this.abTimerA <= 0) { this.abTimerA = 1.2; this.addPatch(p.x, p.z, 3.2, 2.6, 7 * this.damageMult, 0.6, 0x7bb661); }
         break;
-      case "vlad": // 박쥐 소환 (유도)
-        if (this.abTimerA <= 0) { this.abTimerA = 1.5; this.spawnBat(); }
+      case "frost": // 빙설: 주기적 전체 빙결
+        if (this.abTimerA <= 0) { this.abTimerA = 6; this.spawnRing(new THREE.Vector3(p.x, gy(), p.z), 0x8fd4ff, 14); for (const e of this.enemies) { const dx = e.obj.position.x - p.x, dz = e.obj.position.z - p.z; if (dx * dx + dz * dz <= 16 * 16) { e.slow = Math.max(e.slow, 3); if (!e.isBoss) e.stun = Math.max(e.stun, 1.2); } } }
         break;
-      case "ogre": // 부메랑 도끼
-        if (this.abTimerA <= 0) { this.abTimerA = 1.5; this.throwBoomerang(); }
+      case "mechanic": // 자동 포탑: 유도탄 연사
+        if (this.abTimerA <= 0) { this.abTimerA = 0.9; for (let i = 0; i < 2; i++) { const a = Math.random() * Math.PI * 2; this.fireSpecial(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), "home", 16 * this.damageMult, 0x8a94a0, 22, 2.2); } }
+        break;
+      case "chrono": // 시공의 방랑자: 시간 정지
+        if (this.abTimerA <= 0) { this.abTimerA = 8; this.spawnRing(new THREE.Vector3(p.x, gy(), p.z), 0x9b8cff, 24); for (const e of this.enemies) e.stun = Math.max(e.stun, e.isBoss ? 1.2 : 2.6); this.sfx.blip(120, 0.3, "sine", 0.06); }
+        break;
+      case "paladin": // 신성 보호막 재생
+        if (this.shield <= 0 && this.abTimerA <= 0) { this.abTimerA = 5; this.shield = 1; this.spawnRing(new THREE.Vector3(p.x, gy(), p.z), 0xffe6a3, 3.2); }
+        break;
+      case "bloodmage": // 피의 사격 (누적 강화)
+        if (this.abTimerA <= 0) { this.abTimerA = 1.2; const t = this.nearestEnemy(40); if (t) { const dir = new THREE.Vector3(t.obj.position.x - p.x, 0, t.obj.position.z - p.z).normalize(); this.fireSpecial(dir, "home", 20 * this.damageMult * (1 + this.killStacks * 0.02), 0xb4324a, 24, 2.4); } }
+        break;
+      case "void": // 종말의 현신: 블랙홀 게이지
+        if (this.voidGauge >= 25) { this.voidGauge = 0; this.blackhole(); }
+        else if (this.abTimerA <= 0) { this.abTimerA = 0.5; const t = this.randomEnemy(44); if (t) this.fireSpecial(new THREE.Vector3(t.obj.position.x - p.x, 0, t.obj.position.z - p.z).normalize(), "home", 18 * this.damageMult, 0x9b6bff, 26, 2); }
+        break;
+      case "duality": // 천상/지옥 교대
+        this.dualityTimer -= dt;
+        if (this.dualityTimer <= 0) { this.dualityTimer = 10; this.dualityHeaven = !this.dualityHeaven; this.spawnRing(new THREE.Vector3(p.x, gy(), p.z), this.dualityHeaven ? 0xffe08a : 0xff5a2a, 8); }
+        if (this.abTimerB <= 0) {
+          if (this.dualityHeaven) { this.abTimerB = 1.4; const b = this.hp; this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.03); if (this.hp > b) this.pushHud(); const t = this.randomEnemy(44); if (t) this.fireSpecial(new THREE.Vector3(t.obj.position.x - p.x, 0, t.obj.position.z - p.z).normalize(), "home", 18 * this.damageMult, 0xffe08a, 26, 2); }
+          else { this.abTimerB = 1.2; this.playerBlast(p.x, p.z, 6, 20 * this.damageMult, 0xff5a2a); }
+        }
         break;
     }
+  }
+  // 종말의 현신: 블랙홀 — 전 적을 끌어당기고 큰 피해
+  private blackhole() {
+    const p = this.player.position;
+    this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.1, p.z), 0x9b6bff, 30);
+    this.spawnBurst(new THREE.Vector3(p.x, p.y + 1, p.z), 0x9b6bff, 44, 11);
+    for (const e of [...this.enemies]) {
+      if (e.isBoss) { this.damageEnemy(e, 140 * this.damageMult, new THREE.Vector3()); continue; }
+      e.obj.position.x += (p.x - e.obj.position.x) * 0.6; e.obj.position.z += (p.z - e.obj.position.z) * 0.6;
+      this.damageEnemy(e, 80 * this.damageMult, new THREE.Vector3());
+    }
+    this.sfx.blip(80, 0.5, "sawtooth", 0.08);
   }
   private randomEnemy(maxDist: number): Enemy | null {
     const p = this.player.position;
@@ -828,12 +884,6 @@ export class Engine3D {
   private radialShrapnel(count: number, dmg: number, color: number) {
     for (let i = 0; i < count; i++) { const a = (i / count) * Math.PI * 2; this.fireSpecial(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), undefined, dmg, color, 22, 0.6); }
     this.spawnBurst(new THREE.Vector3(this.player.position.x, this.player.position.y + 0.6, this.player.position.z), color, 12, 6);
-  }
-  private clankShrapnel() { this.radialShrapnel(8, 10 * this.damageMult, 0xcbd5e1); }
-  private spawnBat() { this.fireSpecial(new THREE.Vector3(Math.random() * 2 - 1, 0, Math.random() * 2 - 1).normalize(), "home", 14 * this.damageMult, 0x8b5cf6, 18, 2.6); }
-  private throwBoomerang() {
-    for (let i = 0; i < 2; i++) { const a = this.playerAngle + (i - 0.5) * 0.5; this.fireSpecial(new THREE.Vector3(Math.sin(a), 0, Math.cos(a)), "boom", 20 * this.damageMult, 0xb0b7c3, 20, 2.0); }
-    this.sfx.blip(180, 0.08, "square", 0.04);
   }
   private fireSpecial(dir: THREE.Vector3, behavior: "home" | "boom" | undefined, damage: number, color: number, speed: number, life: number) {
     let mat = this.partMats.get(color); if (!mat) { mat = new THREE.MeshBasicMaterial({ color }); this.noOutline(mat); this.partMats.set(color, mat); }
@@ -888,12 +938,14 @@ export class Engine3D {
   }
   private damageEnemy(e: Enemy, dmg: number, knock: THREE.Vector3) {
     let d = dmg; let crit = false;
-    if (this.ability === "ninja" && Math.random() < 0.25) { d *= 2.6; crit = true; } // 닌자 치명타
-    d *= this.abilityDmgMul; // 수풀 은신 데미지
+    if (this.ability === "assassin" && Math.random() < 0.28) { d *= 2.8; crit = true; } // 그림자 암살자 치명타
+    if (this.ability === "brawler") d *= 1 + (1 - this.hp / this.maxHp) * 1.4; // 격투가: 체력 낮을수록 강함
+    if (this.ability === "onepunch" && !e.isBoss && Math.random() < 0.3) { d = e.maxHp + 1; crit = true; knock.multiplyScalar(2.6); } // 원펀맨: 일격필살
+    d *= this.abilityDmgMul;
     e.hp -= d; e.flash = 0.1;
     if (!e.isBoss) e.knock.add(knock); else e.knock.add(knock.multiplyScalar(0.04));
-    if (this.ability === "vlad") this.hp = Math.min(this.maxHp, this.hp + d * 0.05); // 블라드 흡혈
-    if (this.ability === "noelle") e.slow = Math.max(e.slow, 1.8); // 노엘 빙결
+    if (this.ability === "bloodmage" || (this.ability === "duality" && !this.dualityHeaven)) this.hp = Math.min(this.maxHp, this.hp + d * 0.06); // 흡혈
+    if (this.ability === "frost") e.slow = Math.max(e.slow, 1.8); // 빙설: 피격 둔화
     if (crit) this.tryHitText(e.obj.position, true);
     if (e.hp <= 0) this.killEnemy(e);
   }
@@ -950,7 +1002,7 @@ export class Engine3D {
     }
   }
   private updateBossAI(e: Enemy, dt: number, nx: number, nz: number): number {
-    if (!e.phase2 && e.hp < e.maxHp * 0.5) { e.phase2 = true; e.speed *= 1.35; e.name = "분노한 마왕"; for (const m of e.flashMats) { m.userData.be = 0xff2200; m.userData.bi = 0.7; } this.spawnBurst(e.obj.position, 0xff2200, 40, 10); this.sfx.blip(70, 0.5, "sawtooth", 0.09); }
+    if (!e.phase2 && e.hp < e.maxHp * 0.5) { e.phase2 = true; e.speed *= 1.35; e.name = e.name + " (각성)"; for (const m of e.flashMats) { m.userData.be = 0xff2200; m.userData.bi = 0.7; } this.spawnBurst(e.obj.position, 0xff2200, 40, 10); this.sfx.blip(70, 0.5, "sawtooth", 0.09); }
     const chargeSpd = e.phase2 ? 22 : 16; const cd = e.phase2 ? 2.4 : 4.2;
     e.bossTimer -= dt;
     if (e.state === "chase") {
@@ -968,21 +1020,24 @@ export class Engine3D {
     const idx = this.enemies.indexOf(e); if (idx < 0) return;
     this.enemies.splice(idx, 1); this.scene.remove(e.obj); this.disposeEnemy(e); this.kills++;
     if (e.isBoss) { this.boss = null; this.spawnBurst(e.obj.position, 0xffcc33, 70, 12); this.spawnRing(new THREE.Vector3(e.obj.position.x, this.terrainHeight(e.obj.position.x, e.obj.position.z) + 0.2, e.obj.position.z), 0xffd700, 20); this.sfx.blip(180, 0.4, "triangle", 0.08); this.spawnPortal(e.obj.position.x, e.obj.position.z); this.spawnChest("gold", e.obj.position.clone()); }
-    else { this.spawnBurst(e.obj.position, e.isMini ? 0xffcc33 : e.isElite ? 0x00e5ff : 0xdddddd, e.isMini ? 30 : e.isElite ? 20 : 8, e.isMini ? 8 : 6); if (e.isMini || e.isElite) this.tryHitText(e.obj.position, true); this.sfx.blip(220, 0.05, "square", 0.025); }
-    // 노엘: 빙결된 적 처치 시 광역 서리 폭발
-    if (this.ability === "noelle" && (e.slow > 0 || e.stun > 0)) this.playerBlast(e.obj.position.x, e.obj.position.z, 4.5, 18 * this.damageMult, 0x9fe6ff);
-    const lootMul = this.ability === "fox" ? 2 : 1; // 여우: 행운(재화 2배)
+    else { this.spawnBurst(e.obj.position, e.isMini ? 0xffcc33 : e.isElite ? 0x00e5ff : 0xdddddd, e.isMini ? 30 : e.isElite ? 20 : 8, e.isMini ? 8 : 6); if (e.isMini || e.isElite) this.tryHitText(e.obj.position, true); if (e.isMini) this.cb.onMiniKill?.(); this.sfx.blip(220, 0.05, "square", 0.025); }
+    // 빙설: 빙결된 적 처치 시 광역 서리 폭발
+    if (this.ability === "frost" && (e.slow > 0 || e.stun > 0)) this.playerBlast(e.obj.position.x, e.obj.position.z, 4.5, 18 * this.damageMult, 0x9fe6ff);
+    if (this.ability === "void" && !e.isBoss) this.voidGauge++; // 블랙홀 게이지 충전
+    if (this.ability === "bloodmage") { this.killStacks++; this.maxHp += 1; } // 혈마법사: 처치 누적 성장
+    const lootMul = (this.ability === "miner" || this.ability === "chrono") ? 2 : 1; // 광부/시공: 재화·경험치 2배
     this.dropPickup(e.obj.position, "xp", e.xp * lootMul); this.dropPickup(e.obj.position, "gold", e.gold * lootMul);
-    if (this.ability === "fox" && Math.random() < 0.08) this.dropPickup(e.obj.position, "heal", 1);
+    if (this.ability === "miner" && Math.random() < 0.05) this.dropPickup(e.obj.position, "gold", 3);
     if (e.dropsKey) { this.keyCount++; this.spawnBurst(e.obj.position.clone().setY(e.obj.position.y + 1), 0xffe14a, 20, 6); this.sfx.blip(880, 0.14, "triangle", 0.05); }
     if (e.isBoss) { for (let i = 0; i < 6; i++) this.dropPickup(e.obj.position, "gold", 18); this.dropPickup(e.obj.position, "heal", 1); }
     else if (e.isMini) this.dropPickup(e.obj.position, "heal", 1);
     else if (Math.random() < 0.03) this.dropPickup(e.obj.position, "heal", 1);
   }
   private hurtPlayer(dmg: number) {
-    if (this.ability === "ninja" && Math.random() < 0.22) { this.spawnHitText(this.player.position.clone(), "회피!", "#9fe6ff"); this.invuln = 0.25; return; } // 닌자 회피
+    // 성기사: 보호막이 피해를 막고 신성 폭발
+    if (this.shield > 0) { this.shield = 0; this.invuln = 0.6; this.playerBlast(this.player.position.x, this.player.position.z, 6, 30 * this.damageMult, 0xffe6a3); this.spawnHitText(this.player.position.clone(), "방어!", "#ffe6a3"); this.abTimerA = 4; return; }
+    if (this.ability === "assassin" && Math.random() < 0.24) { this.spawnHitText(this.player.position.clone(), "회피!", "#9fe6ff"); this.invuln = 0.25; return; } // 그림자 암살자 회피
     this.hp -= dmg; this.invuln = 0.3; this.spawnBurst(new THREE.Vector3(this.player.position.x, this.player.position.y + 1, this.player.position.z), 0xff4444, 6, 4); this.sfx.blip(140, 0.12, "sawtooth", 0.05);
-    if (this.ability === "clank") this.clankShrapnel(); // 클랭크 피격 자폭 파편
     this.pushHud();
   }
 
@@ -1067,6 +1122,12 @@ export class Engine3D {
     this.mode = "levelup"; this.unlockPointer();
     this.spawnBurst(this.player.position.clone().setY(this.player.position.y + 1), kind === "gold" ? 0xffcf4d : 0xc0c8d0, 30, 7);
     this.sfx.blip(kind === "gold" ? 700 : 500, 0.2, "triangle", 0.06);
+    if (kind === "gold") {
+      // 골드 상자: 필드의 적이 2배 이상 강해짐 + 레전드 선택
+      this.enemyPowerMul *= 2;
+      for (const e of this.enemies) { if (e.isBoss) continue; e.maxHp *= 2; e.hp *= 2; e.damage *= 2; }
+      this.spawnRing(this.player.position.clone().setY(this.terrainHeight(this.player.position.x, this.player.position.z) + 0.1), 0xff3030, 14);
+    }
     this.cb.onLevelUp(kind === "gold" ? this.rollLegendary(3) : this.rollChoices(3));
     this.pushHud();
   }
@@ -1106,7 +1167,7 @@ export class Engine3D {
   private dropPickup(pos: THREE.Vector3, kind: Pickup["kind"], value: number) {
     let mesh: THREE.Mesh;
     if (kind === "xp") mesh = new THREE.Mesh(this.xpGeo, this.xpMat);
-    else if (kind === "gold") { mesh = new THREE.Mesh(this.goldGeo, this.goldMat); mesh.rotation.x = Math.PI / 2; }
+    else if (kind === "gold") { mesh = new THREE.Mesh(this.goldGeo, this.goldMat); }
     else if (kind === "magnet") mesh = new THREE.Mesh(this.magnetGeo, this.magnetMat);
     else mesh = new THREE.Mesh(this.healGeo, this.healMat);
     const ox = pos.x + (Math.random() - 0.5) * 1.2, oz = pos.z + (Math.random() - 0.5) * 1.2;
@@ -1124,7 +1185,7 @@ export class Engine3D {
   private updatePickups(dt: number) {
     const p = this.player.position;
     for (let i = this.pickups.length - 1; i >= 0; i--) {
-      const g = this.pickups[i]; g.float += dt * 3; if (g.kind !== "gold") g.mesh.rotation.y += dt * 2.5;
+      const g = this.pickups[i]; g.float += dt * 3; g.mesh.rotation.y += dt * (g.kind === "gold" ? 3.2 : 2.5);
       const toX = p.x - g.mesh.position.x, toZ = p.z - g.mesh.position.z; const dist = Math.hypot(toX, toZ) || 1;
       if (g.magnetized) { const speed = 14 + (1 - Math.min(1, dist / 60)) * 26; g.mesh.position.x += (toX / dist) * speed * dt; g.mesh.position.z += (toZ / dist) * speed * dt; }
       else if (dist < this.pickupRange) { const speed = 6 + (1 - dist / this.pickupRange) * 18; g.mesh.position.x += (toX / dist) * speed * dt; g.mesh.position.z += (toZ / dist) * speed * dt; }
@@ -1271,7 +1332,7 @@ export class Engine3D {
       mini: miniE ? { hp: Math.max(0, miniE.hp), max: miniE.maxHp, name: miniE.name } : null,
       bossIn,
       portal: !!this.portal,
-      minimap: { px: this.player.position.x, pz: this.player.position.z, r: ARENA, dots },
+      minimap: { px: this.player.position.x, pz: this.player.position.z, r: ARENA, yaw: this.camYaw, dots },
     });
   }
 
@@ -1280,65 +1341,9 @@ export class Engine3D {
 
   // 근육질 몸짱 히어로
   private buildCharacter(root: THREE.Group) {
-    const body = new THREE.Group(); this.bodyGroup = body; root.add(body);
-    const pantsCol = this.playerColor ?? 0x7a3b2a;
-    const skin = new THREE.MeshStandardMaterial({ color: 0xcf9b6e, roughness: 0.55 });
-    const skinD = new THREE.MeshStandardMaterial({ color: 0xb9865c, roughness: 0.6 });
-    const pants = new THREE.MeshStandardMaterial({ color: pantsCol, roughness: 0.7 });
-    const belt = new THREE.MeshStandardMaterial({ color: 0xffcf4d, metalness: 0.5, roughness: 0.3 });
-    const hair = new THREE.MeshStandardMaterial({ color: 0x241b12, roughness: 0.8 });
-    const boot = new THREE.MeshStandardMaterial({ color: 0x23242a, roughness: 0.6 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, roughness: 0.6 });
-
-    // 상체 (가슴/복근/승모근)
-    body.add(this.mk(new THREE.BoxGeometry(0.78, 0.52, 0.42), skin, 0, 1.4, 0));
-    body.add(this.mk(new THREE.SphereGeometry(0.2, 14, 14), skin, -0.18, 1.46, 0.2)); // 가슴근
-    body.add(this.mk(new THREE.SphereGeometry(0.2, 14, 14), skin, 0.18, 1.46, 0.2));
-    body.add(this.mk(new THREE.BoxGeometry(0.5, 0.46, 0.38), skinD, 0, 1.02, 0.02)); // 복근
-    body.add(this.mk(new THREE.SphereGeometry(0.24, 12, 12), skin, -0.46, 1.56, 0)); // 어깨
-    body.add(this.mk(new THREE.SphereGeometry(0.24, 12, 12), skin, 0.46, 1.56, 0));
-    // 허리 벨트 + 트렁크
-    body.add(this.mk(new THREE.BoxGeometry(0.62, 0.14, 0.42), belt, 0, 0.8, 0));
-    body.add(this.mk(new THREE.BoxGeometry(0.64, 0.4, 0.44), pants, 0, 0.62, 0));
-
-    // 두꺼운 목(승모근)
-    body.add(this.mk(new THREE.CylinderGeometry(0.15, 0.19, 0.18, 10), skin, 0, 1.73, 0));
-    // 머리 (각진 턱)
-    const head = this.mk(new THREE.SphereGeometry(0.28, 18, 18), skin, 0, 1.98, 0); head.scale.set(0.98, 1.02, 0.96); body.add(head);
-    body.add(this.mk(new THREE.BoxGeometry(0.34, 0.16, 0.3), skin, 0, 1.82, 0.03)); // 각진 턱선
-    // 머리카락 (뒤로 넘긴 포마드)
-    const hcap = this.mk(new THREE.SphereGeometry(0.3, 16, 16), hair, 0, 2.06, -0.03); hcap.scale.set(1.02, 0.7, 1.02); body.add(hcap);
-    const quiff = this.mk(new THREE.BoxGeometry(0.34, 0.18, 0.22), hair, 0, 2.14, 0.12); quiff.rotation.x = -0.4; body.add(quiff); // 앞머리 볼륨
-    body.add(this.mk(new THREE.BoxGeometry(0.1, 0.22, 0.34), hair, -0.27, 2.0, -0.02)); // 옆머리
-    body.add(this.mk(new THREE.BoxGeometry(0.1, 0.22, 0.34), hair, 0.27, 2.0, -0.02));
-    // 눈썹
-    const browL = this.mk(new THREE.BoxGeometry(0.12, 0.035, 0.05), dark, -0.1, 2.04, 0.25); browL.rotation.z = -0.15; body.add(browL);
-    const browR = this.mk(new THREE.BoxGeometry(0.12, 0.035, 0.05), dark, 0.1, 2.04, 0.25); browR.rotation.z = 0.15; body.add(browR);
-    // 눈
-    body.add(this.mk(new THREE.SphereGeometry(0.045, 8, 8), dark, -0.1, 1.98, 0.25));
-    body.add(this.mk(new THREE.SphereGeometry(0.045, 8, 8), dark, 0.1, 1.98, 0.25));
-    // 입(씩 웃음)
-    body.add(this.mk(new THREE.BoxGeometry(0.14, 0.03, 0.04), dark, 0, 1.86, 0.26));
-
-    // 팔 (어깨 피벗) — 상완/전완/주먹
-    const arm = (side: number) => {
-      const pv = new THREE.Group(); pv.position.set(side * 0.48, 1.56, 0);
-      pv.add(this.mk(new THREE.CapsuleGeometry(0.16, 0.38, 6, 10), skin, 0, -0.26, 0));
-      pv.add(this.mk(new THREE.CapsuleGeometry(0.14, 0.38, 6, 10), skinD, 0, -0.64, 0.02));
-      pv.add(this.mk(new THREE.SphereGeometry(0.15, 12, 12), skin, 0, -0.9, 0.04));
-      body.add(pv); return pv;
-    };
-    this.armL = arm(-1); this.armR = arm(1);
-
-    // 다리 (엉덩이 피벗) — 허벅지/정강이/부츠
-    const leg = (side: number) => {
-      const pv = new THREE.Group(); pv.position.set(side * 0.22, 0.95, 0);
-      pv.add(this.mk(new THREE.CapsuleGeometry(0.17, 0.42, 6, 10), pants, 0, -0.3, 0));
-      pv.add(this.mk(new THREE.CapsuleGeometry(0.14, 0.4, 6, 10), skin, 0, -0.66, 0));
-      pv.add(this.mk(new THREE.BoxGeometry(0.24, 0.18, 0.42), boot, 0, -0.9, 0.07));
-      body.add(pv); return pv;
-    };
-    this.legL = leg(-1); this.legR = leg(1);
+    const m = buildCharacterModel(this.ability, this.playerColor);
+    this.bodyGroup = m.body; this.armL = m.armL; this.armR = m.armR; this.legL = m.legL; this.legR = m.legR;
+    root.add(m.group);
     this.toonify(root);
   }
   // 발밑 오라 (파랑/주황 회전 링)
@@ -1536,22 +1541,149 @@ export class Engine3D {
     leg(-1, "legL"); leg(1, "legR");
     return g;
   }
-  private buildBoss(): { group: THREE.Group; mats: THREE.MeshStandardMaterial[] } {
+  private buildBoss(kind: string): { group: THREE.Group; mats: THREE.MeshStandardMaterial[] } {
     const g = new THREE.Group();
-    const skin = new THREE.MeshStandardMaterial({ color: 0x7a1515, roughness: 0.7, emissive: 0x661111, emissiveIntensity: 0.3, flatShading: true });
-    const horn = new THREE.MeshStandardMaterial({ color: 0x20120f, roughness: 0.6, flatShading: true });
-    const eye = new THREE.MeshStandardMaterial({ color: 0xffd000, emissive: 0xffaa00, emissiveIntensity: 2 });
-    const belly = this.mk(new THREE.SphereGeometry(2, 16, 16), skin, 0, 0, 0); belly.scale.set(1.2, 1.1, 1.1); g.add(belly);
-    g.add(this.mk(new THREE.SphereGeometry(1, 14, 14), skin, 0, 1.9, 0.6));
-    const h1 = this.mk(new THREE.ConeGeometry(0.35, 1.2, 6), horn, -0.5, 2.7, 0.4); h1.rotation.z = 0.3; g.add(h1);
-    const h2 = this.mk(new THREE.ConeGeometry(0.35, 1.2, 6), horn, 0.5, 2.7, 0.4); h2.rotation.z = -0.3; g.add(h2);
-    g.add(this.mk(new THREE.SphereGeometry(0.22, 8, 8), eye, -0.4, 2, 1.3)); g.add(this.mk(new THREE.SphereGeometry(0.22, 8, 8), eye, 0.4, 2, 1.3));
-    g.add(this.mk(new THREE.SphereGeometry(0.7, 10, 10), skin, -1.9, 0.3, 0)); g.add(this.mk(new THREE.SphereGeometry(0.7, 10, 10), skin, 1.9, 0.3, 0));
+    switch (kind) {
+      case "cleopatra": this.bossCleopatra(g); break;
+      case "yeti": this.bossYeti(g); break;
+      case "dragon": this.bossDragon(g); break;
+      case "zombieking": this.bossZombieKing(g); break;
+      case "joker": this.bossJoker(g); break;
+      case "scorpion": this.bossScorpion(g); break;
+      case "mummy": this.bossMummy(g); break;
+      default: this.bossSpirit(g);
+    }
     this.toonify(g);
-    // 변환된 실제 머티리얼 수집(피격 플래시용)
     const mats: THREE.MeshStandardMaterial[] = []; const seen = new Set<THREE.Material>();
     g.traverse((o) => { const me = o as THREE.Mesh; const mt = me.material as THREE.MeshStandardMaterial | undefined; if (me.isMesh && mt && !Array.isArray(me.material) && !seen.has(mt)) { seen.add(mt); mt.userData.be = mt.emissive.getHex(); mt.userData.bi = mt.emissiveIntensity; mats.push(mt); } });
     return { group: g, mats };
+  }
+  // 초원 — 정령의 신
+  private bossSpirit(g: THREE.Group) {
+    const teal = new THREE.MeshStandardMaterial({ color: 0x4fe3d0, emissive: 0x2fd0c0, emissiveIntensity: 0.6, transparent: true, opacity: 0.85, roughness: 0.4, flatShading: true });
+    const tealD = new THREE.MeshStandardMaterial({ color: 0x2aa89a, emissive: 0x1f9088, emissiveIntensity: 0.5, transparent: true, opacity: 0.85, roughness: 0.4, flatShading: true });
+    const glow = new THREE.MeshStandardMaterial({ color: 0xcffff6, emissive: 0xaff5ec, emissiveIntensity: 1.2, flatShading: true });
+    g.add(this.mk(new THREE.ConeGeometry(1.0, 2.4, 10), teal, 0, 1.2, 0));
+    g.add(this.mk(new THREE.SphereGeometry(0.6, 14, 12), tealD, 0, 2.5, 0));
+    g.add(this.mk(new THREE.SphereGeometry(0.1, 8, 8), glow, -0.22, 2.55, 0.5)); g.add(this.mk(new THREE.SphereGeometry(0.1, 8, 8), glow, 0.22, 2.55, 0.5));
+    for (const s of [-1, 1]) { const c = this.mk(new THREE.ConeGeometry(0.1, 0.7, 5), glow, s * 0.32, 3.1, 0); c.rotation.z = s * 0.3; g.add(c); }
+    g.add(this.mk(new THREE.ConeGeometry(0.1, 0.85, 5), glow, 0, 3.25, 0));
+    g.add(this.mk(new THREE.CylinderGeometry(0.06, 0.06, 3, 6), tealD, 1.1, 1.6, 0.2));
+    g.add(this.mk(new THREE.SphereGeometry(0.28, 12, 12), glow, 1.1, 3.2, 0.2));
+    g.add(this.mk(new THREE.SphereGeometry(0.18, 8, 8), glow, -1.2, 2.0, 0.4)); g.add(this.mk(new THREE.SphereGeometry(0.14, 8, 8), glow, 1.4, 1.4, -0.3));
+  }
+  // 사막 — 클레오파트라
+  private bossCleopatra(g: THREE.Group) {
+    const gold = new THREE.MeshStandardMaterial({ color: 0xf2c44a, metalness: 0.6, roughness: 0.3, flatShading: true });
+    const goldD = new THREE.MeshStandardMaterial({ color: 0xb98a1e, metalness: 0.6, roughness: 0.35, flatShading: true });
+    const skin = new THREE.MeshStandardMaterial({ color: 0xe6b88a, roughness: 0.5, flatShading: true });
+    const blue = new THREE.MeshStandardMaterial({ color: 0x2f6fd6, roughness: 0.5, flatShading: true });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.5 });
+    g.add(this.mk(new THREE.CylinderGeometry(0.5, 0.9, 2.2, 10), gold, 0, 1.1, 0));
+    g.add(this.mk(new THREE.CylinderGeometry(0.4, 0.5, 0.5, 10), skin, 0, 2.3, 0));
+    g.add(this.mk(new THREE.SphereGeometry(0.42, 14, 14), skin, 0, 2.8, 0));
+    g.add(this.mk(new THREE.BoxGeometry(1.0, 0.7, 0.3), blue, 0, 2.95, -0.25));
+    g.add(this.mk(new THREE.BoxGeometry(0.3, 0.9, 0.2), gold, -0.5, 2.6, 0.1)); g.add(this.mk(new THREE.BoxGeometry(0.3, 0.9, 0.2), gold, 0.5, 2.6, 0.1));
+    g.add(this.mk(new THREE.ConeGeometry(0.12, 0.3, 5), gold, 0, 3.25, 0.25));
+    g.add(this.mk(new THREE.SphereGeometry(0.05, 8, 8), dark, -0.14, 2.82, 0.38)); g.add(this.mk(new THREE.SphereGeometry(0.05, 8, 8), dark, 0.14, 2.82, 0.38));
+    g.add(this.mk(new THREE.CylinderGeometry(0.05, 0.05, 2.8, 6), goldD, 1.0, 1.4, 0.1));
+    g.add(this.mk(new THREE.TorusGeometry(0.18, 0.05, 6, 14), gold, 1.0, 3.0, 0.1));
+  }
+  // 설원 — 예티
+  private bossYeti(g: THREE.Group) {
+    const fur = new THREE.MeshStandardMaterial({ color: 0xeaf4ff, roughness: 0.95, flatShading: true });
+    const ice = new THREE.MeshStandardMaterial({ color: 0x9fe6ff, emissive: 0x4fb8ff, emissiveIntensity: 0.5, roughness: 0.2, flatShading: true });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x14202a, roughness: 0.6 });
+    const belly = this.mk(new THREE.SphereGeometry(1.3, 14, 14), fur, 0, 1.5, 0); belly.scale.set(1.1, 1.2, 1); g.add(belly);
+    g.add(this.mk(new THREE.SphereGeometry(0.75, 14, 12), fur, 0, 2.9, 0.1));
+    g.add(this.mk(new THREE.BoxGeometry(0.7, 0.3, 0.2), dark, 0, 2.7, 0.62));
+    g.add(this.mk(new THREE.SphereGeometry(0.1, 8, 8), ice, -0.25, 3.05, 0.62)); g.add(this.mk(new THREE.SphereGeometry(0.1, 8, 8), ice, 0.25, 3.05, 0.62));
+    for (const s of [-1, 1]) { const h = this.mk(new THREE.ConeGeometry(0.14, 0.6, 5), ice, s * 0.4, 3.5, 0); h.rotation.z = s * 0.2; g.add(h); }
+    g.add(this.mk(new THREE.SphereGeometry(0.5, 10, 10), fur, -1.4, 1.6, 0.1)); g.add(this.mk(new THREE.SphereGeometry(0.5, 10, 10), fur, 1.4, 1.6, 0.1));
+    for (const s of [-1, 1]) g.add(this.mk(new THREE.ConeGeometry(0.18, 0.7, 5), ice, s * 0.5, 2.3, -0.9));
+  }
+  // 늪지 — 좀비왕
+  private bossZombieKing(g: THREE.Group) {
+    const skin = new THREE.MeshStandardMaterial({ color: 0x5f8a4a, roughness: 0.9, flatShading: true });
+    const cloth = new THREE.MeshStandardMaterial({ color: 0x2e3a46, roughness: 1, flatShading: true });
+    const gold = new THREE.MeshStandardMaterial({ color: 0xf2c44a, metalness: 0.6, roughness: 0.3, flatShading: true });
+    const metal = new THREE.MeshStandardMaterial({ color: 0xc8ccd2, metalness: 0.7, roughness: 0.3, flatShading: true });
+    const eye = new THREE.MeshStandardMaterial({ color: 0xaaff66, emissive: 0x88dd33, emissiveIntensity: 1.3 });
+    g.add(this.mk(new THREE.BoxGeometry(1.1, 1.5, 0.7), cloth, 0, 1.4, 0));
+    g.add(this.mk(new THREE.ConeGeometry(1.1, 2, 8), cloth, 0, 1.3, -0.45));
+    g.add(this.mk(new THREE.SphereGeometry(0.5, 12, 12), skin, 0, 2.6, 0.05));
+    g.add(this.mk(new THREE.SphereGeometry(0.08, 8, 8), eye, -0.18, 2.65, 0.42)); g.add(this.mk(new THREE.SphereGeometry(0.08, 8, 8), eye, 0.18, 2.65, 0.42));
+    g.add(this.mk(new THREE.CylinderGeometry(0.5, 0.5, 0.25, 10), gold, 0, 3.05, 0.05));
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; g.add(this.mk(new THREE.ConeGeometry(0.08, 0.3, 4), gold, Math.cos(a) * 0.46, 3.25, 0.05 + Math.sin(a) * 0.46)); }
+    g.add(this.mk(new THREE.SphereGeometry(0.4, 10, 10), skin, -1.2, 1.7, 0)); g.add(this.mk(new THREE.SphereGeometry(0.4, 10, 10), skin, 1.2, 1.7, 0));
+    g.add(this.mk(new THREE.BoxGeometry(0.16, 2.4, 0.3), metal, 1.5, 1.6, 0.3));
+    g.add(this.mk(new THREE.BoxGeometry(0.5, 0.14, 0.2), gold, 1.5, 0.5, 0.3));
+  }
+  // 수정동굴 — 조커
+  private bossJoker(g: THREE.Group) {
+    const purple = new THREE.MeshStandardMaterial({ color: 0x7b3fd6, roughness: 0.6, flatShading: true });
+    const green = new THREE.MeshStandardMaterial({ color: 0x3fb84a, roughness: 0.6, flatShading: true });
+    const white = new THREE.MeshStandardMaterial({ color: 0xf3ece0, roughness: 0.5, flatShading: true });
+    const red = new THREE.MeshStandardMaterial({ color: 0xd4352f, roughness: 0.5 });
+    const gold = new THREE.MeshStandardMaterial({ color: 0xf2c44a, metalness: 0.6, roughness: 0.3, flatShading: true });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x14121a, roughness: 0.6 });
+    g.add(this.mk(new THREE.BoxGeometry(0.55, 1.6, 0.6), purple, -0.28, 1.3, 0));
+    g.add(this.mk(new THREE.BoxGeometry(0.55, 1.6, 0.6), green, 0.28, 1.3, 0));
+    g.add(this.mk(new THREE.SphereGeometry(0.5, 14, 14), white, 0, 2.6, 0.05));
+    g.add(this.mk(new THREE.SphereGeometry(0.12, 8, 8), red, 0, 2.5, 0.5));
+    g.add(this.mk(new THREE.SphereGeometry(0.06, 8, 8), dark, -0.18, 2.68, 0.42)); g.add(this.mk(new THREE.SphereGeometry(0.06, 8, 8), dark, 0.18, 2.68, 0.42));
+    const smile = this.mk(new THREE.TorusGeometry(0.22, 0.04, 6, 14, Math.PI), red, 0, 2.45, 0.46); smile.rotation.x = Math.PI; g.add(smile);
+    const hats: [number, THREE.Material][] = [[-0.4, green], [0, purple], [0.4, green]];
+    for (const [x, m] of hats) { const c = this.mk(new THREE.ConeGeometry(0.16, 0.7, 6), m, x, 3.3, 0); c.rotation.z = -x * 0.6; g.add(c); g.add(this.mk(new THREE.SphereGeometry(0.08, 8, 8), gold, x * 1.5, 3.5, 0)); }
+    g.add(this.mk(new THREE.CapsuleGeometry(0.14, 0.6, 4, 8), purple, -0.8, 1.6, 0.2)); g.add(this.mk(new THREE.CapsuleGeometry(0.14, 0.6, 4, 8), green, 0.8, 1.6, 0.2));
+    g.add(this.mk(new THREE.BoxGeometry(0.3, 0.44, 0.03), white, 1.0, 1.2, 0.3));
+  }
+  // 고목숲 — 거대 전갈
+  private bossScorpion(g: THREE.Group) {
+    const sh = new THREE.MeshStandardMaterial({ color: 0x2a2630, roughness: 0.6, metalness: 0.2, flatShading: true });
+    const shD = new THREE.MeshStandardMaterial({ color: 0x1c1a22, roughness: 0.7, flatShading: true });
+    const glow = new THREE.MeshStandardMaterial({ color: 0x5aff6a, emissive: 0x2fd04a, emissiveIntensity: 1.0, roughness: 0.4, flatShading: true });
+    const body = this.mk(new THREE.SphereGeometry(1.1, 14, 12), sh, 0, 0.9, 0); body.scale.set(1.3, 0.7, 1.6); g.add(body);
+    g.add(this.mk(new THREE.SphereGeometry(0.55, 12, 12), sh, 0, 0.9, 1.3));
+    g.add(this.mk(new THREE.SphereGeometry(0.09, 8, 8), glow, -0.2, 1.1, 1.7)); g.add(this.mk(new THREE.SphereGeometry(0.09, 8, 8), glow, 0.2, 1.1, 1.7));
+    for (const s of [-1, 1]) { g.add(this.mk(new THREE.CapsuleGeometry(0.16, 0.7, 4, 8), sh, s * 1.0, 0.8, 1.6)); g.add(this.mk(new THREE.ConeGeometry(0.22, 0.6, 6), shD, s * 1.3, 0.8, 2.2)); }
+    for (let i = 0; i < 5; i++) { const t = i / 4; g.add(this.mk(new THREE.SphereGeometry(0.3 - t * 0.06, 10, 10), sh, 0, 0.9 + t * 1.8, -1.3 - Math.sin(t * 2) * 0.2 + t * 0.3)); }
+    g.add(this.mk(new THREE.ConeGeometry(0.16, 0.6, 6), glow, 0, 2.7, -0.3));
+    for (const s of [-1, 1]) for (let i = 0; i < 3; i++) g.add(this.mk(new THREE.CapsuleGeometry(0.07, 0.5, 4, 6), shD, s * 0.9, 0.5, 0.6 - i * 0.5));
+  }
+  // 황야 — 미라
+  private bossMummy(g: THREE.Group) {
+    const wrap = new THREE.MeshStandardMaterial({ color: 0xd8cdab, roughness: 0.95, flatShading: true });
+    const wrapD = new THREE.MeshStandardMaterial({ color: 0xb3a585, roughness: 0.95, flatShading: true });
+    const eye = new THREE.MeshStandardMaterial({ color: 0x7fe0ff, emissive: 0x3fb8ff, emissiveIntensity: 1.4 });
+    g.add(this.mk(new THREE.BoxGeometry(0.9, 1.5, 0.6), wrap, 0, 1.4, 0));
+    g.add(this.mk(new THREE.BoxGeometry(0.95, 0.2, 0.62), wrapD, 0, 1.7, 0)); g.add(this.mk(new THREE.BoxGeometry(0.95, 0.2, 0.62), wrapD, 0, 1.1, 0));
+    g.add(this.mk(new THREE.SphereGeometry(0.46, 12, 12), wrap, 0, 2.5, 0.05));
+    g.add(this.mk(new THREE.SphereGeometry(0.08, 8, 8), eye, -0.16, 2.55, 0.4)); g.add(this.mk(new THREE.SphereGeometry(0.08, 8, 8), eye, 0.16, 2.55, 0.4));
+    for (const s of [-1, 1]) { const a = this.mk(new THREE.CapsuleGeometry(0.16, 0.9, 4, 8), wrap, s * 0.7, 1.7, 0.5); a.rotation.x = -1.2; g.add(a); }
+    g.add(this.mk(new THREE.BoxGeometry(0.1, 0.8, 0.05), wrapD, -0.3, 0.7, 0.35)); g.add(this.mk(new THREE.BoxGeometry(0.1, 0.6, 0.05), wrapD, 0.35, 0.8, 0.35));
+  }
+  // 용암 — 삼두룡(최강)
+  private bossDragon(g: THREE.Group) {
+    const scale = new THREE.MeshStandardMaterial({ color: 0x7a1f1f, roughness: 0.6, flatShading: true });
+    const scaleD = new THREE.MeshStandardMaterial({ color: 0x521414, roughness: 0.65, flatShading: true });
+    const belly = new THREE.MeshStandardMaterial({ color: 0xd98a2a, roughness: 0.6, flatShading: true });
+    const eye = new THREE.MeshStandardMaterial({ color: 0xffd000, emissive: 0xffaa00, emissiveIntensity: 2 });
+    const fire = new THREE.MeshStandardMaterial({ color: 0xff5a1a, emissive: 0xff3a00, emissiveIntensity: 1.2 });
+    const body = this.mk(new THREE.SphereGeometry(1.5, 14, 14), scale, 0, 1.6, 0); body.scale.set(1.2, 1.1, 1.3); g.add(body);
+    g.add(this.mk(new THREE.SphereGeometry(1.0, 12, 12), belly, 0, 1.3, 0.6));
+    const neck = (x: number) => {
+      g.add(this.mk(new THREE.CylinderGeometry(0.22, 0.3, 1.4, 8), scaleD, x, 2.6, 0.5));
+      const h = this.mk(new THREE.SphereGeometry(0.45, 12, 12), scale, x * 1.3, 3.3, 0.9); h.scale.set(1, 0.9, 1.3); g.add(h);
+      g.add(this.mk(new THREE.ConeGeometry(0.18, 0.5, 6), scaleD, x * 1.3, 3.25, 1.35));
+      g.add(this.mk(new THREE.SphereGeometry(0.09, 8, 8), eye, x * 1.3 - 0.15, 3.42, 1.3)); g.add(this.mk(new THREE.SphereGeometry(0.09, 8, 8), eye, x * 1.3 + 0.15, 3.42, 1.3));
+      g.add(this.mk(new THREE.SphereGeometry(0.14, 8, 8), fire, x * 1.3, 3.3, 1.75));
+      for (const s of [-1, 1]) g.add(this.mk(new THREE.ConeGeometry(0.08, 0.4, 5), scaleD, x * 1.3 + s * 0.2, 3.7, 0.8));
+    };
+    neck(-1); neck(0); neck(1);
+    for (const s of [-1, 1]) { const w = this.mk(new THREE.BoxGeometry(2.2, 0.1, 1.4), scaleD, s * 2.2, 2.2, -0.6); w.rotation.z = s * 0.3; g.add(w); }
+    for (const s of [-1, 1]) g.add(this.mk(new THREE.CapsuleGeometry(0.35, 0.7, 4, 8), scale, s * 0.8, 0.6, 0.2));
+    g.add(this.mk(new THREE.ConeGeometry(0.4, 2.4, 7), scaleD, 0, 1.0, -1.8));
   }
   private buildProp(): THREE.Group {
     const g = new THREE.Group(); const color = this.theme.propColor;

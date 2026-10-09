@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Engine3D, type EngineOptions, type GameResult3D, type Hud3D, type ShopItem, type Upgrade3D } from "@/lib/game/engine3d";
-import { addSilver } from "@/lib/game/save3d";
+import { addGold } from "@/lib/game/save3d";
 
 type Phase = "playing" | "levelup" | "paused" | "over";
 
@@ -19,7 +19,7 @@ const RARITY: Record<string, { label: string; border: string; bg: string; glow: 
   legendary: { label: "LEGENDARY", border: "border-amber-400", bg: "bg-gradient-to-b from-amber-800/80 to-slate-900/90", glow: "shadow-[0_0_40px_rgba(251,191,36,0.6)]", ribbon: "bg-amber-400/90 text-black", badge: "bg-amber-500", ring: "ring-amber-300", plate: "linear-gradient(145deg,#ffd964,#a65a0b)" },
 };
 
-export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStageClear }: { opts?: EngineOptions; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStageClear?: () => void }) {
+export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStageClear, onMiniKill }: { opts?: EngineOptions; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStageClear?: () => void; onMiniKill?: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine3D | null>(null);
   const miniRef = useRef<HTMLCanvasElement>(null);
@@ -74,6 +74,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
       onLevelUp: (c) => { setChoices(c); setPhase("levelup"); },
       onGameOver: (r) => { setResult(r); setPhase("over"); },
       onPause: (paused) => setPhase(paused ? "paused" : "playing"),
+      onMiniKill: () => onMiniKill?.(),
     }, opts);
     engineRef.current = engine;
     engine.start();
@@ -86,7 +87,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
   useEffect(() => {
     if (phase !== "over" || !result || awarded.current) return;
     awarded.current = true;
-    addSilver(result.gold);
+    addGold(result.gold);
     onEarnedSilver?.(result.gold);
     setCountSilver(0);
     const target = result.gold, dur = 900, t0 = performance.now();
@@ -104,34 +105,39 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
     if (!ctx) return;
     const S = cv.width;
     const c = S / 2;
-    const scale = (S / 2 / hud.minimap.r) * 0.92;
+    // 플레이어 중심 + 시점(카메라 yaw) 회전 — 화면 전방이 미니맵 위쪽
+    const view = 70; // 미니맵이 보여주는 반경(월드 단위)
+    const scale = (S / 2 / view) * 0.92;
+    const ca = Math.cos(hud.minimap.yaw), sa = Math.sin(hud.minimap.yaw);
+    const px = hud.minimap.px, pz = hud.minimap.pz;
+    const R = (S / 2) * 0.92;
     ctx.clearRect(0, 0, S, S);
-    // 아레나 원
-    ctx.fillStyle = "rgba(10,14,24,0.7)";
-    ctx.beginPath(); ctx.arc(c, c, (S / 2) * 0.92, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(c, c, (S / 2) * 0.92, 0, Math.PI * 2); ctx.stroke();
-    // 적 + 아이템 마커
+    ctx.save();
+    ctx.beginPath(); ctx.arc(c, c, R, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(10,14,24,0.72)"; ctx.fill();
+    ctx.clip(); // 원 밖으로 안 넘치게
+    // 좌표 변환: 월드 → 플레이어 상대 → 시점 회전 → 화면
+    const toScreen = (wx: number, wz: number) => {
+      const rx = wx - px, rz = wz - pz;
+      const sx = rx * ca - rz * sa, sz = rx * sa + rz * ca;
+      return [c + sx * scale, c + sz * scale] as const;
+    };
     for (const d of hud.minimap.dots) {
-      const mx = c + d.x * scale, my = c + d.z * scale;
-      if (d.t === "c") { // 보물상자: 금색 사각형
-        ctx.fillStyle = "#ffcf4d"; ctx.strokeStyle = "#7a5a10"; ctx.lineWidth = 1;
-        ctx.fillRect(mx - 3, my - 3, 6, 6); ctx.strokeRect(mx - 3, my - 3, 6, 6); continue;
-      }
-      if (d.t === "h") { // 생명력: 분홍 하트 점
-        ctx.fillStyle = "#ff3b5c"; ctx.beginPath(); ctx.arc(mx, my, 3, 0, Math.PI * 2); ctx.fill(); continue;
-      }
-      if (d.t === "m") { // 자석: 빨강 테두리 점
-        ctx.fillStyle = "#ff4b4b"; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.arc(mx, my, 3.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); continue;
-      }
+      const [mx, my] = toScreen(d.x, d.z);
+      if (d.t === "c") { ctx.fillStyle = "#ffcf4d"; ctx.strokeStyle = "#7a5a10"; ctx.lineWidth = 1; ctx.fillRect(mx - 3, my - 3, 6, 6); ctx.strokeRect(mx - 3, my - 3, 6, 6); continue; }
+      if (d.t === "h") { ctx.fillStyle = "#ff3b5c"; ctx.beginPath(); ctx.arc(mx, my, 3, 0, Math.PI * 2); ctx.fill(); continue; }
+      if (d.t === "m") { ctx.fillStyle = "#ff4b4b"; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(mx, my, 3.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); continue; }
       ctx.fillStyle = d.t === "b" ? "#ff3b3b" : d.t === "e" ? "#00e5ff" : "#f87171";
       const r = d.t === "b" ? 4 : d.t === "e" ? 2.5 : 1.6;
       ctx.beginPath(); ctx.arc(mx, my, r, 0, Math.PI * 2); ctx.fill();
     }
-    // 플레이어
+    ctx.restore();
+    // 테두리 원
+    ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(c, c, R, 0, Math.PI * 2); ctx.stroke();
+    // 플레이어(항상 중앙, 위쪽을 향함)
     ctx.fillStyle = "#4ea8ff";
-    ctx.beginPath(); ctx.arc(c + hud.minimap.px * scale, c + hud.minimap.pz * scale, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(c, c - 6); ctx.lineTo(c - 4.5, c + 4.5); ctx.lineTo(c + 4.5, c + 4.5); ctx.closePath(); ctx.fill();
   }, [hud]);
 
   const pick = (id: string) => { engineRef.current?.chooseUpgrade(id); setPhase("playing"); };
@@ -377,7 +383,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
             <Stat label="생존" value={fmtTime(result.time)} />
           </div>
           <div className="mx-auto mt-5 w-fit rounded-2xl bg-amber-500/15 px-6 py-3 text-center ring-1 ring-amber-500/40">
-            <div className="text-xs font-bold text-amber-200/80">획득 실버</div>
+            <div className="text-xs font-bold text-amber-200/80">획득 골드</div>
             <div className="text-3xl font-black text-amber-300">🪙 {countSilver}</div>
           </div>
           <div className="mt-6 flex justify-center gap-3">
