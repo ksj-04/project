@@ -5,6 +5,7 @@ import * as THREE from "three";
 export interface CharLook {
   skin: number; cloth: number; cloth2: number; accent: number; hair: number;
   build: "muscle" | "mage" | "slim"; head: string; item: string; cape?: number; metal?: number;
+  glove?: number; boot?: number; // 장갑/부츠 색 (없으면 피부/기본 어두운색)
 }
 export interface CharModel { group: THREE.Group; body: THREE.Group; armL: THREE.Group; armR: THREE.Group; legL: THREE.Group; legR: THREE.Group; }
 
@@ -35,10 +36,10 @@ export function charLook(a: string, playerColor?: number): CharLook {
     brawler:   { skin: 0xd09050, cloth: 0xe0773a, cloth2: 0x8a3a1a, accent: 0xffcf4d, hair: 0x2a1a10, build: "muscle", head: "hair", item: "none" },
     mechanic:  { skin: 0xc7cfd8, cloth: 0x8a94a0, cloth2: 0x4a525c, accent: 0x33c9ff, hair: 0x2a2d33, build: "slim", head: "helmet_visor", item: "wrench", metal: 0.6 },
     chrono:    { cloth: 0x9b8cff, cloth2: 0x5b4bd0, accent: 0xbfb0ff, hair: 0x6a5acd, build: "mage", head: "hood", item: "staff" },
-    onepunch:  { skin: 0xf0c89a, cloth: 0xf2c84b, cloth2: 0xd44a2a, accent: 0xffffff, hair: 0xf0c89a, build: "muscle", head: "bald", item: "none", cape: 0xd44a2a },
+    onepunch:  { skin: 0xf3cda0, cloth: 0xffd21e, cloth2: 0xe6b400, accent: 0xf4c430, hair: 0xf3cda0, build: "muscle", head: "bald", item: "none", cape: 0xf5f3ee, glove: 0xd4342a, boot: 0xc62828, metal: 0.08 },
     bloodmage: { skin: 0xc98f8f, cloth: 0x6b2b3a, cloth2: 0x3a1420, accent: 0xff2a4a, hair: 0x1a1016, build: "mage", head: "hood", item: "staff" },
-    void:      { skin: 0x5a4a7a, cloth: 0x6b3bff, cloth2: 0x2a1060, accent: 0xcbb3ff, hair: 0x1a0a2a, build: "mage", head: "crown", item: "staff" },
-    duality:   { skin: 0xd6b86a, cloth: 0xffd36b, cloth2: 0x3a2a6a, accent: 0xffffff, hair: 0xffd84d, build: "muscle", head: "halo", item: "none", cape: 0xff5a2a },
+    void:      { skin: 0x5a4a7a, cloth: 0x6b3bff, cloth2: 0x2a1060, accent: 0xcbb3ff, hair: 0x1a0a2a, build: "mage", head: "crown", item: "staff", glove: 0x2a1060 },
+    rift:      { skin: 0xcdbce0, cloth: 0x5a2b8a, cloth2: 0x2a1046, accent: 0xffd34d, hair: 0x2a0a3a, build: "muscle", head: "crown", item: "sword", cape: 0x7b2bff, metal: 0.45, glove: 0x2a1046, boot: 0x2a1046 },
   };
   return { ...base, ...(table[a] ?? {}) };
 }
@@ -102,82 +103,103 @@ function addItem(arm: THREE.Group, item: string, accent: THREE.Material, dark: T
   arm.add(g);
 }
 
-// 캐릭터 모델 생성 (툰 변환은 호출자가 수행)
+// 둥근 모서리의 부드러운 발(부츠) — 박스보다 매끄럽다
+function makeFoot(mat: THREE.Material, x: number, y: number, z: number): THREE.Group {
+  const g = new THREE.Group(); g.position.set(x, y, z);
+  const heel = mk(new THREE.SphereGeometry(0.14, 12, 12), mat, 0, 0, -0.02); heel.scale.set(1, 0.8, 1.1); g.add(heel);
+  const toe = mk(new THREE.CapsuleGeometry(0.12, 0.16, 6, 12), mat, 0, -0.02, 0.14); toe.rotation.x = Math.PI / 2; toe.scale.set(1, 1, 0.8); g.add(toe);
+  return g;
+}
+
+// 캐릭터 모델 생성 (툰 변환은 호출자가 수행) — 부드러운 캡슐/구 기반의 고퀄 휴머노이드
 export function buildCharacterModel(ability: string, color?: number): CharModel {
   const group = new THREE.Group();
   const body = new THREE.Group(); group.add(body);
   const L = charLook(ability, color);
-  const skin = new THREE.MeshStandardMaterial({ color: L.skin, roughness: 0.55 });
-  const skinD = new THREE.MeshStandardMaterial({ color: tint(L.skin, 0.86), roughness: 0.6 });
-  const cloth = new THREE.MeshStandardMaterial({ color: L.cloth, roughness: 0.7, metalness: L.metal ?? 0 });
-  const cloth2 = new THREE.MeshStandardMaterial({ color: L.cloth2, roughness: 0.65, metalness: L.metal ?? 0 });
-  const accent = new THREE.MeshStandardMaterial({ color: L.accent, metalness: 0.5, roughness: 0.3 });
+  const skin = new THREE.MeshStandardMaterial({ color: L.skin, roughness: 0.5 });
+  const skinD = new THREE.MeshStandardMaterial({ color: tint(L.skin, 0.9), roughness: 0.55 });
+  const cloth = new THREE.MeshStandardMaterial({ color: L.cloth, roughness: 0.62, metalness: L.metal ?? 0 });
+  const cloth2 = new THREE.MeshStandardMaterial({ color: L.cloth2, roughness: 0.6, metalness: L.metal ?? 0 });
+  const accent = new THREE.MeshStandardMaterial({ color: L.accent, metalness: 0.45, roughness: 0.32 });
   const hairM = new THREE.MeshStandardMaterial({ color: L.hair, roughness: 0.8 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x15151b, roughness: 0.6 });
-  const boot = new THREE.MeshStandardMaterial({ color: 0x23242a, roughness: 0.6 });
-  const slim = L.build !== "muscle";
+  const bootM = new THREE.MeshStandardMaterial({ color: L.boot ?? 0x26272e, roughness: 0.5, metalness: 0.12 });
+  const gloveM = new THREE.MeshStandardMaterial({ color: L.glove ?? L.skin, roughness: 0.5 });
+  const build = L.build;
+  const muscle = build === "muscle";
   const y = 1.98;
 
-  if (L.build === "muscle") {
-    body.add(mk(new THREE.BoxGeometry(0.78, 0.52, 0.42), cloth, 0, 1.4, 0));
-    body.add(mk(new THREE.SphereGeometry(0.2, 14, 14), cloth, -0.18, 1.46, 0.2));
-    body.add(mk(new THREE.SphereGeometry(0.2, 14, 14), cloth, 0.18, 1.46, 0.2));
-    body.add(mk(new THREE.BoxGeometry(0.5, 0.46, 0.38), cloth2, 0, 1.02, 0.02));
-    body.add(mk(new THREE.SphereGeometry(0.24, 12, 12), skin, -0.46, 1.56, 0));
-    body.add(mk(new THREE.SphereGeometry(0.24, 12, 12), skin, 0.46, 1.56, 0));
-    body.add(mk(new THREE.BoxGeometry(0.62, 0.14, 0.42), accent, 0, 0.8, 0));
-    body.add(mk(new THREE.BoxGeometry(0.64, 0.4, 0.44), cloth2, 0, 0.62, 0));
+  // ----- 몸통 -----
+  if (build === "mage") {
+    // 치렁한 로브 (아래로 넓어지는 매끄러운 형태)
+    body.add(mk(new THREE.CylinderGeometry(0.27, 0.66, 1.2, 22), cloth, 0, 0.62, 0));
+    body.add(mk(new THREE.SphereGeometry(0.28, 18, 16), cloth, 0, 1.28, 0));            // 가슴
+    body.add(mk(new THREE.TorusGeometry(0.27, 0.045, 10, 22), accent, 0, 1.08, 0));     // 허리끈
   } else {
-    body.add(mk(new THREE.BoxGeometry(0.54, 0.62, 0.34), cloth, 0, 1.3, 0));
-    body.add(mk(new THREE.SphereGeometry(0.15, 12, 12), cloth, -0.31, 1.5, 0));
-    body.add(mk(new THREE.SphereGeometry(0.15, 12, 12), cloth, 0.31, 1.5, 0));
-    body.add(mk(new THREE.BoxGeometry(0.48, 0.1, 0.36), accent, 0, 1.0, 0));
-    if (L.build === "mage") {
-      body.add(mk(new THREE.CylinderGeometry(0.3, 0.62, 0.95, 16), cloth, 0, 0.5, 0));
-      body.add(mk(new THREE.CylinderGeometry(0.3, 0.64, 0.14, 16), cloth2, 0, 0.06, 0));
-    } else {
-      body.add(mk(new THREE.BoxGeometry(0.48, 0.34, 0.34), cloth2, 0, 0.78, 0));
-    }
+    const r = muscle ? 0.34 : 0.27;
+    const torso = mk(new THREE.CapsuleGeometry(r, 0.5, 8, 18), cloth, 0, 1.16, 0); torso.scale.set(1.06, 1.02, 0.82); body.add(torso);
+    // 가슴/복부 음영 패널
+    const chest = mk(new THREE.CapsuleGeometry(r * 0.78, 0.34, 6, 14), cloth2, 0, 1.12, 0.12); chest.scale.set(1.0, 1.0, 0.5); body.add(chest);
+    // 벨트 + 버클
+    body.add(mk(new THREE.CylinderGeometry(r * 0.96, r * 0.96, 0.13, 22), accent, 0, 0.82, 0));
+    body.add(mk(new THREE.BoxGeometry(0.15, 0.11, 0.05), cloth2, 0, 0.82, r * 0.78));
+    // 어깨
+    const sr = muscle ? 0.21 : 0.16, sx = muscle ? 0.42 : 0.31;
+    body.add(mk(new THREE.SphereGeometry(sr, 18, 16), cloth, -sx, 1.5, 0));
+    body.add(mk(new THREE.SphereGeometry(sr, 18, 16), cloth, sx, 1.5, 0));
   }
 
+  // ----- 망토 -----
   if (L.cape != null) {
-    const capeM = new THREE.MeshStandardMaterial({ color: L.cape, roughness: 0.7, side: THREE.DoubleSide });
-    const cape = mk(new THREE.BoxGeometry(0.66, 1.0, 0.05), capeM, 0, 1.2, -0.26); cape.rotation.x = 0.12; body.add(cape);
+    const capeM = new THREE.MeshStandardMaterial({ color: L.cape, roughness: 0.68, side: THREE.DoubleSide, metalness: 0.04 });
+    const cape = mk(new THREE.CylinderGeometry(0.38, 0.6, 1.35, 20, 1, true, Math.PI * 0.72, Math.PI * 0.56), capeM, 0, 1.0, -0.22);
+    cape.rotation.x = 0.1; body.add(cape);
+    body.add(mk(new THREE.TorusGeometry(0.2, 0.05, 8, 18, Math.PI), capeM, 0, 1.62, -0.06)); // 어깨 깃
   }
 
-  body.add(mk(new THREE.CylinderGeometry(0.12, 0.16, 0.16, 10), skin, 0, 1.76, 0));
+  // ----- 목 + 머리 -----
+  body.add(mk(new THREE.CylinderGeometry(0.11, 0.14, 0.18, 14), skin, 0, 1.74, 0));
   const headSkin = L.head === "skull" ? new THREE.MeshStandardMaterial({ color: 0xeef1f4, roughness: 0.5 }) : skin;
-  const head = mk(new THREE.SphereGeometry(0.27, 18, 18), headSkin, 0, y, 0); head.scale.set(0.98, 1.02, 0.96); body.add(head);
+  const head = mk(new THREE.SphereGeometry(0.27, 24, 22), headSkin, 0, y, 0); head.scale.set(0.98, 1.05, 0.97); body.add(head);
   if (L.head === "skull") {
-    body.add(mk(new THREE.SphereGeometry(0.06, 8, 8), dark, -0.1, y + 0.02, 0.22));
-    body.add(mk(new THREE.SphereGeometry(0.06, 8, 8), dark, 0.1, y + 0.02, 0.22));
+    body.add(mk(new THREE.SphereGeometry(0.055, 10, 10), dark, -0.1, y + 0.02, 0.22));
+    body.add(mk(new THREE.SphereGeometry(0.055, 10, 10), dark, 0.1, y + 0.02, 0.22));
     body.add(mk(new THREE.BoxGeometry(0.14, 0.05, 0.04), dark, 0, y - 0.13, 0.24));
   } else if (L.head !== "beak" && L.head !== "hood") {
-    body.add(mk(new THREE.SphereGeometry(0.04, 8, 8), dark, -0.1, y, 0.24));
-    body.add(mk(new THREE.SphereGeometry(0.04, 8, 8), dark, 0.1, y, 0.24));
-    body.add(mk(new THREE.BoxGeometry(0.12, 0.03, 0.04), dark, 0, y - 0.12, 0.25));
+    // 흰자 + 눈동자 (좀 더 또렷한 눈)
+    for (const sx of [-0.1, 0.1]) {
+      const white = mk(new THREE.SphereGeometry(0.045, 12, 12), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }), sx, y + 0.01, 0.235); white.scale.set(1, 1.2, 0.6); body.add(white);
+      body.add(mk(new THREE.SphereGeometry(0.022, 10, 10), dark, sx, y + 0.01, 0.265));
+      body.add(mk(new THREE.BoxGeometry(0.07, 0.02, 0.02), hairM, sx, y + 0.1, 0.235)); // 눈썹
+    }
+    body.add(mk(new THREE.BoxGeometry(0.11, 0.025, 0.04), new THREE.MeshStandardMaterial({ color: tint(L.skin, 0.7), roughness: 0.6 }), 0, y - 0.12, 0.25));
   }
   addHead(body, L, y, hairM, accent, cloth2, dark);
 
-  const au = slim ? 0.13 : 0.16, al = slim ? 0.11 : 0.14;
-  const shoulderY = slim ? 1.5 : 1.56, shoulderX = slim ? 0.33 : 0.48;
-  const sleeve = L.build === "mage" ? cloth : skin;
+  // ----- 팔 (상완=옷, 하완/손=장갑) -----
+  const shoulderY = muscle ? 1.54 : 1.48, shoulderX = muscle ? 0.44 : 0.32;
+  const au = muscle ? 0.15 : 0.12, al = muscle ? 0.13 : 0.1;
   const arm = (side: number) => {
     const pv = new THREE.Group(); pv.position.set(side * shoulderX, shoulderY, 0);
-    pv.add(mk(new THREE.CapsuleGeometry(au, 0.36, 6, 10), sleeve, 0, -0.26, 0));
-    pv.add(mk(new THREE.CapsuleGeometry(al, 0.34, 6, 10), skinD, 0, -0.6, 0.02));
-    pv.add(mk(new THREE.SphereGeometry(slim ? 0.12 : 0.15, 12, 12), skin, 0, -0.86, 0.04));
+    pv.add(mk(new THREE.CapsuleGeometry(au, 0.34, 8, 14), cloth, 0, -0.26, 0));           // 상완
+    pv.add(mk(new THREE.CapsuleGeometry(al, 0.3, 8, 14), gloveM, 0, -0.58, 0.01));         // 하완(장갑)
+    const hand = mk(new THREE.SphereGeometry(muscle ? 0.135 : 0.115, 14, 14), gloveM, 0, -0.8, 0.03); hand.scale.set(1, 1.1, 1); pv.add(hand); // 주먹
     body.add(pv); return pv;
   };
   const armL = arm(-1), armR = arm(1);
 
-  const legCloth = L.build === "mage" ? cloth2 : cloth;
+  // ----- 다리 (허벅지=옷, 종아리/발=부츠) -----
+  const hipX = muscle ? 0.19 : 0.17;
   const leg = (side: number) => {
-    const pv = new THREE.Group(); pv.position.set(side * 0.2, 0.95, 0);
-    const len = L.build === "mage" ? 0.22 : 0.42;
-    pv.add(mk(new THREE.CapsuleGeometry(slim ? 0.14 : 0.17, len, 6, 10), legCloth, 0, -0.3, 0));
-    if (L.build !== "mage") pv.add(mk(new THREE.CapsuleGeometry(0.13, 0.38, 6, 10), skin, 0, -0.64, 0));
-    pv.add(mk(new THREE.BoxGeometry(0.22, 0.16, 0.4), boot, 0, L.build === "mage" ? -0.56 : -0.9, 0.07));
+    const pv = new THREE.Group(); pv.position.set(side * hipX, 0.92, 0);
+    if (build === "mage") {
+      pv.add(mk(new THREE.CapsuleGeometry(0.14, 0.2, 8, 14), cloth2, 0, -0.26, 0));
+      pv.add(makeFoot(bootM, 0, -0.52, 0.04));
+    } else {
+      pv.add(mk(new THREE.CapsuleGeometry(muscle ? 0.16 : 0.14, 0.34, 8, 14), cloth, 0, -0.3, 0));   // 허벅지
+      pv.add(mk(new THREE.CapsuleGeometry(muscle ? 0.135 : 0.12, 0.3, 8, 14), bootM, 0, -0.64, 0));   // 종아리(부츠)
+      pv.add(makeFoot(bootM, 0, -0.88, 0.04));
+    }
     body.add(pv); return pv;
   };
   const legL = leg(-1), legR = leg(1);

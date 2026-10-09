@@ -1,6 +1,6 @@
 // 영구 저장 — localStorage 기반
 import {
-  CHARACTERS, STARTER_ID, GRADE_META, getCharacter,
+  CHARACTERS, STARTER_ID, STAGES, GRADE_META, getCharacter,
   PULL_COST_SINGLE, PULL_COST_TEN, PULL_MILESTONES,
   CHAR_MAX_LEVEL, upgradeCopyCost, upgradeGoldCost, rollGachaChar,
   type Grade,
@@ -8,6 +8,39 @@ import {
 
 const KEY = "survival3d_save_v2";
 const OLD_KEY = "survival3d_save_v1";
+
+// ───────── 계정 연동 (사용자별 저장 / 관리자 모드) ─────────
+let activeUser: string | null = null;
+let adminMode = false;
+
+// 로그인한 사용자/관리자 여부를 설정 — 이후 모든 저장/불러오기가 해당 계정에 적용된다.
+export function setActiveUser(username: string | null, admin = false) {
+  activeUser = username;
+  adminMode = admin;
+}
+export function isAdminActive(): boolean { return adminMode; }
+function storageKey(): string {
+  return activeUser ? `${KEY}:${activeUser}` : KEY;
+}
+
+// 관리자: 모든 캐릭터 해금 + 최대 강화 + 재화·모든 스테이지 클리어
+const ADMIN_GOLD = 999_999_999;
+function applyAdmin(d: SaveData): SaveData {
+  const owned = CHARACTERS.map((c) => c.id);
+  const copies = { ...d.copies };
+  const charLevel = { ...d.charLevel };
+  for (const c of CHARACTERS) { copies[c.id] = Math.max(copies[c.id] ?? 0, 9999); charLevel[c.id] = CHAR_MAX_LEVEL; }
+  const selected = owned.includes(d.selected) ? d.selected : STARTER_ID;
+  return {
+    gold: ADMIN_GOLD, owned, copies, charLevel, selected,
+    sensitivity: d.sensitivity,
+    clearedStages: STAGES.map((s) => s.id),
+    tickets: Math.max(d.tickets, 999),
+    pullTotal: Math.max(d.pullTotal, PULL_MILESTONES[PULL_MILESTONES.length - 1]),
+    selectorTickets: Math.max(d.selectorTickets, 99),
+    milestonesClaimed: [...PULL_MILESTONES],
+  };
+}
 
 export interface SaveData {
   gold: number;
@@ -32,11 +65,16 @@ function defaults(): SaveData {
 }
 
 export function loadSave(): SaveData {
+  const d = readSave();
+  return adminMode ? applyAdmin(d) : d;
+}
+
+function readSave(): SaveData {
   if (typeof window === "undefined") return defaults();
   const base = defaults();
   const ids = new Set(CHARACTERS.map((c) => c.id));
   try {
-    const raw = window.localStorage.getItem(KEY);
+    const raw = window.localStorage.getItem(storageKey());
     if (raw) {
       const d = JSON.parse(raw) as Partial<SaveData>;
       let owned = Array.isArray(d.owned) ? d.owned.filter((id) => ids.has(id)) : [];
@@ -71,7 +109,7 @@ export function loadSave(): SaveData {
 
 export function writeSave(data: SaveData) {
   if (typeof window === "undefined") return;
-  try { window.localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* ignore */ }
+  try { window.localStorage.setItem(storageKey(), JSON.stringify(data)); } catch { /* ignore */ }
 }
 
 export function clearStage(id: string): SaveData {

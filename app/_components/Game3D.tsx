@@ -37,6 +37,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
   const [locked, setLocked] = useState(false);
   const [sens, setSens] = useState(sensitivity);
   const [toast, setToast] = useState("");
+  const [notice, setNotice] = useState<{ text: string; kind: "legend" | "evolve" } | null>(null);
   const prevChapter = useRef(1);
   const stageClearedRef = useRef(false);
 
@@ -58,6 +59,12 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
     }
   }, [hud?.chapter, hud?.mapName]);
 
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), notice.kind === "evolve" ? 3200 : 2600);
+    return () => clearTimeout(id);
+  }, [notice]);
+
   const toggleLock = () => { const n = !locked; setLocked(n); engineRef.current?.setCameraLocked(n); };
   const changeSens = (v: number) => { setSens(v); engineRef.current?.setSensitivity(v); onSensitivity?.(v); };
 
@@ -75,6 +82,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
       onGameOver: (r) => { setResult(r); setPhase("over"); },
       onPause: (paused) => setPhase(paused ? "paused" : "playing"),
       onMiniKill: () => onMiniKill?.(),
+      onNotice: (text, kind) => setNotice({ text, kind: kind ?? "legend" }),
     }, opts);
     engineRef.current = engine;
     engine.start();
@@ -176,6 +184,23 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
         </button>
       )}
 
+      {/* 전설 전환 / 진화 알림 배너 */}
+      {notice && (
+        <div className="pointer-events-none absolute left-1/2 top-24 z-30 -translate-x-1/2 px-4">
+          <div
+            className={`flex items-center gap-2 rounded-2xl border-2 px-6 py-3 text-center shadow-2xl backdrop-blur ${notice.kind === "evolve" ? "border-rose-300 bg-gradient-to-b from-rose-600/90 to-orange-700/90" : "border-amber-300 bg-gradient-to-b from-amber-500/90 to-yellow-600/90"}`}
+            style={{ animation: "noticePop 0.35s cubic-bezier(0.2,1.4,0.4,1) both" }}
+          >
+            <span className="text-2xl">{notice.kind === "evolve" ? "🔥" : "⭐"}</span>
+            <div className="flex flex-col items-start leading-tight">
+              <span className={`text-[10px] font-black uppercase tracking-[0.3em] ${notice.kind === "evolve" ? "text-rose-100" : "text-amber-900"}`}>{notice.kind === "evolve" ? "EVOLUTION" : "LEGEND UNLOCKED"}</span>
+              <span className="text-lg font-black text-white [text-shadow:_0_2px_3px_rgba(0,0,0,0.6)] sm:text-xl">{notice.text}</span>
+            </div>
+          </div>
+          <style>{`@keyframes noticePop{0%{transform:translateY(-16px) scale(0.8);opacity:0}100%{transform:translateY(0) scale(1);opacity:1}}`}</style>
+        </div>
+      )}
+
       {/* 챕터 진입 토스트 */}
       {toast && (
         <div className="pointer-events-none absolute left-1/2 top-1/3 z-20 -translate-x-1/2 rounded-2xl bg-fuchsia-600/80 px-8 py-4 text-2xl font-black text-white shadow-2xl backdrop-blur">
@@ -211,6 +236,20 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
                 <div className="h-full bg-gradient-to-b from-cyan-200 via-sky-400 to-sky-600 transition-[width] duration-150" style={{ width: `${xpPct}%` }} />
               </div>
             </div>
+            {/* 궁극기 게이지 (차원 붕괴 등) */}
+            {hud.ult && (() => {
+              const ready = hud.ult.charge >= hud.ult.max;
+              const pct = Math.min(100, (hud.ult.charge / hud.ult.max) * 100);
+              return (
+                <div className="flex items-center gap-2">
+                  <span className={`rounded-md border-2 border-black/70 bg-gradient-to-b px-2 py-0.5 text-[11px] font-black text-white shadow-[0_2px_0_rgba(0,0,0,0.5)] ${ready ? "from-fuchsia-400 to-purple-600 animate-pulse" : "from-violet-500 to-purple-800"}`}>🗡 {hud.ult.name}</span>
+                  <div className="relative h-4 flex-1 overflow-hidden rounded-lg border-2 border-black/70 bg-slate-950/80 shadow-[0_2px_0_rgba(0,0,0,0.6)]">
+                    <div className={`h-full bg-gradient-to-b transition-[width] duration-150 ${ready ? "from-fuchsia-300 via-fuchsia-400 to-purple-600" : "from-violet-300 via-violet-400 to-purple-700"}`} style={{ width: `${pct}%` }} />
+                    <span className="absolute inset-0 flex items-center justify-center text-[10px] font-black text-white [text-shadow:_0_1px_2px_rgba(0,0,0,0.9)]">{ready ? "READY! 자동 발동" : `${hud.ult.charge} / ${hud.ult.max}`}</span>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

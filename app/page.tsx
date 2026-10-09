@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Game3D from "./_components/Game3D";
 import MenuBackground from "./_components/MenuBackground";
 import CharacterPreview from "./_components/CharacterPreview";
+import AuthScreen from "./_components/AuthScreen";
 import {
   CHARACTERS, STAGES, STARTER_ID, GRADE_META, getCharacter, buildEngineOptions,
   PULL_COST_SINGLE, PULL_COST_TEN, PULL_MILESTONES,
@@ -12,9 +13,10 @@ import {
 } from "@/lib/game/content3d";
 import {
   loadSave, selectCharacter, setSensitivity, clearStage,
-  gachaPull, claimSelector, upgradeChar, grantPullTickets,
+  gachaPull, claimSelector, upgradeChar, grantPullTickets, setActiveUser,
   type SaveData, type PullResult,
 } from "@/lib/game/save3d";
+import { currentUser, logout, type SessionUser } from "@/lib/game/auth3d";
 
 type Screen = "menu" | "select" | "stages" | "gacha" | "game";
 
@@ -37,9 +39,34 @@ export default function Home() {
   const [preview, setPreview] = useState<string>(STARTER_ID);
   const [pullResults, setPullResults] = useState<PullResult[] | null>(null);
   const [pullMilestones, setPullMilestones] = useState<number[]>([]);
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
 
-  useEffect(() => { setSave(loadSave()); }, []);
+  // 로그인 세션 복원
+  useEffect(() => {
+    const u = currentUser();
+    if (u) { setActiveUser(u.username, u.isAdmin); setUser(u); setSave(loadSave()); }
+    setAuthReady(true);
+  }, []);
   useEffect(() => { if (screen === "select") setPreview(save.selected); }, [screen, save.selected]);
+
+  const handleAuth = (u: SessionUser) => {
+    setActiveUser(u.username, u.isAdmin);
+    setUser(u);
+    setSave(loadSave());
+    setScreen("menu");
+  };
+  const handleLogout = () => {
+    logout();
+    setActiveUser(null);
+    setUser(null);
+    setSave(emptySave());
+    setScreen("menu");
+  };
+
+  // 인증 게이트 — 로그인 전에는 로그인/회원가입 화면
+  if (!authReady) return <main className="flex min-h-[100dvh] w-full items-center justify-center bg-[#05070f] text-white"><span className="text-sm font-bold text-slate-400">불러오는 중…</span></main>;
+  if (!user) return <AuthScreen onAuth={handleAuth} />;
 
   if (screen === "game") {
     const char = getCharacter(save.selected);
@@ -78,10 +105,16 @@ export default function Home() {
       {/* 상단 바 */}
       <div className="relative z-10 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2">
         <h1 className={`text-2xl font-black sm:text-3xl ${screen === "menu" ? "invisible" : ""}`}><span className="text-sky-400">서바이버</span> 오브 미스</h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-full border-2 border-black/50 bg-amber-500/20 px-3 py-1.5 text-base font-black text-amber-300 ring-1 ring-amber-500/40">🪙 {save.gold}</span>
           <span className="rounded-full border-2 border-black/50 bg-sky-500/20 px-3 py-1.5 text-base font-black text-sky-300 ring-1 ring-sky-500/40">🎟 {save.tickets}</span>
           {save.selectorTickets > 0 && <span className="rounded-full border-2 border-black/50 bg-fuchsia-500/20 px-3 py-1.5 text-base font-black text-fuchsia-300 ring-1 ring-fuchsia-500/40">⭐ {save.selectorTickets}</span>}
+          {user && (
+            <span className={`rounded-full border-2 border-black/50 px-3 py-1.5 text-sm font-black ring-1 ${user.isAdmin ? "bg-rose-500/25 text-rose-200 ring-rose-500/50" : "bg-slate-700/40 text-slate-200 ring-white/15"}`}>
+              {user.isAdmin ? "🛡 관리자" : `👤 ${user.displayName}`}
+            </span>
+          )}
+          <button onClick={handleLogout} className="rounded-full border-2 border-black/50 bg-slate-800/70 px-3 py-1.5 text-sm font-black text-slate-300 ring-1 ring-white/10 transition-all hover:bg-slate-700 hover:text-white">로그아웃</button>
         </div>
       </div>
 

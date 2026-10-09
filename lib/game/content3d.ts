@@ -85,9 +85,9 @@ export const CHARACTERS: CharacterData[] = [
   { id: "void", name: "종말의 현신", icon: "🕳️", desc: "차원 균열·블랙홀", grade: "mythic", color: 0x9b6bff,
     startWeapon: "laser", stats: { maxHp: 130, moveSpeed: 8.4, damageMult: 1.4, fireRateMult: 1.15 },
     abilityName: "블랙홀", ability: "void" },
-  { id: "duality", name: "천상과 지옥의 주권자", icon: "☯️", desc: "천상·지옥 모드 교대", grade: "mythic", color: 0xffd36b,
-    startWeapon: "orbit", stats: { maxHp: 140, moveSpeed: 8.4, damageMult: 1.4, fireRateMult: 1.15 },
-    abilityName: "천상과 지옥", ability: "duality" },
+  { id: "rift", name: "차원파쇄자 : 아포칼립스", icon: "🗡️", desc: "시공간 균열을 쌓아 한 번에 파쇄하고, 차원 붕괴로 전장을 소멸시키는 멸망의 기사", grade: "mythic", color: 0xb06bff,
+    startWeapon: "melee", stats: { maxHp: 150, moveSpeed: 8.6, damageMult: 1.45, fireRateMult: 1.1 },
+    abilityName: "시공간 균열 / 차원 붕괴", ability: "rift" },
 ];
 
 export function getCharacter(id: string): CharacterData {

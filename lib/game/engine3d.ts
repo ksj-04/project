@@ -19,6 +19,7 @@ export interface Hud3D {
   hp: number; maxHp: number; kills: number; time: number; gold: number; mapName: string; chapter: number;
   keys: number; stamina: number; chestKind: "silver" | "gold" | null;
   boss: BossHud | null; mini: BossHud | null; bossIn: number | null; portal: boolean;
+  ult: { charge: number; max: number; name: string } | null; // 궁극기(차원 붕괴 등) 게이지
   minimap: { px: number; pz: number; r: number; yaw: number; dots: MiniDot[] };
 }
 export interface Upgrade3D { id: string; title: string; description: string; icon: string; rarity: Rarity; }
@@ -30,6 +31,7 @@ export interface Engine3DCallbacks {
   onGameOver: (result: GameResult3D) => void;
   onPause: (paused: boolean) => void;
   onMiniKill?: () => void;
+  onNotice?: (text: string, kind?: "legend" | "evolve") => void; // 전설 전환/진화 알림
 }
 
 type Mode = "playing" | "levelup" | "paused" | "gameover";
@@ -64,6 +66,13 @@ interface MapTheme { name: string; sky: number; fog: number; ground: number; acc
 
 const UP = new THREE.Vector3(0, 1, 0);
 const ARENA = 118; // 훨씬 넓은 맵
+const RIFT_SHATTER_COUNT = 8; // 시공간 균열: 이 개수 쌓이면 일제히 파쇄
+const RIFT_ULT_KILLS = 30;   // 차원 붕괴: 처치 누적으로 게이지 충전
+const ONEPUNCH_ULT_KILLS = 30; // 원펀맨 진화 후: 처치 누적으로 궁극기 게이지 충전
+const ONEPUNCH_TRAIT_MAX = 10;      // 원펀맨: 공통(common) 특성 최대 레벨
+const ONEPUNCH_TRAIT_MAX_RARE = 6;  // 원펀맨: 희귀/에픽 특성 최대 레벨(도달 시 전설 전환)
+// 원펀맨 전용 — 레벨이 추적되는 특성(각 10레벨 도달 시 레전드/진화)
+const LEVELABLE_TRAITS = new Set(["damage", "attack_speed", "multishot", "move_speed", "max_hp", "pickup", "knockback", "jump"]);
 
 const THEMES: MapTheme[] = [
   { name: "초원", sky: 0x7fb0dc, fog: 0x86b7d8, ground: 0x3c6b3a, accent: 0x7cf3a0, prop: "tree", propColor: 0x2f6b36, tAmp: 1.0, tFreq: 1.0,
@@ -90,6 +99,18 @@ const THEMES: MapTheme[] = [
   { name: "메마른 황야", sky: 0xaa845f, fog: 0x977254, ground: 0x614a32, accent: 0xffb36b, prop: "rock", propColor: 0x54402e, tAmp: 1.2, tFreq: 0.6,
     feats: [{ x: 32, z: 26, r: 20, h: 20 }, { x: -38, z: -22, r: 22, h: 22 }, { x: 6, z: -40, r: 15, h: 13 }, { x: 44, z: -30, r: 14, h: 15 }],
     water: [] },
+];
+
+// 레벨업 때 제시되는 능력치 특성 (공용)
+const STAT_TRAITS: { id: string; title: string; description: string; icon: string; rarity: Rarity }[] = [
+  { id: "damage", title: "공격력 증가", description: "전체 데미지 +12%", icon: "⚔️", rarity: "common" },
+  { id: "attack_speed", title: "공격 속도", description: "전체 공격속도 +12%", icon: "⚡", rarity: "common" },
+  { id: "move_speed", title: "이동 속도", description: "이동 속도 +1.2", icon: "👟", rarity: "common" },
+  { id: "max_hp", title: "최대 체력", description: "최대 체력 +25 / 회복", icon: "❤️", rarity: "common" },
+  { id: "jump", title: "점프력", description: "점프 +15%", icon: "🦘", rarity: "common" },
+  { id: "pickup", title: "획득 범위", description: "흡수 범위 +2", icon: "🧲", rarity: "rare" },
+  { id: "knockback", title: "강한 타격", description: "넉백 +4", icon: "💥", rarity: "rare" },
+  { id: "multishot", title: "추가 발사체", description: "발사체 개수 +1", icon: "🎯", rarity: "epic" },
 ];
 
 const WEAPON_META: Record<WeaponType, { title: string; icon: string; desc: string; max: number }> = {
@@ -142,7 +163,15 @@ export class Engine3D {
   private ability = "none"; private abTimerA = 1.5; private stillTime = 0; private trailAccum = 0;
   private movingNow = false; private stealth = false; private abilityDmgMul = 1;
   private abTimerB = 2; private shield = 0; private voidGauge = 0; private killStacks = 0;
-  private dualityHeaven = true; private dualityTimer = 10;
+  // 차원파쇄자(rift): 시공간 균열 누적 + 차원 붕괴 게이지
+  private riftMarks: { mesh: THREE.Mesh; x: number; z: number }[] = [];
+  private collapseGauge = 0; private fxNodes: HTMLElement[] = [];
+  // 원펀맨(onepunch): 특성 레벨 추적 + 진화 + 궁극기
+  private opTraitLevels: Record<string, number> = {};
+  private opEvolved = false; private opUltGauge = 0; private opUltTimer = 0; private opMeteorCd = 0;
+  private opLegends = new Set<string>(); private opLegendTimers: Record<string, number> = {};
+  private opRedOv: HTMLElement | null = null;
+  private meteors: { mesh: THREE.Mesh; x: number; z: number; y: number; vy: number }[] = [];
   private demo = false; private demoDir = 0; private demoTurnCd = 0;
   private sun!: THREE.DirectionalLight;
   private patches: { mesh: THREE.Mesh; x: number; z: number; r: number; life: number; maxLife: number; dmg: number; slow: number; tick: number }[] = [];
@@ -312,6 +341,12 @@ export class Engine3D {
     geo.center(); geo.scale(0.5, 0.5, 0.5);
     return geo;
   }
+  // 서로 다른 지오메트리(인덱스 유무가 섞인)를 안전하게 병합 — 모두 non-indexed로 통일
+  private mergeGeos(geos: THREE.BufferGeometry[], fallback: THREE.BufferGeometry): THREE.BufferGeometry {
+    const nonIndexed = geos.map((g) => (g.index ? g.toNonIndexed() : g));
+    const merged = mergeGeometries(nonIndexed, false);
+    return merged ?? fallback;
+  }
   // 귀여운 금화(코인) 지오메트리 — 테두리 림 + 앞면 별 엠보스
   private makeCoinGeo(): THREE.BufferGeometry {
     const body = new THREE.CylinderGeometry(0.33, 0.33, 0.12, 26); body.rotateX(Math.PI / 2);
@@ -326,14 +361,14 @@ export class Engine3D {
     }
     s.closePath();
     const star = new THREE.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false }); star.translate(0, 0, 0.05);
-    return mergeGeometries([body, rim, star], false) ?? body;
+    return this.mergeGeos([body, rim, star], body);
   }
   // 자석(U자 말굽) 지오메트리
   private makeMagnetGeo(): THREE.BufferGeometry {
     const arc = new THREE.TorusGeometry(0.34, 0.16, 8, 16, Math.PI);
     const legL = new THREE.CylinderGeometry(0.16, 0.16, 0.34, 8); legL.translate(-0.34, -0.17, 0);
     const legR = new THREE.CylinderGeometry(0.16, 0.16, 0.34, 8); legR.translate(0.34, -0.17, 0);
-    const merged = mergeGeometries([arc, legL, legR], false) ?? arc;
+    const merged = this.mergeGeos([arc, legL, legR], arc);
     merged.rotateZ(Math.PI); merged.center();
     return merged;
   }
@@ -420,6 +455,8 @@ export class Engine3D {
     el.removeEventListener("pointerdown", this.bPDown); el.removeEventListener("pointermove", this.bPMove);
     window.removeEventListener("pointerup", this.bPUp); el.removeEventListener("wheel", this.bWheel);
     document.removeEventListener("pointerlockchange", this.bLock);
+    for (const n of this.fxNodes) n.remove(); this.fxNodes = [];
+    for (const m of this.meteors) this.scene.remove(m.mesh); this.meteors = [];
     this.renderer.dispose(); el.remove();
   }
   private lockPointer() { try { this.renderer.domElement.requestPointerLock?.(); } catch { /* ignore */ } }
@@ -800,6 +837,7 @@ export class Engine3D {
   // ===== 캐릭터 고유 능력 =====
   private updateAbilities(dt: number) {
     this.updatePatches(dt);
+    this.updateMeteors(dt);
     if (this.abTimerA > 0) this.abTimerA -= dt;
     if (this.abTimerB > 0) this.abTimerB -= dt;
     const p = this.player.position;
@@ -842,15 +880,233 @@ export class Engine3D {
         if (this.voidGauge >= 25) { this.voidGauge = 0; this.blackhole(); }
         else if (this.abTimerA <= 0) { this.abTimerA = 0.5; const t = this.randomEnemy(44); if (t) this.fireSpecial(new THREE.Vector3(t.obj.position.x - p.x, 0, t.obj.position.z - p.z).normalize(), "home", 18 * this.damageMult, 0x9b6bff, 26, 2); }
         break;
-      case "duality": // 천상/지옥 교대
-        this.dualityTimer -= dt;
-        if (this.dualityTimer <= 0) { this.dualityTimer = 10; this.dualityHeaven = !this.dualityHeaven; this.spawnRing(new THREE.Vector3(p.x, gy(), p.z), this.dualityHeaven ? 0xffe08a : 0xff5a2a, 8); }
-        if (this.abTimerB <= 0) {
-          if (this.dualityHeaven) { this.abTimerB = 1.4; const b = this.hp; this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.03); if (this.hp > b) this.pushHud(); const t = this.randomEnemy(44); if (t) this.fireSpecial(new THREE.Vector3(t.obj.position.x - p.x, 0, t.obj.position.z - p.z).normalize(), "home", 18 * this.damageMult, 0xffe08a, 26, 2); }
-          else { this.abTimerB = 1.2; this.playerBlast(p.x, p.z, 6, 20 * this.damageMult, 0xff5a2a); }
+      case "onepunch": // 원펀맨: 전설 특성 지속효과 + 진화 후 멸망의 주먹(운석 강림) 궁극기
+        this.updateOnepunchLegends(dt);
+        if (this.opUltTimer > 0) {
+          this.opUltTimer -= dt; this.opMeteorCd -= dt;
+          if (this.opMeteorCd <= 0) { this.opMeteorCd = 0.16; this.spawnMeteor(); }
+          if (this.opUltTimer <= 0) this.endOnepunchUlt();
+        } else if (this.opEvolved && this.opUltGauge >= ONEPUNCH_ULT_KILLS) {
+          this.opUltGauge = 0; this.startOnepunchUlt();
         }
         break;
+      case "rift": // 차원파쇄자: 시공간 균열(패시브) + 차원 붕괴(액티브)
+        // 패시브 — 공격 궤적에 균열을 남기고, 일정 개수가 쌓이면 일제히 파쇄
+        if (this.abTimerA <= 0 && this.enemies.length > 0) {
+          this.abTimerA = 0.3;
+          const t = this.nearestEnemy(32) ?? this.randomEnemy(44);
+          const rx = t ? t.obj.position.x : p.x + (Math.random() - 0.5) * 6;
+          const rz = t ? t.obj.position.z : p.z + (Math.random() - 0.5) * 6;
+          this.addRift(rx, rz);
+          if (this.riftMarks.length >= RIFT_SHATTER_COUNT) this.shatterRifts();
+        }
+        // 액티브 — 처치 누적 게이지가 가득 차면 차원 붕괴 발동
+        if (this.collapseGauge >= RIFT_ULT_KILLS) { this.collapseGauge = 0; this.dimensionCollapse(); }
+        break;
     }
+  }
+  // 차원파쇄자 — 바닥에 찢어진 차원의 균열을 남긴다
+  private addRift(x: number, z: number) {
+    const mat = new THREE.MeshBasicMaterial({ color: 0xb06bff, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false });
+    this.noOutline(mat);
+    const mesh = new THREE.Mesh(this.ringGeo, mat);
+    mesh.rotation.x = -Math.PI / 2; mesh.rotation.z = Math.random() * Math.PI;
+    mesh.scale.setScalar(1.5 + Math.random() * 0.6);
+    mesh.position.set(x, this.terrainHeight(x, z) + 0.07, z);
+    this.scene.add(mesh); this.riftMarks.push({ mesh, x, z });
+    this.spawnBurst(new THREE.Vector3(x, this.terrainHeight(x, z) + 0.3, z), 0xd4a3ff, 4, 4);
+  }
+  // 모든 균열이 유리처럼 깨지며 연쇄 폭발 + 강력한 경직
+  private shatterRifts() {
+    if (this.riftMarks.length === 0) return;
+    const dmg = (34 + this.chapter * 5) * this.damageMult;
+    for (const r of this.riftMarks) {
+      const gy = this.terrainHeight(r.x, r.z);
+      this.spawnRing(new THREE.Vector3(r.x, gy + 0.12, r.z), 0xd4a3ff, 5.5);
+      this.spawnBurst(new THREE.Vector3(r.x, gy + 0.5, r.z), 0xb06bff, 14, 8);
+      for (const e of this.enemies) {
+        const dx = e.obj.position.x - r.x, dz = e.obj.position.z - r.z; const d2 = dx * dx + dz * dz;
+        if (d2 <= 5.2 * 5.2) { const d = Math.sqrt(d2) || 1; this.damageEnemy(e, dmg, new THREE.Vector3(dx / d, 0, dz / d).multiplyScalar(e.isBoss ? 3 : 14)); if (!e.isBoss) e.stun = Math.max(e.stun, 1.4); else e.slow = Math.max(e.slow, 1.0); }
+      }
+      this.scene.remove(r.mesh); (r.mesh.material as THREE.Material).dispose();
+    }
+    this.riftMarks = [];
+    this.sfx.blip(520, 0.16, "square", 0.06); this.sfx.blip(170, 0.3, "sawtooth", 0.05);
+  }
+  // 차원 붕괴 — 화면이 흑백으로 암전되고 거미줄처럼 깨지며 전장의 모든 적을 소멸
+  private dimensionCollapse() {
+    const p = this.player.position;
+    this.screenCollapseFx();
+    this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.12, p.z), 0xffffff, 44);
+    this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.12, p.z), 0xb06bff, 60);
+    this.spawnBurst(new THREE.Vector3(p.x, p.y + 1, p.z), 0xb06bff, 64, 15);
+    const dmg = 99999 * this.damageMult;
+    for (const e of [...this.enemies]) {
+      this.spawnBurst(e.obj.position.clone().setY(e.obj.position.y + 0.6), 0xd4a3ff, 9, 7);
+      this.damageEnemy(e, e.isBoss ? 1500 * this.damageMult : dmg, new THREE.Vector3());
+    }
+    this.shatterRifts();
+    this.sfx.blip(60, 0.7, "sawtooth", 0.09); this.sfx.blip(880, 0.22, "square", 0.05);
+  }
+  // 차원 붕괴 화면 연출 — 흑백 + 거미줄 균열 오버레이 (DOM)
+  private screenCollapseFx() {
+    if (typeof document === "undefined") return;
+    const ov = document.createElement("div");
+    ov.style.cssText = "position:absolute;inset:0;z-index:30;pointer-events:none;opacity:1;transition:opacity .35s ease-out;background:radial-gradient(circle at 50% 50%,rgba(176,107,255,0.12),rgba(0,0,0,0.55));backdrop-filter:grayscale(1) contrast(1.5) brightness(0.65);-webkit-backdrop-filter:grayscale(1) contrast(1.5) brightness(0.65);";
+    // 거미줄처럼 뻗어나가는 균열 SVG
+    const lines: string[] = [];
+    const cx = 50, cy = 50;
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + Math.random() * 0.2;
+      let x = cx, y = cy; let path = `M${cx} ${cy}`;
+      const segs = 3 + Math.floor(Math.random() * 3);
+      for (let s = 0; s < segs; s++) { x += Math.cos(a) * (12 + Math.random() * 10) + (Math.random() - 0.5) * 8; y += Math.sin(a) * (12 + Math.random() * 10) + (Math.random() - 0.5) * 8; path += ` L${x.toFixed(1)} ${y.toFixed(1)}`; }
+      lines.push(`<path d="${path}" stroke="rgba(255,255,255,0.9)" stroke-width="0.4" fill="none"/>`);
+    }
+    for (let ring = 10; ring < 46; ring += 12) lines.push(`<circle cx="${cx}" cy="${cy}" r="${ring}" stroke="rgba(214,163,255,0.5)" stroke-width="0.3" fill="none"/>`);
+    ov.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;filter:drop-shadow(0 0 2px rgba(176,107,255,0.8))">${lines.join("")}</svg>`;
+    this.host.appendChild(ov); this.fxNodes.push(ov);
+    window.setTimeout(() => { ov.style.opacity = "0"; }, 650);
+    window.setTimeout(() => { ov.remove(); this.fxNodes = this.fxNodes.filter((n) => n !== ov); }, 1050);
+  }
+
+  // ===== 원펀맨: 특성 레벨 / 진화 / 궁극기 =====
+  // 특성별 최대 레벨 — 공통 10, 희귀/에픽 6 (도달 시 전설로 전환)
+  private traitCap(id: string): number {
+    const d = STAT_TRAITS.find((s) => s.id === id);
+    return d && d.rarity !== "common" ? ONEPUNCH_TRAIT_MAX_RARE : ONEPUNCH_TRAIT_MAX;
+  }
+  // 특성 적용 후 레벨 추적 — 최대 레벨 도달 시 레전드 스킬 전환 또는 진화
+  private onepunchTrait(id: string) {
+    if (!LEVELABLE_TRAITS.has(id)) return;
+    const cap = this.traitCap(id);
+    const lv = (this.opTraitLevels[id] = (this.opTraitLevels[id] ?? 0) + 1);
+    if (lv < cap) return;
+    if (id === "jump" || id === "damage") {
+      // 점프·힘이 모두 10이면 진화
+      if (!this.opEvolved && (this.opTraitLevels["jump"] ?? 0) >= ONEPUNCH_TRAIT_MAX && (this.opTraitLevels["damage"] ?? 0) >= ONEPUNCH_TRAIT_MAX) this.evolveOnepunch();
+    } else {
+      this.grantTraitLegend(id);
+    }
+  }
+  // 특성 최대 레벨 달성 시 해당 특성의 전설 스킬로 전환 (즉시 보너스 + 지속 효과 등록)
+  private grantTraitLegend(id: string) {
+    const legends: Record<string, { name: string; icon: string; desc: string; apply: () => void }> = {
+      // 공통(10레벨)
+      attack_speed: { name: "초속공", icon: "🌀", desc: "공격속도 대폭 상승 + 2.2초마다 전방위 탄막 난사", apply: () => { this.fireRateMult *= 1.6; } },
+      move_speed: { name: "질풍신속", icon: "🌪️", desc: "이동속도 급상승 + 달릴 때 불타는 잔상 장판", apply: () => { this.moveSpeed += 4; } },
+      max_hp: { name: "불멸의 심장", icon: "💗", desc: "최대 체력 +150 / 완전 회복 + 매초 체력 재생", apply: () => { this.maxHp += 150; this.hp = this.maxHp; } },
+      // 희귀(6레벨)
+      pickup: { name: "자력 코어", icon: "🧲", desc: "획득 범위 대폭 증가 + 3초마다 전 재화 자동 흡수", apply: () => { this.pickupRange += 12; } },
+      knockback: { name: "충격파 군주", icon: "💥", desc: "넉백 급증 + 2.6초마다 주변을 휩쓰는 대형 충격파", apply: () => { this.projectileKnockback += 20; this.damageMult *= 1.15; } },
+      // 에픽(6레벨)
+      multishot: { name: "탄막 지옥", icon: "🎆", desc: "발사체 +4 + 1.6초마다 유도 미사일 세례", apply: () => { this.extraProjectiles += 4; } },
+    };
+    const L = legends[id]; if (!L) return;
+    L.apply();
+    this.opLegends.add(id);
+    const p = this.player.position;
+    this.cb.onNotice?.(`전설 스킬 획득 · ${L.icon} ${L.name}`, "legend");
+    this.announce(`전설 스킬 · ${L.name}`, "#ffd21e");
+    this.spawnHitText(new THREE.Vector3(p.x, p.y + 1.2, p.z), `${L.icon} ${L.name}`, "#ffe08a");
+    this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.12, p.z), 0xffd21e, 11);
+    this.spawnBurst(new THREE.Vector3(p.x, p.y + 1, p.z), 0xffd21e, 28, 11);
+    this.sfx.blip(880, 0.2, "triangle", 0.07); this.sfx.blip(1200, 0.12, "square", 0.05);
+    this.pushHud();
+  }
+  // 전설 스킬 지속 효과 (각 전설마다 고유 연출)
+  private updateOnepunchLegends(dt: number) {
+    if (this.opLegends.size === 0) return;
+    const p = this.player.position;
+    const tick = (k: string, every: number): boolean => {
+      const t = (this.opLegendTimers[k] ?? every) - dt;
+      if (t <= 0) { this.opLegendTimers[k] = every; return true; }
+      this.opLegendTimers[k] = t; return false;
+    };
+    if (this.opLegends.has("attack_speed") && tick("attack_speed", 2.2)) this.radialShrapnel(16, 26 * this.damageMult, 0xffd21e);
+    if (this.opLegends.has("move_speed") && this.movingNow && tick("move_speed", 0.12)) this.addPatch(p.x, p.z, 2.6, 1.6, 12 * this.damageMult, 0, 0xff7a2a);
+    if (this.opLegends.has("max_hp") && tick("max_hp", 1.0)) { const b = this.hp; this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.025); if (this.hp > b) this.pushHud(); }
+    if (this.opLegends.has("pickup") && tick("pickup", 3.0)) this.activateMagnet();
+    if (this.opLegends.has("knockback") && tick("knockback", 2.6)) this.playerBlast(p.x, p.z, 8, 34 * this.damageMult, 0xff5a2a);
+    if (this.opLegends.has("multishot") && tick("multishot", 1.6)) { for (let i = 0; i < 3; i++) { const a = Math.random() * Math.PI * 2; this.fireSpecial(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), "home", 28 * this.damageMult, 0xff8a2a, 24, 2.4); } }
+  }
+  // 진화 — "그가 진화했습니다" + 액티브 궁극기 해금
+  private evolveOnepunch() {
+    this.opEvolved = true;
+    this.damageMult *= 1.5; this.maxHp += 120; this.hp = this.maxHp;
+    const p = this.player.position;
+    this.cb.onNotice?.("그가 진화했습니다!", "evolve");
+    this.announce("그가 진화했습니다", "#ff4a2a");
+    this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.12, p.z), 0xff4a2a, 20);
+    this.spawnBurst(new THREE.Vector3(p.x, p.y + 1.2, p.z), 0xff6a2a, 56, 13);
+    this.sfx.blip(120, 0.5, "sawtooth", 0.08); this.sfx.blip(520, 0.25, "triangle", 0.06);
+    this.pushHud();
+  }
+  // 궁극기 — 화면이 빨개지며 이글이글, 운석 강림, 적 소멸, 3초간 거대화
+  private startOnepunchUlt() {
+    this.opUltTimer = 3; this.opMeteorCd = 0;
+    this.charRoot.scale.setScalar(2.4);
+    this.redScreenFx();
+    this.announce("멸망의 주먹", "#ff3a1a");
+    const p = this.player.position;
+    this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.12, p.z), 0xff3a1a, 54);
+    this.spawnBurst(new THREE.Vector3(p.x, p.y + 1, p.z), 0xff6a2a, 60, 15);
+    for (const e of [...this.enemies]) { this.spawnBurst(e.obj.position.clone().setY(e.obj.position.y + 0.6), 0xff8a2a, 8, 9); this.damageEnemy(e, e.isBoss ? 900 * this.damageMult : 99999, new THREE.Vector3(0, 14, 0)); }
+    this.sfx.blip(70, 0.6, "sawtooth", 0.09);
+  }
+  private endOnepunchUlt() {
+    this.opUltTimer = 0; this.charRoot.scale.setScalar(1);
+    if (this.opRedOv) { this.opRedOv.remove(); this.fxNodes = this.fxNodes.filter((n) => n !== this.opRedOv); this.opRedOv = null; }
+  }
+  // 하늘에서 운석 낙하
+  private spawnMeteor() {
+    const p = this.player.position;
+    const ang = Math.random() * Math.PI * 2, rad = Math.random() * 38;
+    const tx = p.x + Math.cos(ang) * rad, tz = p.z + Math.sin(ang) * rad;
+    let mat = this.partMats.get(0xff3a1a); if (!mat) { mat = new THREE.MeshBasicMaterial({ color: 0xff3a1a }); this.noOutline(mat); this.partMats.set(0xff3a1a, mat); }
+    const mesh = new THREE.Mesh(this.orbGeo, mat); mesh.scale.setScalar(2.0);
+    const y = this.terrainHeight(tx, tz) + 42; mesh.position.set(tx, y, tz); this.scene.add(mesh);
+    this.meteors.push({ mesh, x: tx, z: tz, y, vy: -46 });
+  }
+  private updateMeteors(dt: number) {
+    if (this.meteors.length === 0) return;
+    for (let i = this.meteors.length - 1; i >= 0; i--) {
+      const m = this.meteors[i];
+      m.vy -= 36 * dt; m.y += m.vy * dt; m.mesh.position.y = m.y; m.mesh.rotation.x += dt * 8; m.mesh.rotation.z += dt * 6;
+      if (m.y <= this.terrainHeight(m.x, m.z) + 0.5) { this.meteorImpact(m.x, m.z); this.scene.remove(m.mesh); this.meteors.splice(i, 1); }
+    }
+  }
+  private meteorImpact(x: number, z: number) {
+    const gy = this.terrainHeight(x, z);
+    this.spawnRing(new THREE.Vector3(x, gy + 0.12, z), 0xff5a1a, 8);
+    this.spawnBurst(new THREE.Vector3(x, gy + 0.6, z), 0xff6a2a, 22, 11);
+    for (const e of [...this.enemies]) { const dx = e.obj.position.x - x, dz = e.obj.position.z - z; if (dx * dx + dz * dz <= 7.5 * 7.5) this.damageEnemy(e, e.isBoss ? 300 * this.damageMult : 99999, new THREE.Vector3(0, 14, 0)); }
+    this.sfx.blip(80, 0.25, "sawtooth", 0.06);
+  }
+  // 궁극기 중 화면 빨간 이글이글 오버레이
+  private redScreenFx() {
+    if (typeof document === "undefined") return;
+    this.ensureFxStyles();
+    const ov = document.createElement("div");
+    ov.style.cssText = "position:absolute;inset:0;z-index:28;pointer-events:none;background:radial-gradient(circle at 50% 62%,rgba(255,110,30,0.22),rgba(170,10,0,0.52));animation:opblaze .4s ease-in-out infinite alternate;";
+    this.host.appendChild(ov); this.opRedOv = ov; this.fxNodes.push(ov);
+  }
+  // 화면 중앙 큰 안내 문구 (DOM 오버레이)
+  private announce(text: string, color: string) {
+    if (typeof document === "undefined") return;
+    const el = document.createElement("div");
+    el.textContent = text;
+    el.style.cssText = `position:absolute;left:50%;top:32%;transform:translate(-50%,-50%);z-index:35;pointer-events:none;font-weight:900;font-size:clamp(28px,6vw,64px);color:${color};-webkit-text-stroke:3px rgba(0,0,0,0.85);text-shadow:0 4px 18px rgba(0,0,0,0.7);opacity:0;transition:opacity .25s ease-out,top .6s ease-out;white-space:nowrap;`;
+    this.host.appendChild(el); this.fxNodes.push(el);
+    requestAnimationFrame(() => { el.style.opacity = "1"; el.style.top = "28%"; });
+    window.setTimeout(() => { el.style.opacity = "0"; }, 1500);
+    window.setTimeout(() => { el.remove(); this.fxNodes = this.fxNodes.filter((n) => n !== el); }, 1900);
+  }
+  private ensureFxStyles() {
+    if (typeof document === "undefined" || document.getElementById("op-fx-style")) return;
+    const st = document.createElement("style"); st.id = "op-fx-style";
+    st.textContent = "@keyframes opblaze{0%{opacity:.4}100%{opacity:.78}}";
+    document.head.appendChild(st);
   }
   // 종말의 현신: 블랙홀 — 전 적을 끌어당기고 큰 피해
   private blackhole() {
@@ -940,11 +1196,11 @@ export class Engine3D {
     let d = dmg; let crit = false;
     if (this.ability === "assassin" && Math.random() < 0.28) { d *= 2.8; crit = true; } // 그림자 암살자 치명타
     if (this.ability === "brawler") d *= 1 + (1 - this.hp / this.maxHp) * 1.4; // 격투가: 체력 낮을수록 강함
-    if (this.ability === "onepunch" && !e.isBoss && Math.random() < 0.3) { d = e.maxHp + 1; crit = true; knock.multiplyScalar(2.6); } // 원펀맨: 일격필살
+    if (this.ability === "onepunch" && !e.isBoss) { d = e.maxHp + 99999; crit = true; knock.multiplyScalar(2.6); this.spawnBurst(new THREE.Vector3(e.obj.position.x, e.obj.position.y + 1.3, e.obj.position.z), 0xfff2a0, 12, 13); } // 원펀맨: 펀치로 공중에 날려 삭제
     d *= this.abilityDmgMul;
     e.hp -= d; e.flash = 0.1;
     if (!e.isBoss) e.knock.add(knock); else e.knock.add(knock.multiplyScalar(0.04));
-    if (this.ability === "bloodmage" || (this.ability === "duality" && !this.dualityHeaven)) this.hp = Math.min(this.maxHp, this.hp + d * 0.06); // 흡혈
+    if (this.ability === "bloodmage") this.hp = Math.min(this.maxHp, this.hp + d * 0.06); // 흡혈
     if (this.ability === "frost") e.slow = Math.max(e.slow, 1.8); // 빙설: 피격 둔화
     if (crit) this.tryHitText(e.obj.position, true);
     if (e.hp <= 0) this.killEnemy(e);
@@ -1024,6 +1280,8 @@ export class Engine3D {
     // 빙설: 빙결된 적 처치 시 광역 서리 폭발
     if (this.ability === "frost" && (e.slow > 0 || e.stun > 0)) this.playerBlast(e.obj.position.x, e.obj.position.z, 4.5, 18 * this.damageMult, 0x9fe6ff);
     if (this.ability === "void" && !e.isBoss) this.voidGauge++; // 블랙홀 게이지 충전
+    if (this.ability === "rift" && !e.isBoss) this.collapseGauge++; // 차원 붕괴 게이지 충전
+    if (this.ability === "onepunch" && this.opEvolved && this.opUltTimer <= 0 && !e.isBoss) this.opUltGauge++; // 멸망의 주먹 게이지 충전(궁극기 중에는 정지)
     if (this.ability === "bloodmage") { this.killStacks++; this.maxHp += 1; } // 혈마법사: 처치 누적 성장
     const lootMul = (this.ability === "miner" || this.ability === "chrono") ? 2 : 1; // 광부/시공: 재화·경험치 2배
     this.dropPickup(e.obj.position, "xp", e.xp * lootMul); this.dropPickup(e.obj.position, "gold", e.gold * lootMul);
@@ -1270,17 +1528,20 @@ export class Engine3D {
       if (!owned) pool.push({ id: `weapon_new_${type}`, title: `${meta.title} 획득`, description: meta.desc, icon: meta.icon, rarity: "epic" });
       else if (owned.level < meta.max) pool.push({ id: `weapon_up_${type}`, title: `${meta.title} Lv.${owned.level + 1}`, description: "무기 강화", icon: meta.icon, rarity: "rare" });
     }
-    pool.push(
-      { id: "damage", title: "공격력 증가", description: "전체 데미지 +12%", icon: "⚔️", rarity: "common" },
-      { id: "attack_speed", title: "공격 속도", description: "전체 공격속도 +12%", icon: "⚡", rarity: "common" },
-      { id: "multishot", title: "추가 발사체", description: "발사체 개수 +1", icon: "🎯", rarity: "rare" },
-      { id: "move_speed", title: "이동 속도", description: "이동 속도 +1.2", icon: "👟", rarity: "common" },
-      { id: "max_hp", title: "최대 체력", description: "최대 체력 +25 / 회복", icon: "❤️", rarity: "common" },
-      { id: "pickup", title: "획득 범위", description: "흡수 범위 +2", icon: "🧲", rarity: "common" },
-      { id: "knockback", title: "강한 타격", description: "넉백 +4", icon: "💥", rarity: "common" },
-      { id: "jump", title: "점프력", description: "점프 +15%", icon: "🦘", rarity: "common" },
-    );
+    const op = this.ability === "onepunch";
+    for (const s of STAT_TRAITS) {
+      if (op) {
+        const lv = this.opTraitLevels[s.id] ?? 0;
+        if (lv >= this.traitCap(s.id)) continue;                      // 최대 레벨(전설 전환) 도달 시 제외
+        if (this.opEvolved && (s.id === "jump" || s.id === "damage")) continue; // 진화 후 점프·힘 제외
+        const label = s.id === "damage" ? "힘(공격력)" : s.title;
+        pool.push({ id: s.id, title: `${label} Lv.${lv + 1}`, description: s.description, icon: s.icon, rarity: s.rarity });
+      } else {
+        pool.push({ id: s.id, title: s.title, description: s.description, icon: s.icon, rarity: s.rarity });
+      }
+    }
     if (this.maxJumps < 3) pool.push({ id: "double_jump", title: this.maxJumps === 1 ? "2단 점프" : "3단 점프", description: "공중에서 한 번 더 점프", icon: "🪽", rarity: "epic" });
+    if (pool.length === 0) pool.push({ id: "leg_hp", title: "불멸의 심장", description: "최대 체력 +80 / 완전 회복", icon: "💗", rarity: "legendary" });
     for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
     return pool.slice(0, n);
   }
@@ -1305,6 +1566,7 @@ export class Engine3D {
       case "leg_jump": this.maxJumps += 1; break;
       case "leg_power": this.damageMult *= 1.2; this.projectileKnockback += 10; break;
     }
+    if (this.ability === "onepunch") this.onepunchTrait(id); // 원펀맨: 특성 레벨 추적/진화
   }
   private buildShop() {
     this.shop = [
@@ -1332,6 +1594,11 @@ export class Engine3D {
       mini: miniE ? { hp: Math.max(0, miniE.hp), max: miniE.maxHp, name: miniE.name } : null,
       bossIn,
       portal: !!this.portal,
+      ult: this.ability === "rift"
+        ? { charge: Math.min(this.collapseGauge, RIFT_ULT_KILLS), max: RIFT_ULT_KILLS, name: "차원 붕괴" }
+        : (this.ability === "onepunch" && this.opEvolved)
+          ? { charge: Math.min(this.opUltGauge, ONEPUNCH_ULT_KILLS), max: ONEPUNCH_ULT_KILLS, name: "멸망의 주먹" }
+          : null,
       minimap: { px: this.player.position.x, pz: this.player.position.z, r: ARENA, yaw: this.camYaw, dots },
     });
   }
