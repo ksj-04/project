@@ -29,7 +29,7 @@
 | `app/page.tsx` | 메인 UI: 인증게이트→메뉴→선택/스테이지/가챠→게임. |
 | `app/_components/Game3D.tsx` | 게임 캔버스 + HUD(React) + Engine3D 생성. |
 | `app/_components/CharacterPreview.tsx` | 선택화면 3D 프리뷰(모델 로드). |
-| `app/_components/MenuBackground.tsx` | 메뉴 배경 데모(demo 엔진). |
+| `app/_components/MenuBackground.tsx` | (미사용) 메뉴 배경용 demo 엔진. 현재 메인 메뉴는 정적 고퀄 아트(`public/menu-bg.png`)를 비율고정 스테이지로 띄우고 그 위 투명 핫스팟(버튼·로그아웃)으로 동작. |
 
 ## 에셋 폴더
 - `public/models/<charId>/` — 캐릭터: `model.glb` + `idle/run/attack/jump/death.glb`.

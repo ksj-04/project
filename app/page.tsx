@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Game3D from "./_components/Game3D";
-import MenuBackground from "./_components/MenuBackground";
 import CharacterPreview from "./_components/CharacterPreview";
 import AuthScreen from "./_components/AuthScreen";
 import SiteFooter from "./_components/SiteFooter";
@@ -95,16 +94,10 @@ export default function Home() {
 
   return (
     <main className="relative flex min-h-[100dvh] w-full flex-col items-center overflow-y-auto bg-gradient-to-b from-[#0b1020] to-[#05070f] px-4 py-8 text-white">
-      {screen === "menu" && (
-        <>
-          <MenuBackground />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/35 via-black/55 to-black/85" />
-        </>
-      )}
-      <div className="pointer-events-none absolute inset-0 opacity-40 [background:radial-gradient(circle_at_50%_25%,rgba(56,189,248,0.22),transparent_60%)]" />
+      <div className={`pointer-events-none absolute inset-0 opacity-40 [background:radial-gradient(circle_at_50%_25%,rgba(56,189,248,0.22),transparent_60%)] ${screen === "menu" ? "hidden" : ""}`} />
 
-      {/* 상단 바 */}
-      <div className="relative z-10 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2">
+      {/* 상단 바 (메뉴 화면에선 아트에 포함되어 숨김) */}
+      <div className={`relative z-10 w-full max-w-5xl flex-wrap items-center justify-between gap-2 ${screen === "menu" ? "hidden" : "flex"}`}>
         <h1 className={`text-2xl font-black sm:text-3xl ${screen === "menu" ? "invisible" : ""}`}><span className="text-sky-400">서바이버</span> 오브 미스</h1>
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-full border-2 border-black/50 bg-amber-500/20 px-3 py-1.5 text-base font-black text-amber-300 ring-1 ring-amber-500/40">🪙 {save.gold}</span>
@@ -119,35 +112,25 @@ export default function Home() {
         </div>
       </div>
 
-      {/* 메인 메뉴 */}
+      {/* 메인 메뉴 — 고퀄 아트(목업)를 비율 고정 스테이지로 그대로 보여주고, 그 위에 투명 클릭 영역만 얹는다 */}
       {screen === "menu" && (
-        <div className="relative z-10 mt-6 flex w-full max-w-md flex-col items-center">
-          <div className="mb-6 mt-4 select-none text-center">
-            <h1
-              className="text-6xl font-black leading-none tracking-tight sm:text-7xl"
-              style={{ backgroundImage: "linear-gradient(180deg,#ffe25a 0%,#ff8c1a 45%,#ff3b1a 78%,#c81414 100%)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent", WebkitTextStroke: "3px #2a0a00", filter: "drop-shadow(0 3px 0 rgba(0,0,0,0.6)) drop-shadow(0 0 18px rgba(255,120,20,0.55))" }}
-            >
-              서바이버 오브 미스
-            </h1>
-            <div className="mt-2 text-sm font-black tracking-[0.35em] text-amber-200/90 [text-shadow:_0_2px_4px_rgba(0,0,0,0.8)]">ROGUELIKE SURVIVAL</div>
-          </div>
+        <div className="fixed inset-0 z-20 flex items-center justify-center bg-black">
+          <div className="relative aspect-[1024/572] max-h-dvh w-full select-none" style={{ maxWidth: "calc(100dvh * 1024 / 572)" }}>
+            <img src="/menu-bg.png" alt="서바이버 오브 미스 — 로그라이크 생존" className="pointer-events-none absolute inset-0 h-full w-full" draggable={false} />
 
-          <div className="mb-5 flex items-center gap-3 rounded-2xl border-2 border-black/60 bg-slate-900/70 px-4 py-2 shadow-[0_3px_0_rgba(0,0,0,0.5)]">
-            <span className="text-3xl" style={{ fontFamily: "'Segoe UI Emoji','Noto Color Emoji','Apple Color Emoji',sans-serif" }}>{getCharacter(save.selected).icon}</span>
-            <div className="text-left">
-              <div className="text-sm font-black text-white">{getCharacter(save.selected).name}</div>
-              <div className="text-xs font-bold text-emerald-300">{stage.icon} {stage.name}</div>
+            {/* 로그아웃 (아트의 로그아웃 버튼 위 클릭 영역) */}
+            <button onClick={handleLogout} aria-label="로그아웃"
+              className="absolute right-[0.8%] top-[2.3%] h-[5.5%] w-[6.6%] rounded-md transition-colors hover:bg-white/15" />
+
+            {/* 하단 메뉴 버튼 5개 (아트의 보석 버튼 위 클릭 영역) */}
+            <div className="absolute left-1/2 top-[70.5%] grid h-[18.5%] w-[65%] -translate-x-1/2 grid-cols-5 gap-[1.6%]">
+              <Hotspot onClick={() => { setRunKey((n) => n + 1); setScreen("game"); }} label="게임 시작" />
+              <Hotspot onClick={() => setScreen("select")} label="캐릭터 선택" />
+              <Hotspot onClick={() => setScreen("stages")} label="스테이지 선택" />
+              <Hotspot onClick={() => setScreen("gacha")} label="뽑기" />
+              <Hotspot onClick={() => { try { window.close(); } catch { /* ignore */ } }} label="게임 종료" />
             </div>
           </div>
-
-          <div className="flex w-full flex-col gap-2.5">
-            <MenuRow onClick={() => { setRunKey((n) => n + 1); setScreen("game"); }} tone="from-amber-400 to-amber-600" text="text-black" label="GAME START" sub="게임 시작" />
-            <MenuRow onClick={() => setScreen("select")} tone="from-emerald-500 to-emerald-700" label="SELECT HERO" sub="캐릭터 선택" />
-            <MenuRow onClick={() => setScreen("stages")} tone="from-sky-500 to-sky-700" label="STAGES" sub="스테이지 선택" />
-            <MenuRow onClick={() => setScreen("gacha")} tone="from-fuchsia-500 to-violet-700" label="GACHA" sub="인형 뽑기" />
-            <MenuRow onClick={() => { try { window.close(); } catch { /* ignore */ } }} tone="from-rose-600 to-rose-800" label="EXIT" sub="게임 종료" />
-          </div>
-          <p className="mt-5 text-center text-[11px] font-bold text-slate-500">v2.0 · WASD 이동 · Space 점프 · 마우스 시점 · ESC 메뉴</p>
         </div>
       )}
 
@@ -370,7 +353,7 @@ export default function Home() {
         </div>
       )}
 
-      <SiteFooter className="mt-auto pt-10" />
+      {screen !== "menu" && <SiteFooter className="mt-auto pt-10" />}
     </main>
   );
 }
@@ -386,13 +369,11 @@ function PullBtn({ children, onClick, disabled, tone, textTone = "text-white" }:
     </button>
   );
 }
-function MenuRow({ label, sub, onClick, tone, text = "text-white" }: { label: string; sub?: string; onClick: () => void; tone: string; text?: string }) {
+function Hotspot({ onClick, label }: { onClick: () => void; label: string }) {
+  // 아트에 그려진 버튼 위에 얹는 투명 클릭 영역 — 호버 시 은은한 하이라이트만 준다.
   return (
-    <button onClick={onClick}
-      className={`flex w-full items-baseline justify-center gap-2 rounded-xl border-2 border-black/60 bg-gradient-to-b ${tone} px-6 py-3 ${text} shadow-[0_4px_0_rgba(0,0,0,0.5)] transition-all hover:brightness-110 active:translate-y-0.5 active:shadow-[0_2px_0_rgba(0,0,0,0.5)] [text-shadow:_0_1px_1px_rgba(0,0,0,0.5)]`}>
-      <span className="text-xl font-black tracking-wide">{label}</span>
-      {sub && <span className="text-xs font-bold opacity-80">{sub}</span>}
-    </button>
+    <button onClick={onClick} aria-label={label}
+      className="h-full w-full rounded-2xl ring-inset transition-all hover:bg-white/10 hover:ring-2 hover:ring-white/40 active:scale-95" />
   );
 }
 function StatBar({ icon, label, value, pct, color }: { icon: string; label: string; value: number | string; pct: number; color: string }) {
