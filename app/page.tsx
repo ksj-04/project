@@ -5,6 +5,7 @@ import Game3D from "./_components/Game3D";
 import MenuBackground from "./_components/MenuBackground";
 import CharacterPreview from "./_components/CharacterPreview";
 import AuthScreen from "./_components/AuthScreen";
+import SiteFooter from "./_components/SiteFooter";
 import {
   CHARACTERS, STAGES, STARTER_ID, GRADE_META, getCharacter, buildEngineOptions,
   PULL_COST_SINGLE, PULL_COST_TEN, PULL_MILESTONES,
@@ -368,6 +369,8 @@ export default function Home() {
           <style>{`@keyframes pop{0%{transform:scale(0.4);opacity:0}100%{transform:scale(1);opacity:1}}`}</style>
         </div>
       )}
+
+      <SiteFooter className="mt-auto pt-10" />
     </main>
   );
 }

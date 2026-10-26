@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { login, register, type SessionUser } from "@/lib/game/auth3d";
+import SiteFooter from "./SiteFooter";
 
 export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => void }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
@@ -72,6 +73,9 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => 
           </p>
         </div>
         <p className="mt-4 text-center text-[11px] font-bold text-slate-600">계정은 이 브라우저에만 저장됩니다.</p>
+      </div>
+      <div className="absolute inset-x-0 bottom-3 flex justify-center px-4">
+        <SiteFooter />
       </div>
     </main>
   );
