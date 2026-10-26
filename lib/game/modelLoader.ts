@@ -258,6 +258,7 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
 export interface EnemyTemplate {
   root: THREE.Group; // 유닛 키(1.0), 발 y=0, x/z 중심
   clips: { idle: THREE.AnimationClip | null; run: THREE.AnimationClip | null; attack: THREE.AnimationClip | null };
+  anims: THREE.AnimationClip[]; // model.glb 내장 전체 클립(루트모션 제거) — 보스 스킬 등 이름으로 선택
 }
 
 // 환경 프롭(나무/바위/풀 등) GLB 로드 — 유닛 키(1.0)로 정규화한 템플릿 반환(복제해서 배치)
@@ -308,6 +309,52 @@ export async function loadInstanceTemplate(name: string): Promise<{ geometry: TH
   return geo ? { geometry: geo } : null;
 }
 
+// 몬스터별 무기 프롭 부착 스펙(손 본 로컬 기준). 값은 /mondev 스크린샷으로 튜닝.
+// 무기 GLB는 본체와 동일한 미터 스케일이므로 scale≈1이면 정규화(uniform)가 함께 적용돼 비율이 맞는다.
+interface AttachSpec { file: string; bone: string; pos: [number, number, number]; rot: [number, number, number]; scale: number; }
+const ENEMY_ATTACH: Record<string, AttachSpec[]> = {
+  knight: [
+    { file: "weapon_sword",  bone: "righthand", pos: [0, 0.03, 0], rot: [0, 0, -Math.PI / 2], scale: 1.0 },
+    { file: "weapon_shield", bone: "lefthand",  pos: [0, 0.03, 0], rot: [0, 0, -Math.PI / 2], scale: 1.0 },
+  ],
+  boss_cleopatra: [
+    { file: "weapon_staff", bone: "righthand", pos: [0, 0.03, 0], rot: [0, 0, -Math.PI / 2], scale: 1.0 },
+  ],
+  boss_mummy: [
+    { file: "weapon_spear", bone: "righthand", pos: [0, 0.03, 0], rot: [0, 0, -Math.PI / 2], scale: 1.0 },
+  ],
+  boss_joker: [
+    { file: "weapon_cane", bone: "righthand", pos: [0, 0.03, 0], rot: [0, 0, -Math.PI / 2], scale: 1.0 },
+  ],
+};
+
+// 설정된 몬스터의 무기 프롭 GLB를 손 본에 부착(정규화·중심 조정 끝난 root에 대해 호출).
+async function attachEnemyProps(root: THREE.Object3D, base: string, id: string, gltf: GLTFLoader, outline: boolean) {
+  const specs = ENEMY_ATTACH[id];
+  if (!specs) return;
+  root.updateWorldMatrix(true, true);
+  for (const spec of specs) {
+    // bone="root" → 리그 없는 정적 모델: 정규화된 inner에 고정 부착
+    const bone = spec.bone === "root" ? (root.children[0] ?? root) : findBone(root, spec.bone);
+    if (!bone) { console.warn(`[enemy-model] ${id}: '${spec.bone}' 본 없음 → ${spec.file} 미부착`); continue; }
+    const url = `${base}/${spec.file}.glb`;
+    if (!(await exists(url))) { console.warn(`[enemy-model] ${id}: ${url} 없음`); continue; }
+    const g = await new Promise<GLTF>((res, rej) => gltf.load(url, res, undefined, rej)).catch(() => null);
+    if (!g) continue;
+    const prop = g.scene;
+    prop.scale.setScalar(spec.scale);
+    prop.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+    prop.rotation.set(spec.rot[0], spec.rot[1], spec.rot[2]);
+    prop.traverse((o) => {
+      const me = o as THREE.Mesh;
+      if (!me.isMesh) return;
+      me.castShadow = true; me.frustumCulled = false;
+      if (!outline) { const mats = Array.isArray(me.material) ? me.material : [me.material]; for (const mt of mats) if (mt) (mt as THREE.Material).userData.outlineParameters = { visible: false }; }
+    });
+    bone.add(prop);
+  }
+}
+
 // outline=true: 스타일라이즈드(버텍스컬러) 몬스터는 툰 외곽선 유지(절차적 적과 룩 일치).
 // outline=false(기본): 사실적 Mixamo 모델(고블린 등)은 외곽선 제외.
 export async function loadEnemyTemplate(id: string, outline = false): Promise<EnemyTemplate | null> {
@@ -318,7 +365,21 @@ export async function loadEnemyTemplate(id: string, outline = false): Promise<En
   const m = await loadSlot(fbxL, gltfL, base, "model");
   if (!m) return null;
   const clipOf = async (n: string) => (await loadSlot(fbxL, gltfL, base, n))?.animations?.[0] ?? null;
-  const [idle, run, attack] = await Promise.all([clipOf("idle"), clipOf("run"), clipOf("attack")]);
+  const [idleF, runF, attackF] = await Promise.all([clipOf("idle"), clipOf("run"), clipOf("attack")]);
+
+  // 클립 결정: model.glb에 클립이 여러 개(Meshy=한 파일 다중 클립)면 이름으로 매핑,
+  // 아니면 기존 방식(내장 1개=idle, run/attack은 별도 파일) 그대로.
+  const emb = m.animations ?? [];
+  const byName = (re: RegExp) => emb.find((c) => re.test(c.name)) ?? null;
+  let idle: THREE.AnimationClip | null, run: THREE.AnimationClip | null, attack: THREE.AnimationClip | null;
+  if (emb.length > 1) {
+    run = runF ?? byName(/run/i) ?? byName(/walk/i);
+    attack = attackF ?? byName(/slash|attack|combo|judg|kick|punch|bite|swing|strike|cast|spell|smash|slam|cane|staff|scythe/i);
+    const walkEmb = byName(/walk/i);
+    idle = idleF ?? byName(/idle/i) ?? (walkEmb && walkEmb !== run ? walkEmb : null);
+  } else {
+    run = runF; attack = attackF; idle = idleF ?? m.animations[0] ?? null;
+  }
 
   const inner = m.obj as THREE.Group;
   let box = new THREE.Box3().setFromObject(inner);
@@ -338,5 +399,7 @@ export async function loadEnemyTemplate(id: string, outline = false): Promise<En
     }
   });
   const root = new THREE.Group(); root.add(inner);
-  return { root, clips: { idle: stripRootMotion(m.animations[0] ?? idle), run: stripRootMotion(run), attack: stripRootMotion(attack) } };
+  await attachEnemyProps(root, base, id, gltfL, outline);
+  for (const c of emb) stripRootMotion(c); // 전체 내장 클립도 루트모션 제거(스킬용)
+  return { root, clips: { idle: stripRootMotion(idle), run: stripRootMotion(run), attack: stripRootMotion(attack) }, anims: emb };
 }

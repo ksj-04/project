@@ -26,7 +26,8 @@ bolt/spread/orbit/laser/flame/melee. 근접(melee)은 **항상 스윙**(계속 �
 ## 적 (`spawnEnemy`/`cloneModel`/`updateEnemies`)
 - 일반: `templates[kind].clone()` 도형 메시 + 절차 애니(parts 회전).
 - **엘리트 고블린**(실제 3D): `goblinTpl`(`loadEnemyTemplate("goblin")`), `spawnGoblinElite`가 `SkeletonUtils.clone`+`AnimationMixer`로 스폰(최대 3, ~20~32초). `updateEnemies`에서 `e.model` 있으면 믹서 구동, 접촉 시 공격 애니.
-- 보스/미니보스: `spawnBoss`/`spawnMiniBoss`(도형).
+- 보스/미니보스: `spawnBoss`/`spawnMiniBoss`. 보스는 `bossTpls[kind]` 있으면 실모델 — **클립 있으면 `makeAnimatedClone`(믹서, updateBossAI와 공존), 없으면 `cloneBossTemplate`(정적)**, 둘 다 없으면 절차적 `buildBoss`. Meshy 리깅 보스(cleopatra 지팡이/mummy 창/spirit/yeti/joker 지팡이) 전부 애니 구동. 상세 [[asset-pipeline.md]].
+- **보스 스킬(10초 쿨다운)** `BOSS_SKILLS`/`bossSkillEffect`: `updateBossAI`의 새 `state="skill"`. 쿨 차면 시전 모션(사용자가 넣은 Meshy 애니 클립 — `EnemyTemplate.anims`에서 정규식 선택: spirit=Skill_02, cleopatra=Weapon_Combo, mummy=Thrust_Slash, yeti=_360_Power_Spin)을 `model.skill`로 1회 재생 + hit 타이밍에 `spawnShock`(점프로 회피) 효과. pattern=nova/radial/line(mummy는 플레이어 방향 3연), joker=Weapon_Combo(nova). 각성(phase2) 시 쿨 7초.
 
 ## 인증 / 관리자 (`auth3d.ts` + `save3d.ts` + `page.tsx`)
 - **클라 인증**(localStorage): 회원가입/로그인/세션. `currentUser/login/register/logout`.

@@ -73,11 +73,14 @@ interface Enemy {
   contactCd: number; orbitCd: number; phase: number; flash: number;
   flashMats: THREE.MeshStandardMaterial[]; parts: Parts; knock: THREE.Vector3;
   xp: number; gold: number; name: string;
-  bossTimer: number; state: "chase" | "charge" | "slam"; stateTime: number; chargeDir: THREE.Vector3; slammed: boolean; phase2: boolean;
+  bossTimer: number; state: "chase" | "charge" | "slam" | "skill"; stateTime: number; chargeDir: THREE.Vector3; slammed: boolean; phase2: boolean;
   isMini: boolean; dropsKey: boolean; stun: number; slow: number;
-  model?: { mixer: THREE.AnimationMixer; walk: THREE.AnimationAction | null; attack: THREE.AnimationAction | null; attacking: boolean };
+  model?: { mixer: THREE.AnimationMixer; walk: THREE.AnimationAction | null; attack: THREE.AnimationAction | null; attacking: boolean; skill?: THREE.AnimationAction | null; skilling?: boolean };
   atkT?: number;  // 정적 모델 절차적 공격(돌진) 모션 남은 시간
   hitT?: number;  // 피격 리코일(움찔) 남은 시간
+  skillCd?: number;   // 보스 스킬 쿨다운(초) 남은 시간
+  skilled?: boolean;  // 이번 스킬 시전에서 효과 발동 여부
+  bossKind?: string;  // 보스 서브종류(spirit/cleopatra/...) — kind는 "boss" 고정이라 별도 보관
 }
 interface Chest { group: THREE.Group; x: number; z: number; kind: "silver" | "gold"; }
 interface Projectile { mesh: THREE.Mesh; vel: THREE.Vector3; damage: number; knockback: number; life: number; pierce: number; hit: Set<number>; age?: number; behavior?: "home" | "boom"; speed?: number; boomT?: number; ricochet?: number; isArrow?: boolean; }
@@ -100,6 +103,16 @@ const ENEMY_YAW: Record<string, number> = {}; // 모든 모델이 +Z 정면 저�
 const STATIC_ATK_DUR = 0.42;       // 정적 모델 절차적 공격(돌진) 모션 길이(초)
 const STATIC_HIT_DUR = 0.18;       // 피격 리코일 길이(초)(def.scale와 곱)
 const BOSS_KINDS = ["spirit", "cleopatra", "yeti", "dragon", "zombieking", "joker", "scorpion", "mummy"];
+// 보스별 10초 쿨다운 스킬 — 사용자가 넣은 Meshy 애니 클립을 시전 모션으로 사용(clip 정규식으로 anims에서 선택).
+// pattern: nova=제자리 폭발 링, radial=사방 충격파, line=플레이어 방향 돌진 충격파 3연. cast=시전시간, hit=시전 후 효과 발동까지.
+interface BossSkill { clip: RegExp; name: string; color: number; pattern: "nova" | "radial" | "line"; dmgMul: number; cast: number; hit: number; slow?: number }
+const BOSS_SKILLS: Record<string, BossSkill> = {
+  spirit:    { clip: /Skill_02|Weapon_Combo/i,          name: "자연의 분노", color: 0x7be06a, pattern: "nova",   dmgMul: 1.3, cast: 1.7, hit: 1.0 },
+  cleopatra: { clip: /Weapon_Combo|Sword_Judgment/i,    name: "파라오의 심판", color: 0xffd24a, pattern: "radial", dmgMul: 1.5, cast: 1.8, hit: 1.1 },
+  mummy:     { clip: /Thrust_Slash/i,                    name: "관통 창격", color: 0xd9b25a, pattern: "line",   dmgMul: 1.4, cast: 1.5, hit: 0.8 },
+  yeti:      { clip: /_360_Power_Spin|Skill_01/i,        name: "빙결 회전", color: 0x9fe8ff, pattern: "radial", dmgMul: 1.2, cast: 1.6, hit: 0.9, slow: 2.2 },
+  joker:     { clip: /Weapon_Combo|Sword_Judgment/i,     name: "광대의 저주", color: 0xcf5bff, pattern: "nova",   dmgMul: 1.3, cast: 1.7, hit: 1.0 },
+};
 const RIFT_SHATTER_COUNT = 8; // 시공간 균열: 이 개수 쌓이면 일제히 파쇄
 const RIFT_ULT_KILLS = 30;   // 차원 붕괴: 처치 누적으로 게이지 충전
 const ONEPUNCH_ULT_KILLS = 30; // 원펀맨 진화 후: 처치 누적으로 궁극기 게이지 충전
@@ -278,6 +291,7 @@ export class Engine3D {
   private bossTpls: Record<string, EnemyTemplate> = {}; // Blender 정적 보스 모델(kind별). 있으면 절차적 buildBoss 대신 사용
   private preview: "monsters" | null = null; // DEV 프리뷰 모드
   private previewDone = false;
+  private previewWait = 0;
   // 환경 3D 프롭 (CC0 자연 에셋)
   private envCache = new Map<string, THREE.Group>(); private propGroup?: THREE.Group; private envToken = 0;
   private terrainMesh?: THREE.Object3D; private terrainToken = 0;
@@ -1036,7 +1050,7 @@ export class Engine3D {
     return { obj, mats, parts: { legL: obj.getObjectByName("legL"), legR: obj.getObjectByName("legR"), armL: obj.getObjectByName("armL"), armR: obj.getObjectByName("armR") } };
   }
   // EnemyTemplate(유닛 키 리깅 모델)로 스켈레탈 애니 인스턴스 생성 — 걷기(run) 루프 + 접촉 시 attack 1회.
-  private makeAnimatedClone(tpl: EnemyTemplate): { obj: THREE.Group; mats: THREE.MeshStandardMaterial[]; model: NonNullable<Enemy["model"]> } {
+  private makeAnimatedClone(tpl: EnemyTemplate, skillClip: THREE.AnimationClip | null = null): { obj: THREE.Group; mats: THREE.MeshStandardMaterial[]; model: NonNullable<Enemy["model"]> } {
     const obj = skeletonClone(tpl.root) as THREE.Group;
     const mats: THREE.MeshStandardMaterial[] = [];
     obj.traverse((o) => {
@@ -1051,10 +1065,12 @@ export class Engine3D {
     const mk = (clip: THREE.AnimationClip | null, loop: boolean) => { if (!clip) return null; const a = mixer.clipAction(clip); if (!loop) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } return a; };
     const walk = mk(tpl.clips.run ?? tpl.clips.idle, true);
     const attack = mk(tpl.clips.attack, false);
+    const skill = mk(skillClip, false);
     walk?.play();
-    const model = { mixer, walk, attack, attacking: false };
+    const model = { mixer, walk, attack, skill, attacking: false, skilling: false };
     mixer.addEventListener("finished", (e: { action?: THREE.AnimationAction }) => {
       if (e.action === attack && model.attacking) { model.attacking = false; walk?.reset().fadeIn(0.15).play(); }
+      if (e.action === skill && model.skilling) { model.skilling = false; walk?.reset().fadeIn(0.15).play(); }
     });
     return { obj, mats, model };
   }
@@ -1168,6 +1184,7 @@ export class Engine3D {
   // DEV 몬스터 프리뷰: 템플릿 로드되면 스켈레톤·사신·보스를 카메라 앞에 고정 배치
   private setupPreview() {
     if (this.previewDone || !this.reaperTpl) return; // 비동기 로드 대기
+    if (!this.enemyTpls.knight && this.previewWait++ < 300) return; // knight 등 드롭인 템플릿 로드 대기(최대 ~5s)
     this.previewDone = true;
     this.camYaw = Math.PI; this.camPitch = 0.36; this.camDist = 16; // 사신+낫 전체 확인
     const pushEnemy = (obj: THREE.Group, mats: THREE.MeshStandardMaterial[], kind: string, x: number, z: number, scale: number, radius: number, model?: Enemy["model"]) => {
@@ -1195,6 +1212,7 @@ export class Engine3D {
     // 사신+낫(Mixamo 애니) 근접 확인
     animated(this.reaperTpl, "reaper", 0, 2.5, 2.7 * REAPER_MODEL_HEIGHT, 1.3);
     if (this.enemyTpls.skeleton) animated(this.enemyTpls.skeleton, "skeleton", -3, 2, H("skeleton"), 1.0);
+    if (this.enemyTpls.knight) animated(this.enemyTpls.knight, "knight", 3, 2, H("knight"), 1.1); // 무기 부착 QA
   }
   // 중간보스: 주기적으로 강한 적 1마리 → 처치 시 열쇠 드랍
   private spawnMiniBoss() {
@@ -1269,8 +1287,14 @@ export class Engine3D {
     const def = defs[this.themeIndex] ?? defs[0];
     // Blender 정적 보스 모델이 있으면 사용(유닛 키 → def.scale×BOSS_MODEL_HEIGHT), 없으면 절차적
     const tpl = this.bossTpls[def.kind];
-    let group: THREE.Group, mats: THREE.MeshStandardMaterial[];
-    if (tpl) { const c = this.cloneBossTemplate(tpl); group = c.group; mats = c.mats; group.scale.setScalar(def.scale * BOSS_MODEL_HEIGHT); }
+    let group: THREE.Group, mats: THREE.MeshStandardMaterial[], model: Enemy["model"];
+    if (tpl && (tpl.clips.run || tpl.clips.attack)) {
+      // 애니(리깅) 보스: reaper처럼 믹서 클론 — updateBossAI(이동/돌진/슬램/스킬)와 공존, 걷기/공격/스킬 클립 재생
+      const sk = BOSS_SKILLS[def.kind];
+      const skillClip = sk ? (tpl.anims.find((c) => sk.clip.test(c.name)) ?? null) : null;
+      const a = this.makeAnimatedClone(tpl, skillClip); group = a.obj; mats = a.mats; model = a.model;
+      group.scale.setScalar(def.scale * BOSS_MODEL_HEIGHT);
+    } else if (tpl) { const c = this.cloneBossTemplate(tpl); group = c.group; mats = c.mats; group.scale.setScalar(def.scale * BOSS_MODEL_HEIGHT); }
     else { const c = this.buildBoss(def.kind); group = c.group; mats = c.mats; group.scale.setScalar(def.scale); }
     group.position.set(p.x, this.terrainHeight(p.x, p.z) + def.yOff, p.z);
     group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
@@ -1281,7 +1305,7 @@ export class Engine3D {
       hp, maxHp: hp, speed: 2.2 + (this.chapter - 1) * 0.18, radius: def.radius, damage: 28 * this.chapterMul() * def.dmgMul, contactCd: 0, orbitCd: 0, phase: 0, flash: 0,
       flashMats: mats, parts: {}, knock: new THREE.Vector3(), xp: 70 + this.chapter * 8, gold: 120 + this.chapter * 20, name: def.name,
       bossTimer: 6, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
-      isMini: false, dropsKey: false, stun: 0, slow: 0,
+      isMini: false, dropsKey: false, stun: 0, slow: 0, model, bossKind: def.kind, skillCd: 8,
     };
     this.enemies.push(boss); this.boss = boss;
     this.spawnBurst(group.position, 0xff3030, 48, 10); this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.2, p.z), 0xff3030, 18); this.sfx.blip(80, 0.6, "sawtooth", 0.09);
@@ -1787,7 +1811,7 @@ export class Engine3D {
 
       if (dist <= e.radius + 0.7 && e.contactCd <= 0 && this.invuln <= 0 && this.grounded) { // 공중(점프)엔 접촉 데미지 X
         this.hurtPlayer(e.damage); e.contactCd = 0.6;
-        if (e.model?.attack && !e.model.attacking) { e.model.attacking = true; e.model.walk?.fadeOut(0.1); e.model.attack.reset().fadeIn(0.1).play(); }
+        if (e.model?.attack && !e.model.attacking && !e.model.skilling) { e.model.attacking = true; e.model.walk?.fadeOut(0.1); e.model.attack.reset().fadeIn(0.1).play(); }
         else e.atkT = STATIC_ATK_DUR; // 정적/절차 모델 → 돌진 모션
         // 타격 임팩트: 접촉 지점 버스트 + 카메라 흔들림 + 사운드
         const ix = (p.x + e.obj.position.x) / 2, iz = (p.z + e.obj.position.z) / 2;
@@ -1849,15 +1873,49 @@ export class Engine3D {
     if (!e.phase2 && e.hp < e.maxHp * 0.5) { e.phase2 = true; e.speed *= 1.35; e.name = e.name + " (각성)"; for (const m of e.flashMats) { m.userData.be = 0xff2200; m.userData.bi = 0.7; } this.spawnBurst(e.obj.position, 0xff2200, 40, 10); this.sfx.blip(70, 0.5, "sawtooth", 0.09); }
     const chargeSpd = e.phase2 ? 22 : 16; const cd = e.phase2 ? 2.4 : 4.2;
     e.bossTimer -= dt;
+    if (e.skillCd != null) e.skillCd -= dt;
+    const sk = e.bossKind ? BOSS_SKILLS[e.bossKind] : undefined;
     if (e.state === "chase") {
+      // 10초 쿨다운 스킬 우선(사용자 애니 시전 모션) — 각성 시 쿨타임 단축
+      if (sk && (e.skillCd ?? 0) <= 0) {
+        e.state = "skill"; e.stateTime = sk.cast; e.skilled = false; e.skillCd = e.phase2 ? 7 : 10;
+        if (e.model?.skill) { e.model.skilling = true; e.model.walk?.fadeOut(0.12); e.model.attack?.fadeOut(0.05); e.model.skill.reset().fadeIn(0.12).play(); }
+        else { e.atkT = STATIC_ATK_DUR * 1.6; } // 정적(joker): 절차적 돌진 연출로 대체
+        const gy = this.terrainHeight(e.obj.position.x, e.obj.position.z);
+        this.spawnRing(new THREE.Vector3(e.obj.position.x, gy + 0.2, e.obj.position.z), sk.color, 22);
+        this.sfx.blip(150, 0.3, "sawtooth", 0.07);
+        return 0;
+      }
       if (e.bossTimer <= 0) { if (Math.random() < 0.5) { e.state = "charge"; e.stateTime = 1.1; e.chargeDir.set(nx, 0, nz); for (const m of e.flashMats) { m.emissive.setHex(0xff3030); m.emissiveIntensity = 0.9; } } else { e.state = "slam"; e.stateTime = 0.9; e.slammed = false; } }
       return e.speed;
     }
     if (e.state === "charge") { e.stateTime -= dt; e.obj.position.x += e.chargeDir.x * chargeSpd * dt; e.obj.position.z += e.chargeDir.z * chargeSpd * dt; if (e.stateTime <= 0) { e.state = "chase"; e.bossTimer = cd; for (const m of e.flashMats) { m.emissive.setHex(m.userData.be as number); m.emissiveIntensity = m.userData.bi as number; } } return 0; }
+    if (e.state === "skill") { // 제자리 시전 → hit 타이밍에 효과 발동
+      e.stateTime -= dt;
+      if (sk && !e.skilled && e.stateTime <= sk.cast - sk.hit) { this.bossSkillEffect(e, sk); e.skilled = true; }
+      if (e.stateTime <= 0) { e.state = "chase"; e.bossTimer = cd; }
+      return 0;
+    }
     e.stateTime -= dt;
     if (!e.slammed && e.stateTime <= 0.4) { this.spawnShock(e.obj.position.x, e.obj.position.z, 26); if (e.phase2) this.spawnShock(e.obj.position.x, e.obj.position.z, 20); e.slammed = true; this.sfx.blip(70, 0.4, "sawtooth", 0.09); }
     if (e.stateTime <= 0) { e.state = "chase"; e.bossTimer = cd; }
     return 0;
+  }
+  // 보스 스킬 효과 — 시전 애니의 "타격" 타이밍에 호출. spawnShock(링 충격파, 점프로 회피) 재사용.
+  private bossSkillEffect(e: Enemy, sk: BossSkill) {
+    const x = e.obj.position.x, z = e.obj.position.z;
+    const dmg = e.damage * sk.dmgMul;
+    this.camShake = Math.min(1.0, this.camShake + 0.55);
+    this.spawnBurst(new THREE.Vector3(x, e.obj.position.y + 1.6, z), sk.color, 44, 11);
+    this.spawnRing(new THREE.Vector3(x, this.terrainHeight(x, z) + 0.2, z), sk.color, 20);
+    this.sfx.blip(90, 0.45, "sawtooth", 0.1);
+    if (sk.pattern === "line") { // 플레이어 방향으로 지면 충격파 3연
+      const dx = this.player.position.x - x, dz = this.player.position.z - z; const d = Math.hypot(dx, dz) || 1;
+      for (let i = 0; i < 3; i++) { const t = 2.5 + i * 3.4; this.spawnShock(x + (dx / d) * t, z + (dz / d) * t, dmg); }
+    } else { // nova/radial: 제자리 폭발(각성/radial은 2중)
+      this.spawnShock(x, z, dmg);
+      if (sk.pattern === "radial" || e.phase2) this.spawnShock(x, z, dmg * 0.85);
+    }
   }
   private disposeEnemy(e: Enemy) { for (const m of e.flashMats) m.dispose(); if (e.model) { e.model.mixer.stopAllAction(); e.model.mixer.uncacheRoot(e.obj); } }
   private killEnemy(e: Enemy) {

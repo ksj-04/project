@@ -46,6 +46,26 @@
 - **하늘 구름**: `engine3d.buildClouds()`(buildSky에서 호출) — 테마색 로우폴리 뭉게구름을 `cloudGroup`에 담아 `update()`에서 천천히 회전 드리프트. envGroup 소속(챕터마다 재생성), noOutline 필수. 살짝 emissive로 어두운 하늘에도 또렷. 주의: 게임 카메라가 꽤 탑다운(기본 camPitch 0.85)이라 하늘은 낮은 각에서만 보임.
 - **인게임 QA**: dev 라우트 `/mondev?t=<테마>` (EngineOptions `preview:"monsters"`) — 스폰 정지 + 스켈레톤·사신 고정 배치 + 고정 카메라. `setupPreview()`. puppeteer-core(+Chrome) 헤드리스 스크린샷으로 확인. **주의: 헤드리스는 SwiftShader라 하늘/색이 실제 GPU보다 어둡게 나옴(모델 지오메트리 검증엔 유효, 하늘/라이팅 색은 실기 확인 필요).**
 
+## 몬스터 생성 (Meshy AI 리깅 모델) — 무기 프롭 부착
+Blender 절차생성 대신 **Meshy AI** 리깅+스킨 모델을 쓰는 경로. 원본은 `enemies/<id>/`에 2종 패턴:
+- `*_image-to-3d-texture.glb` = 텍스처 입힌 **T포즈 메시만**(본·애니 없음, 무시).
+- `*_All_Animations.glb` = **표준 Mixamo 리그**(`mixamorig:RightHand` 등) + 다중 클립 내장(Running/Walking/공격류). **이게 본체**.
+- 무기 프롭(sword/shield/staff/spear/cane/scythe 등) = 독립 메시 GLB. 본체와 **동일 미터 스케일**.
+- **가공**: `<scratchpad>/optimize.mjs`(gltf-transform+meshoptimizer+sharp)로 텍스처 webp 축소 + 메시 단순화(스킨/애니 보존).
+  - `node optimize.mjs <in> <out> body 1024 <ratio>` → `model.glb`(본체, 예: knight 47MB→3MB, 126k→43k verts).
+  - `node optimize.mjs <in> <out> prop 512 <ratio>` → `weapon_*.glb`(검 24MB→0.45MB, 방패 38MB→0.9MB).
+- **로더(`modelLoader.ts`)**:
+  - 클립: `model.glb` 내장 클립이 **2개 이상이면 이름으로 매핑**(run←Running/Walking, attack←slash/attack/combo/judg/kick…, idle←Walking). 1개 이하(기존 Blender 몬스터)는 종전 방식 유지 → 회귀 없음.
+  - 무기: `ENEMY_ATTACH[id]` 스펙(파일/본/pos/rot/scale, **본 로컬**)으로 손 본에 부착(`attachEnemyProps`). 무기가 본체와 동일 스케일이라 **scale≈1이면 정규화가 함께 적용돼 비율 자동 일치**(pos/rot만 튜닝). `SkeletonUtils.clone`이 본의 자식(무기)까지 복제 → 스폰 클론·애니에 그대로 따라감.
+- **엔진 연결**: 일반 적은 `loadAllEnemyTemplates`가 `enemies/<id>/model.glb` 자동 로드 → `makeAnimatedClone`(믹서) 스폰. 즉 적 타입 목록(`enemyTypes`)에 있으면 모델만 넣으면 끝.
+- **QA(빠름)**: 전체 엔진 /mondev는 dev에서 404 HEAD 스톰+헤드리스 rAF 스로틀로 매우 느림 → **독립 three.js 하니스**(public에 임시 html, importmap three@CDN, 로더의 정규화+부착 재현)로 `model.glb`+무기만 띄워 정면/측면/걷기/공격 포즈를 puppeteer-core(SwiftShader) 스크린샷. 정적파일은 빠르게 서빙됨.
+- **엔진 보스 애니 경로(2026-10-26 확장)**: `spawnBoss`가 `tpl.clips.run||attack` 있으면 `makeAnimatedClone`(믹서)으로 스폰 → `updateBossAI`(돌진/슬램/이동)와 공존, 걷기 클립 재생 + 접촉 시 attack 클립. 클립 없으면(=정적 joker) 종전 `cloneBossTemplate`. `BOSS_MODEL_HEIGHT(3.3)×def.scale`.
+- **완료**:
+  - `knight`(일반 적): 검 오른손+방패 왼손. `ENEMY_ATTACH.knight` pos[0,0.03,0]/rot[0,0,-π/2]/scale1. T/걷기/공격 검증.
+  - 스테이지 보스 `boss_cleopatra`(지팡이 오른손, Sword_Judgment=attack), `boss_mummy`(창 오른손, Attack), `boss_spirit`(트린트, 무기X), `boss_yeti`(설인, 무기X) — 전부 Mixamo 리깅+애니, 하니스로 부착/포즈 검증.
+  - `boss_joker`: 처음엔 정적뿐이었으나 사용자가 `magician_character_tp_All_Animations.glb`(리그+7클립: Running/Walking/Axe_Stance/Sword_Judgment/Weapon_Combo 등) 추가 → **리깅 보스로 재처리**. 지팡이 오른손, attack=Sword_Judgment, 스킬=Weapon_Combo. 다른 보스와 동일.
+- **남음**: `boss_zombieking`(FBX만), `boss_scorpion`·`boss_dragon`(정적 model.glb만, 무기 없음) — 기존대로. 원본 대용량 Meshy GLB(각 30~255MB)는 가공 후 삭제해 용량 절약 권장(사용자 확인 후). `reaper`는 낫이 이미 model.glb에 포함.
+
 ## 맵 생성 (Blender 헤드리스) — `tools/mapgen/`
 스테이지 지형·프롭을 Blender로 절차 생성 → `public/models/env/{terrain/*.glb, bl_*.glb}`. 상세는 `tools/mapgen/README.md`.
 - `gen_maps.py`: 테마별 지형 GLB(엔진 `terrainHeight()` 포팅 → 게임플레이 높이 일치 + 디테일/버텍스컬러/바위). `--res 220 --out <terrain>`.
@@ -61,3 +81,5 @@
 ## 진행 로그
 - fbx2gltf/gltf-transform 세팅. knight/군인/herb/archer 변환·최적화. 군인 93MB→2.9MB(텍스처). env 62종 다운로드.
 - **Blender 맵 파이프라인(`tools/mapgen/`): 8테마 지형+`bl_*` 프롭 생성·양자화. Blender 5.2.3 설치.**
+- **Meshy AI 리깅 몬스터 파이프라인 추가: knight(검+방패) + 보스 5종(cleopatra 지팡이/mummy 창/spirit/yeti/joker 지팡이) 완료. 로더 클립 이름매핑 + `ENEMY_ATTACH` 무기부착(손 본 or 정적 root). `spawnBoss` 애니 클론 경로 확장(믹서+보스AI 공존). three.js 하니스 QA.**
+- **FPS 최적화: 무거운 스웜 적 메시 단순화(optimize.mjs `simponly` 모드=텍스처 보존, meshopt simplify). skeleton 117k→25k, goblin 118k→21k, orc 122k→22k, knight 126k→28k verts(≈80%↓, 품질·애니·무기 유지 하니스 검증). 스웜 게임 핵심 FPS 병목 해소.** (남은 load/용량: goblin/orc/skeleton의 attack.glb가 메시 포함 8~9MB — 애니만 strip하면 추가 절감 가능.)
