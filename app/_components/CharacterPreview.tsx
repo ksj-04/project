@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { buildCharacterModel } from "@/lib/game/charModel";
+import { loadCharacterModel, type LoadedCharModel } from "@/lib/game/modelLoader";
 
 // 캐릭터 선택 화면용 실시간 3D 프리뷰 (천천히 회전)
 export default function CharacterPreview({ ability, color, className }: { ability: string; color?: number; className?: string }) {
@@ -29,11 +30,35 @@ export default function CharacterPreview({ ability, color, className }: { abilit
     const { group } = buildCharacterModel(ability, color);
     const pivot = new THREE.Group(); pivot.add(group); scene.add(pivot);
 
-    let raf = 0, t = 0;
+    // 실제 FBX 모델이 있으면 교체 (idle 재생)
+    let anim: LoadedCharModel | null = null;
+    let cancelled = false;
+    loadCharacterModel(ability).then((m) => {
+      if (cancelled) { m?.dispose(); return; }
+      if (!m) return;
+      group.visible = false;
+      pivot.add(m.group);
+      m.setLocomotion(false);
+      anim = m;
+    }).catch(() => {});
+
+    // 개발용: 프리뷰 회전 고정/각도지정 훅 (소총 위치 튜닝 시 동일 각도 비교용)
+    let spin = true, manualYaw: number | null = null;
+    if (process.env.NODE_ENV !== "production") {
+      (window as unknown as { __preview: { spin(on: boolean): void; yaw(rad: number): void; cam(px: number, py: number, pz: number, ly: number): void } }).__preview = {
+        spin: (on: boolean) => { spin = on; if (on) manualYaw = null; },
+        yaw: (rad: number) => { manualYaw = rad; spin = false; },
+        cam: (px: number, py: number, pz: number, ly: number) => { cam.position.set(px, py, pz); cam.lookAt(0, ly, 0); },
+      };
+    }
+
+    let raf = 0, t = 0, last = performance.now();
     const loop = () => {
+      const now = performance.now(); const dt = Math.min(0.05, (now - last) / 1000); last = now;
       t += 0.016;
-      pivot.rotation.y = t * 0.5;
-      group.position.y = Math.sin(t * 1.6) * 0.03;
+      if (manualYaw != null) pivot.rotation.y = manualYaw;
+      else if (spin) pivot.rotation.y = t * 0.5;
+      if (anim) anim.update(dt); else group.position.y = Math.sin(t * 1.6) * 0.03;
       renderer.render(scene, cam);
       raf = requestAnimationFrame(loop);
     };
@@ -46,6 +71,8 @@ export default function CharacterPreview({ ability, color, className }: { abilit
     window.addEventListener("resize", onResize);
 
     return () => {
+      cancelled = true;
+      anim?.dispose();
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", onResize);
       scene.traverse((o) => {

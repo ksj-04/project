@@ -1,7 +1,28 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { OutlineEffect } from "three/examples/jsm/effects/OutlineEffect.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { Pass } from "three/examples/jsm/postprocessing/Pass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { clone as skeletonClone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { buildCharacterModel } from "./charModel";
+import { loadCharacterModel, loadEnemyTemplate, loadEnvModel, loadTerrainModel, loadInstanceTemplate, type LoadedCharModel, type EnemyTemplate } from "./modelLoader";
+
+// 툰 외곽선(OutlineEffect)으로 씬을 렌더해 컴포저 버퍼에 쓰는 커스텀 패스.
+// 이후 UnrealBloomPass가 발광을 합성한다.
+class OutlineRenderPass extends Pass {
+  constructor(private outline: OutlineEffect, private rScene: THREE.Scene, private rCamera: THREE.Camera) {
+    super();
+    this.clear = true;
+    this.needsSwap = false;
+  }
+  render(renderer: THREE.WebGLRenderer, _writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
+    renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
+    if (this.clear) renderer.clear();
+    this.outline.render(this.rScene, this.rCamera);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // 3D 서바이벌 (Three.js) — 메가봉크풍 (풀 기능판 v3)
@@ -40,7 +61,8 @@ export type WeaponType = "bolt" | "spread" | "orbit" | "laser" | "flame" | "mele
 export interface EngineOptions {
   maxHp?: number; moveSpeed?: number; damageMult?: number; fireRateMult?: number;
   pickupRange?: number; startWeapon?: WeaponType; color?: number; maxJumps?: number; sensitivity?: number;
-  startTheme?: number; startChapter?: number; ability?: string; demo?: boolean;
+  startTheme?: number; startChapter?: number; ability?: string; demo?: boolean; charId?: string;
+  preview?: "monsters"; // DEV 전용: 몬스터 프리뷰(스폰 정지 + 스켈레톤·사신 고정 배치 + 고정 카메라)
 }
 
 interface Parts { legL?: THREE.Object3D; legR?: THREE.Object3D; armL?: THREE.Object3D; armR?: THREE.Object3D; }
@@ -53,9 +75,12 @@ interface Enemy {
   xp: number; gold: number; name: string;
   bossTimer: number; state: "chase" | "charge" | "slam"; stateTime: number; chargeDir: THREE.Vector3; slammed: boolean; phase2: boolean;
   isMini: boolean; dropsKey: boolean; stun: number; slow: number;
+  model?: { mixer: THREE.AnimationMixer; walk: THREE.AnimationAction | null; attack: THREE.AnimationAction | null; attacking: boolean };
+  atkT?: number;  // 정적 모델 절차적 공격(돌진) 모션 남은 시간
+  hitT?: number;  // 피격 리코일(움찔) 남은 시간
 }
 interface Chest { group: THREE.Group; x: number; z: number; kind: "silver" | "gold"; }
-interface Projectile { mesh: THREE.Mesh; vel: THREE.Vector3; damage: number; knockback: number; life: number; pierce: number; hit: Set<number>; age?: number; behavior?: "home" | "boom"; speed?: number; boomT?: number; ricochet?: number; }
+interface Projectile { mesh: THREE.Mesh; vel: THREE.Vector3; damage: number; knockback: number; life: number; pierce: number; hit: Set<number>; age?: number; behavior?: "home" | "boom"; speed?: number; boomT?: number; ricochet?: number; isArrow?: boolean; }
 interface Pickup { mesh: THREE.Mesh; kind: "xp" | "gold" | "heal" | "magnet"; value: number; float: number; magnetized: boolean; }
 interface Particle { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; maxLife: number; }
 interface Shock { mesh: THREE.Mesh; r: number; maxR: number; dmg: number; cx: number; cz: number; hit: boolean; }
@@ -65,7 +90,16 @@ interface Water { x: number; z: number; r: number; y: number; color: number; } /
 interface MapTheme { name: string; sky: number; fog: number; ground: number; accent: number; prop: "tree" | "cactus" | "ice" | "lavarock" | "mushroom" | "crystal" | "deadtree" | "rock"; propColor: number; tAmp: number; tFreq: number; feats: Feat[]; water: Water[]; }
 
 const UP = new THREE.Vector3(0, 1, 0);
-const ARENA = 118; // 훨씬 넓은 맵
+const ARENA = 145; // 훨씬 넓은 맵 (gen_maps.py ARENA와 동일해야 함)
+const REAPER_MODEL_HEIGHT = 2.4;   // 유닛 키 리깅 사신을 절차적 사신(~2.4 유닛) 높이로 스케일
+const BOSS_MODEL_HEIGHT = 3.3;     // 유닛 키 보스 모델 높이 배수(기존 절차적 보스 크기와 동일)
+const MONSTER_SCALE = 1.3;         // 일반 몬스터 전역 크기 배수(실사 모델이 날씬해 보이는 것 보정 — 더 큼직하게)
+// 모델별 정면 보정(라디안) — 모델의 저작 전방이 three +Z가 아닐 때 플레이어를 향하도록 회전 보정.
+// 대부분 모델은 +Z 정면이라 0. 슬라임/늑대는 측면 저작이라 보정.
+const ENEMY_YAW: Record<string, number> = {}; // 모든 모델이 +Z 정면 저작 → 보정 불필요
+const STATIC_ATK_DUR = 0.42;       // 정적 모델 절차적 공격(돌진) 모션 길이(초)
+const STATIC_HIT_DUR = 0.18;       // 피격 리코일 길이(초)(def.scale와 곱)
+const BOSS_KINDS = ["spirit", "cleopatra", "yeti", "dragon", "zombieking", "joker", "scorpion", "mummy"];
 const RIFT_SHATTER_COUNT = 8; // 시공간 균열: 이 개수 쌓이면 일제히 파쇄
 const RIFT_ULT_KILLS = 30;   // 차원 붕괴: 처치 누적으로 게이지 충전
 const ONEPUNCH_ULT_KILLS = 30; // 원펀맨 진화 후: 처치 누적으로 궁극기 게이지 충전
@@ -100,6 +134,9 @@ const THEMES: MapTheme[] = [
     feats: [{ x: 32, z: 26, r: 20, h: 20 }, { x: -38, z: -22, r: 22, h: 22 }, { x: 6, z: -40, r: 15, h: 13 }, { x: 44, z: -30, r: 14, h: 15 }],
     water: [] },
 ];
+
+// 테마별 Blender 생성 지형 GLB 파일명 (public/models/env/terrain/<name>.glb). 없으면 절차적 지형 폴백.
+const TERRAIN_FILES = ["grassland", "desert", "snow", "lava", "swamp", "crystal", "ancient", "wasteland"];
 
 // 레벨업 때 제시되는 능력치 특성 (공용)
 const STAT_TRAITS: { id: string; title: string; description: string; icon: string; rarity: Rarity }[] = [
@@ -147,8 +184,9 @@ export class Engine3D {
 
   // 커스텀 카메라
   private camYaw = 0; private camPitch = 0.85; private camDist = 24; private camLocked = false;
+  private camShake = 0; // 타격 임팩트 카메라 흔들림(감쇠)
   private pointerDown = false; private lastPX = 0; private lastPY = 0;
-  private camSensitivity = 1; private lastPauseToggle = 0;
+  private camSensitivity = 1; private lastPauseToggle = 0; private lastUnlockT = 0;
   private camTarget = new THREE.Vector3(); private camFollow = 8;
 
   private player: THREE.Group; private charRoot: THREE.Group; private bodyGroup!: THREE.Group;
@@ -173,7 +211,7 @@ export class Engine3D {
   private opRedOv: HTMLElement | null = null;
   private meteors: { mesh: THREE.Mesh; x: number; z: number; y: number; vy: number }[] = [];
   private demo = false; private demoDir = 0; private demoTurnCd = 0;
-  private sun!: THREE.DirectionalLight;
+  private sun!: THREE.DirectionalLight; private hemi!: THREE.HemisphereLight;
   private patches: { mesh: THREE.Mesh; x: number; z: number; r: number; life: number; maxLife: number; dmg: number; slow: number; tick: number }[] = [];
   private keyCount = 0;
   private chests: Chest[] = []; private chestKindNearby: "silver" | "gold" | null = null;
@@ -208,6 +246,7 @@ export class Engine3D {
   private templates: Record<string, THREE.Group> = {};
 
   private boltGeo!: THREE.SphereGeometry; private boltMat!: THREE.MeshStandardMaterial;
+  private arrowGeo!: THREE.BufferGeometry; private arrowMat!: THREE.MeshStandardMaterial;
   private spreadGeo!: THREE.SphereGeometry; private spreadMat!: THREE.MeshStandardMaterial;
   private laserMat!: THREE.MeshStandardMaterial; private flameMat!: THREE.MeshStandardMaterial;
   private orbGeo!: THREE.SphereGeometry; private orbMat!: THREE.MeshStandardMaterial;
@@ -222,6 +261,29 @@ export class Engine3D {
   private shop: { id: string; title: string; icon: string; desc: string; base: number; level: number; max: number; apply: () => void }[] = [];
   private sfx = new Sfx();
   private hudAccum = 0;
+  // 포스트프로세싱 (Bloom)
+  private composer!: EffectComposer; private bloom!: UnrealBloomPass;
+  // 전투 이펙트
+  private slashes: { mesh: THREE.Mesh; life: number; maxLife: number }[] = [];
+  private shieldDome?: THREE.Mesh;
+  // 실제 3D 모델 (있으면 도형 대체)
+  private charId = "none"; private charAnim: LoadedCharModel | null = null;
+  private proceduralGroup?: THREE.Group; private destroyed = false;
+  // 엘리트 고블린 (실제 3D 모델)
+  private goblinTpl: EnemyTemplate | null = null; private nextGoblinTime = 18;
+  private enemyTpls: Record<string, EnemyTemplate> = {}; // 드롭인 몬스터 GLB(id별). public/models/enemies/<id>/ 에 있으면 자동 교체
+  private enemyModelH: Record<string, number> = {};     // 몬스터별 기준 높이(절차적 모델 bbox). 유닛 키 GLB를 여기에 맞춤
+  private cloudGroup: THREE.Group | null = null; // 하늘 구름(테마별, 천천히 드리프트). envGroup 소속이라 챕터마다 재생성
+  private reaperTpl: EnemyTemplate | null = null; // Blender 리깅 사신(중간보스) — 있으면 절차적 buildReaper 대신 사용
+  private bossTpls: Record<string, EnemyTemplate> = {}; // Blender 정적 보스 모델(kind별). 있으면 절차적 buildBoss 대신 사용
+  private preview: "monsters" | null = null; // DEV 프리뷰 모드
+  private previewDone = false;
+  // 환경 3D 프롭 (CC0 자연 에셋)
+  private envCache = new Map<string, THREE.Group>(); private propGroup?: THREE.Group; private envToken = 0;
+  private terrainMesh?: THREE.Object3D; private terrainToken = 0;
+  private grassToken = 0;
+  // 지형물 충돌체 (큰 프롭). climb=위에 올라설 수 있음, 아니면 수평 차단만
+  private colliders: { x: number; z: number; r: number; top: number; climb: boolean }[] = [];
 
   private bKeyDown: (e: KeyboardEvent) => void; private bKeyUp: (e: KeyboardEvent) => void; private bResize: () => void;
   private bPDown: (e: PointerEvent) => void; private bPMove: (e: PointerEvent) => void; private bPUp: (e: PointerEvent) => void; private bWheel: (e: WheelEvent) => void;
@@ -239,8 +301,10 @@ export class Engine3D {
     if (opts.sensitivity != null) this.camSensitivity = opts.sensitivity;
     if (opts.startWeapon) this.weapons = [{ type: opts.startWeapon, level: 1, timer: 0 }];
     this.ability = opts.ability ?? "none";
+    this.charId = opts.charId ?? opts.ability ?? "none";
     if (this.ability === "herb") this.pickupRange += 2; // 약초꾼: 수집 범위
     this.demo = opts.demo ?? false;
+    this.preview = opts.preview ?? null;
     this.playerColor = opts.color;
     if (opts.startChapter != null && opts.startChapter > 1) this.chapter = opts.startChapter;
     this.themeIndex = opts.startTheme != null ? ((opts.startTheme % THEMES.length) + THEMES.length) % THEMES.length : Math.floor(Math.random() * THEMES.length);
@@ -249,7 +313,7 @@ export class Engine3D {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(host.clientWidth, host.clientHeight);
-    this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
     host.appendChild(this.renderer.domElement);
     // 검은 외곽선(툰 느낌) 효과
     this.outline = new OutlineEffect(this.renderer, { defaultThickness: 0.0042, defaultColor: [0, 0, 0], defaultAlpha: 0.9 });
@@ -260,12 +324,14 @@ export class Engine3D {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(50, host.clientWidth / host.clientHeight, 0.1, 600);
+    this.setupPostFx(host.clientWidth, host.clientHeight);
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3630, 1.05));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.35);
-    sun.position.set(24, 40, 18); sun.castShadow = true;
-    sun.shadow.camera.left = -60; sun.shadow.camera.right = 60; sun.shadow.camera.top = 60; sun.shadow.camera.bottom = -60;
-    sun.shadow.camera.far = 160; sun.shadow.mapSize.set(2048, 2048);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x3a3630, 1.0);
+    this.scene.add(this.hemi);
+    const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+    sun.position.set(60, 100, 45); sun.castShadow = true;
+    sun.shadow.camera.left = -70; sun.shadow.camera.right = 70; sun.shadow.camera.top = 70; sun.shadow.camera.bottom = -70;
+    sun.shadow.camera.far = 240; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
     this.scene.add(sun); this.scene.add(sun.target); this.sun = sun;
 
     this.envGroup = new THREE.Group(); this.scene.add(this.envGroup);
@@ -278,18 +344,20 @@ export class Engine3D {
     this.buildAura();
     this.player.position.y = this.terrainHeight(0, 0);
     this.scene.add(this.player);
+    if (!this.demo) { this.loadGoblinTemplate(); this.loadReaperTemplate(); this.loadBossTemplates(); }
 
     this.initSharedAssets();
     this.enemyTypes = [
-      { id: "skeleton", scale: 1.0, speed: 3.3, hp: 20, damage: 8, minTime: 0, yOffset: 0, xp: 1, gold: 1 },
-      { id: "slime", scale: 1.0, speed: 2.9, hp: 26, damage: 7, minTime: 6, yOffset: 0.2, xp: 1, gold: 1 },
-      { id: "goblin", scale: 0.9, speed: 5.4, hp: 13, damage: 6, minTime: 12, yOffset: 0, xp: 1, gold: 1 },
-      { id: "imp", scale: 0.8, speed: 5.8, hp: 12, damage: 7, minTime: 16, yOffset: 0, xp: 1, gold: 1 },
-      { id: "bat", scale: 0.8, speed: 6.2, hp: 10, damage: 5, minTime: 20, yOffset: 1.8, xp: 1, gold: 1 },
-      { id: "wolf", scale: 1.0, speed: 6.6, hp: 30, damage: 11, minTime: 24, yOffset: 0, xp: 2, gold: 2 },
-      { id: "zombie", scale: 1.0, speed: 2.5, hp: 44, damage: 12, minTime: 28, yOffset: 0, xp: 2, gold: 2 },
-      { id: "knight", scale: 1.0, speed: 3.0, hp: 70, damage: 14, minTime: 34, yOffset: 0, xp: 3, gold: 3 },
-      { id: "orc", scale: 1.5, speed: 2.1, hp: 90, damage: 16, minTime: 40, yOffset: 0, xp: 3, gold: 3 },
+      // 밸런싱: 역할 명확화 — 약골돌격(goblin/imp/bat) · 균형(skeleton/wolf) · 탱커(slime/zombie/knight/orc)
+      { id: "skeleton", scale: 1.0, speed: 3.4, hp: 22, damage: 7, minTime: 0, yOffset: 0, xp: 1, gold: 1 },   // 기본 졸개
+      { id: "slime", scale: 1.0, speed: 2.5, hp: 34, damage: 6, minTime: 6, yOffset: 0.1, xp: 1, gold: 1 },    // 느린 물컹 탱커
+      { id: "goblin", scale: 0.9, speed: 5.4, hp: 14, damage: 6, minTime: 12, yOffset: 0, xp: 1, gold: 1 },    // 빠른 약골
+      { id: "imp", scale: 0.85, speed: 5.9, hp: 13, damage: 8, minTime: 16, yOffset: 0, xp: 1, gold: 1 },      // 빠른 돌격
+      { id: "bat", scale: 0.8, speed: 6.6, hp: 9, damage: 5, minTime: 20, yOffset: 1.6, xp: 1, gold: 1 },      // 최고속 비행 떼
+      { id: "wolf", scale: 1.0, speed: 6.8, hp: 34, damage: 12, minTime: 24, yOffset: 0, xp: 2, gold: 2 },     // 빠른 맹공
+      { id: "zombie", scale: 1.0, speed: 2.3, hp: 56, damage: 13, minTime: 28, yOffset: 0, xp: 2, gold: 2 },   // 느린 탱커
+      { id: "knight", scale: 1.0, speed: 3.0, hp: 95, damage: 17, minTime: 34, yOffset: 0, xp: 3, gold: 3 },   // 중장갑 탱커
+      { id: "orc", scale: 1.4, speed: 2.1, hp: 120, damage: 20, minTime: 40, yOffset: 0, xp: 4, gold: 4 },     // 최강 졸개(브루트)
     ];
     this.templates = {
       skeleton: this.buildSkeleton(), slime: this.buildSlime(), goblin: this.buildGoblin(),
@@ -297,6 +365,12 @@ export class Engine3D {
       zombie: this.buildZombie(), knight: this.buildKnight(), orc: this.buildOrc(),
     };
     for (const k of Object.keys(this.templates)) this.toonify(this.templates[k]);
+    // 몬스터별 기준 높이(절차적 모델 bbox) — 드롭인 GLB(유닛 키)를 이 높이에 맞춰 스케일
+    for (const k of Object.keys(this.templates)) {
+      const bb = new THREE.Box3().setFromObject(this.templates[k]); const sz = new THREE.Vector3(); bb.getSize(sz);
+      this.enemyModelH[k] = sz.y > 0.1 ? sz.y : 1.8;
+    }
+    if (!this.demo) this.loadAllEnemyTemplates(); // enemyTypes 정의 이후 호출(드롭인 GLB 로드)
 
     this.buildShop();
     this.camTarget.set(0, this.player.position.y + 1.4, 0);
@@ -310,6 +384,8 @@ export class Engine3D {
   private initSharedAssets() {
     this.boltGeo = new THREE.SphereGeometry(0.28, 10, 10);
     this.boltMat = new THREE.MeshStandardMaterial({ color: 0xffe14a, emissive: 0xffb400, emissiveIntensity: 1.8 });
+    this.arrowGeo = this.makeArrowGeo();
+    this.arrowMat = new THREE.MeshStandardMaterial({ color: 0xffe0a0, emissive: 0xffb020, emissiveIntensity: 1.5, roughness: 0.4 });
     this.spreadGeo = new THREE.SphereGeometry(0.2, 8, 8);
     this.spreadMat = new THREE.MeshStandardMaterial({ color: 0xff9a3c, emissive: 0xff6a00, emissiveIntensity: 1.6 });
     this.laserMat = new THREE.MeshStandardMaterial({ color: 0xff5cf0, emissive: 0xff2ae0, emissiveIntensity: 2 });
@@ -327,7 +403,15 @@ export class Engine3D {
     this.partGeo = new THREE.SphereGeometry(0.14, 6, 6);
     this.ringGeo = new THREE.RingGeometry(0.6, 0.78, 28);
     this.discGeo = new THREE.CircleGeometry(1, 24);
-    this.noOutline([this.boltMat, this.spreadMat, this.laserMat, this.flameMat, this.orbMat]);
+    this.noOutline([this.boltMat, this.arrowMat, this.spreadMat, this.laserMat, this.flameMat, this.orbMat]);
+  }
+  // 화살 지오메트리 — 자루 + 촉 + 깃 (궁수 투사체)
+  private makeArrowGeo(): THREE.BufferGeometry {
+    const shaft = new THREE.CylinderGeometry(0.03, 0.03, 0.62, 6); shaft.rotateX(Math.PI / 2);
+    const head = new THREE.ConeGeometry(0.075, 0.2, 8); head.rotateX(Math.PI / 2); head.translate(0, 0, 0.4);
+    const finA = new THREE.BoxGeometry(0.015, 0.14, 0.14); finA.translate(0, 0.06, -0.28);
+    const finB = new THREE.BoxGeometry(0.015, 0.14, 0.14); finB.translate(0, -0.06, -0.28);
+    return mergeGeometries([shaft, head, finA, finB], false) ?? shaft;
   }
   // 하트 모양 지오메트리 (생명력 회복 픽업)
   private makeHeartGeo(): THREE.BufferGeometry {
@@ -389,22 +473,125 @@ export class Engine3D {
     for (const w of this.theme.water) { const dx = x - w.x, dz = z - w.z; if (dx * dx + dz * dz < w.r * w.r) return true; }
     return false;
   }
+  // 테마별 스타일라이즈드 바닥 텍스처 (캔버스 절차 생성 — 다운로드 불필요)
+  private makeGroundTexture(): THREE.Texture {
+    const S = 256;
+    const cv = document.createElement("canvas"); cv.width = cv.height = S;
+    const ctx = cv.getContext("2d")!;
+    const base = new THREE.Color(this.theme.ground);
+    const dark = base.clone().multiplyScalar(0.78), light = base.clone().multiplyScalar(1.2);
+    ctx.fillStyle = `#${base.getHexString()}`; ctx.fillRect(0, 0, S, S);
+    // 자연스러운 얼룩(패치)
+    for (let i = 0; i < 40; i++) { const x = Math.random() * S, y = Math.random() * S, r = 10 + Math.random() * 40; ctx.globalAlpha = 0.06 + Math.random() * 0.08; ctx.fillStyle = `#${(Math.random() < 0.5 ? dark : light).getHexString()}`; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
+    // 작은 스페클(결)
+    for (let i = 0; i < 2600; i++) { const x = Math.random() * S, y = Math.random() * S, r = 0.4 + Math.random() * 2; ctx.globalAlpha = 0.18 + Math.random() * 0.35; ctx.fillStyle = `#${(Math.random() < 0.5 ? dark : light).getHexString()}`; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
+    ctx.globalAlpha = 1;
+    const prop = this.theme.prop;
+    if (prop === "cactus" || prop === "rock") { // 사막/황야: 모래 물결
+      ctx.strokeStyle = `#${dark.getHexString()}`; ctx.lineWidth = 1; ctx.globalAlpha = 0.15;
+      for (let y = 0; y < S; y += 7) { ctx.beginPath(); for (let x = 0; x <= S; x += 6) { const yy = y + Math.sin(x * 0.12 + y) * 2.2; if (x === 0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy); } ctx.stroke(); }
+    } else if (prop === "ice" || prop === "crystal") { // 설원/수정: 반짝임
+      for (let i = 0; i < 140; i++) { ctx.globalAlpha = 0.3 + Math.random() * 0.5; ctx.fillStyle = "#ffffff"; ctx.fillRect(Math.random() * S, Math.random() * S, 1.4, 1.4); }
+    } else if (prop === "lavarock") { // 용암지대: 균열 발광
+      ctx.strokeStyle = "#ff6a2a"; ctx.lineWidth = 1.2; ctx.globalAlpha = 0.35;
+      for (let i = 0; i < 18; i++) { ctx.beginPath(); let x = Math.random() * S, y = Math.random() * S; ctx.moveTo(x, y); for (let s = 0; s < 5; s++) { x += (Math.random() - 0.5) * 40; y += (Math.random() - 0.5) * 40; ctx.lineTo(x, y); } ctx.stroke(); }
+    }
+    ctx.globalAlpha = 1;
+    const tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(ARENA / 3, ARENA / 3); tex.anisotropy = 4;
+    return tex;
+  }
+  // 그라데이션 하늘돔 + 빛나는 태양 (스타일라이즈드)
+  private buildSky() {
+    const top = new THREE.Color(this.theme.sky);
+    const bottom = new THREE.Color(this.theme.fog);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { top: { value: top }, bottom: { value: bottom }, expo: { value: 0.65 } },
+      vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      fragmentShader: "uniform vec3 top; uniform vec3 bottom; uniform float expo; varying vec3 vP; void main(){ float h = pow(max(normalize(vP).y, 0.0), expo); gl_FragColor = vec4(mix(bottom, top, h), 1.0); }",
+    });
+    this.noOutline(skyMat);
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(ARENA * 3.2, 32, 16), skyMat);
+    sky.frustumCulled = false; this.envGroup.add(sky);
+    // 빛나는 태양 (Bloom으로 발광) + 헤일로
+    const sunCol = this.themeIndex === 3 ? 0xff7a3a : this.themeIndex === 2 ? 0xffffff : 0xfff2c0;
+    const d = this.sun.position.clone().normalize().multiplyScalar(ARENA * 2.6);
+    const sunMesh = new THREE.Mesh(new THREE.SphereGeometry(15, 24, 24), new THREE.MeshBasicMaterial({ color: sunCol, fog: false }));
+    sunMesh.position.copy(d); this.noOutline(sunMesh.material as THREE.Material); this.envGroup.add(sunMesh);
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(28, 24, 24), new THREE.MeshBasicMaterial({ color: sunCol, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    halo.position.copy(d); this.noOutline(halo.material as THREE.Material); this.envGroup.add(halo);
+    this.buildClouds();
+  }
+  // 하늘 구름 — 테마색으로 은은히 물든 로우폴리 뭉게구름. cloudGroup을 통째로 천천히 회전시켜 드리프트.
+  private buildClouds() {
+    const group = new THREE.Group();
+    // 눈/수정/고목은 살짝 푸르게·회색, 용암은 잿빛 주황, 나머지는 밝은 흰색
+    const tint = new THREE.Color(this.theme.sky).lerp(new THREE.Color(0xffffff), 0.86);
+    if (this.themeIndex === 3) tint.setHex(0xb59a86); // 용암: 밝은 화산재 구름
+    const emiss = this.themeIndex === 3 ? 0x5a443a : 0x6a7688; // 살짝 자체발광 → 그늘진 아랫면도 또렷(하지만 과발광 X)
+    const puffMat = new THREE.MeshStandardMaterial({ color: tint, roughness: 1, metalness: 0, emissive: new THREE.Color(emiss), flatShading: true, fog: false });
+    this.noOutline(puffMat);
+    const puff = new THREE.IcosahedronGeometry(1, 1);
+    const RING = ARENA * 2.2; // 스카이돔(ARENA*3.2) 안쪽
+    const count = 16;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+      const rad = RING * (0.78 + Math.random() * 0.36);
+      const cx = Math.cos(a) * rad, cz = Math.sin(a) * rad;
+      const cy = ARENA * (0.32 + Math.random() * 0.8); // 넓은 고도 분포 → 카메라 각도 무관 일부는 하늘에 보임
+      const cloud = new THREE.Group(); cloud.position.set(cx, cy, cz);
+      const blobs = 5 + Math.floor(Math.random() * 4);
+      const base = 32 + Math.random() * 30;
+      for (let j = 0; j < blobs; j++) {
+        const m = new THREE.Mesh(puff, puffMat);
+        m.position.set((Math.random() - 0.5) * base * 2.4, (Math.random() - 0.5) * base * 0.5, (Math.random() - 0.5) * base * 1.2);
+        const s = base * (0.6 + Math.random() * 0.7);
+        m.scale.set(s, s * 0.62, s); m.castShadow = false; m.receiveShadow = false;
+        cloud.add(m);
+      }
+      cloud.lookAt(0, cy, 0); // 살짝 중심을 향하게(납작면이 아래로)
+      group.add(cloud);
+    }
+    this.cloudGroup = group; this.envGroup.add(group);
+  }
   private buildEnvironment() {
     // 기존 환경 정리
     this.envGroup.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry?.dispose(); const mm = m.material; if (Array.isArray(mm)) mm.forEach((x) => x.dispose()); else mm?.dispose(); } });
     this.envGroup.clear();
-    this.scene.background = new THREE.Color(this.theme.sky);
-    this.scene.fog = new THREE.Fog(this.theme.fog, 70, 200);
+    this.scene.background = new THREE.Color(this.theme.fog);
+    // 테마별 안개(near/far) — 늪·용암은 짙게, 사막·초원은 멀리까지
+    const fogND: [number, number][] = [[130, 360], [155, 400], [95, 280], [60, 210], [50, 185], [75, 235], [85, 255], [120, 340]];
+    const [fn, ff] = fogND[this.themeIndex] ?? [110, 300];
+    this.scene.fog = new THREE.Fog(this.theme.fog, fn, ff);
+    this.buildSky();
+    // 테마별 조명 보정
+    this.hemi.color.setHex(this.theme.sky); this.hemi.groundColor.setHex(this.theme.ground); this.hemi.intensity = 0.95;
+    this.sun.color.setHex(this.themeIndex === 3 ? 0xffb080 : this.themeIndex === 2 ? 0xeaf4ff : 0xfff3df);
+    this.sun.intensity = this.themeIndex === 3 ? 1.2 : 1.55;
     // 지형 (넓게)
     const SIZE = ARENA * 2 + 60;
     const geo = new THREE.PlaneGeometry(SIZE, SIZE, 240, 240);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) pos.setZ(i, this.terrainHeight(pos.getX(i), -pos.getY(i)));
     geo.computeVertexNormals();
-    const terrainMat = new THREE.MeshStandardMaterial({ color: this.theme.ground, roughness: 1, flatShading: true });
+    // 버텍스 음영 — 낮은 곳은 어둡게, 높은 곳은 밝게/강조색 섞어 입체감
+    const gcol = new THREE.Color(this.theme.ground);
+    const low = gcol.clone().multiplyScalar(0.62);
+    const high = gcol.clone().lerp(new THREE.Color(this.theme.accent), 0.14);
+    const colors = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const t = THREE.MathUtils.clamp((pos.getZ(i) + 7) / 26, 0, 1);
+      const c = low.clone().lerp(high, t);
+      colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    const terrainMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, vertexColors: true });
+    terrainMat.map = this.makeGroundTexture(); // 스타일라이즈드 바닥결
     this.noOutline(terrainMat);
     const terrain = new THREE.Mesh(geo, terrainMat);
     terrain.rotation.x = -Math.PI / 2; terrain.receiveShadow = true; this.envGroup.add(terrain);
+    this.terrainMesh = terrain; // 폴백 지형 — Blender GLB 로드 시 교체
     // 물/용암 (호수)
     for (const w of this.theme.water) {
       const isLava = (w.color & 0xff0000) >= 0xcc0000 && (w.color & 0x00ff00) < 0x8000;
@@ -426,11 +613,151 @@ export class Engine3D {
     const merlonGeo = new THREE.BoxGeometry(3.2, 3.4, 1.8);
     const topY = WALL_Y + WALL_H / 2 - 1;
     for (let i = 0; i < 80; i++) { const a = (i / 80) * Math.PI * 2, x = Math.cos(a) * (ARENA + 2), z = Math.sin(a) * (ARENA + 2); const m = new THREE.Mesh(merlonGeo, merlonMat); m.position.set(x, topY, z); m.rotation.y = -a; m.castShadow = true; this.envGroup.add(m); }
-    // 큰 장식물 (나무/바위/수정 등) — 호수/산 피해서 배치
-    for (let i = 0; i < 150; i++) { const a = Math.random() * Math.PI * 2, r = 8 + Math.random() * (ARENA - 12); const x = Math.cos(a) * r, z = Math.sin(a) * r; if (this.inWater(x, z)) continue; const prop = this.buildProp(); prop.position.set(x, this.terrainHeight(x, z), z); prop.rotation.y = Math.random() * Math.PI * 2; prop.scale.setScalar(0.8 + Math.random()); this.envGroup.add(prop); }
-    // 바닥 장식 (풀숲/낙엽/자갈)
-    for (let i = 0; i < 240; i++) { const a = Math.random() * Math.PI * 2, r = 4 + Math.random() * (ARENA - 8); const x = Math.cos(a) * r, z = Math.sin(a) * r; if (this.inWater(x, z)) continue; const deco = this.buildGroundDeco(); deco.position.set(x, this.terrainHeight(x, z), z); deco.rotation.y = Math.random() * Math.PI * 2; deco.scale.setScalar(0.8 + Math.random() * 0.7); this.envGroup.add(deco); }
-    this.toonify(this.envGroup);
+    // 프롭/장식 — 별도 그룹(propGroup)에 담아 CC0 3D 에셋 로드 시 교체
+    this.propGroup = new THREE.Group(); this.envGroup.add(this.propGroup);
+    this.spawnProps(false); // 우선 도형 프롭(즉시 표시·폴백)
+    this.envStandardize(this.envGroup); // 환경은 리얼 PBR(툰X)
+    this.ensureEnvModels(); // CC0 자연 3D 에셋 로드 → 교체
+    this.ensureTerrainModel(); // Blender 고퀄 지형 GLB 로드 → 절차적 지형 교체
+    this.ensureGroundCover(); // 테마별 초밀도 지면 커버(InstancedMesh)
+  }
+  // 테마별 지면 커버(잔디/자갈/잉걸/결정). 각 항목 = InstancedMesh 1개(draw call 1). basic=발광(블룸).
+  private groundCoverCfg(): { asset: string; count: number; tint: number; scale: [number, number]; basic?: boolean }[] {
+    switch (this.themeIndex) {
+      case 0: return [{ asset: "bl_grassblade", count: 135000, tint: 0xffffff, scale: [0.9, 1.8] }];                                   // 초원: 울창한 잔디
+      case 1: return [{ asset: "bl_grassblade", count: 22000, tint: 0xc3a85c, scale: [0.55, 1.0] }, { asset: "bl_pebble", count: 16000, tint: 0xd8c48a, scale: [0.7, 1.5] }]; // 사막: 마른풀+모래자갈
+      case 2: return [{ asset: "bl_grassblade", count: 10000, tint: 0xb6bcae, scale: [0.5, 0.9] }, { asset: "bl_pebble", count: 9000, tint: 0xe6edf4, scale: [0.6, 1.2] }];    // 설원: 성긴 마른풀+눈알갱이
+      case 3: return [{ asset: "bl_ember", count: 18000, tint: 0xffffff, scale: [0.5, 1.1], basic: true }, { asset: "bl_pebble", count: 12000, tint: 0x3a2a22, scale: [0.5, 1.0] }]; // 용암: 빛나는 잉걸+검은돌
+      case 4: return [{ asset: "bl_grassblade", count: 95000, tint: 0x9ec47e, scale: [0.9, 1.6] }];                                    // 늪: 어두운 잔디
+      case 5: return [{ asset: "bl_shard", count: 19000, tint: 0xffffff, scale: [0.55, 1.2], basic: true }, { asset: "bl_pebble", count: 9000, tint: 0x6c7088, scale: [0.5, 1.0] }]; // 수정: 작은 결정+돌
+      case 6: return [{ asset: "bl_grassblade", count: 62000, tint: 0xcabf78, scale: [0.85, 1.4] }, { asset: "bl_pebble", count: 9000, tint: 0x7c6a4e, scale: [0.5, 1.1] }];   // 고목: 마른풀+돌
+      case 7: return [{ asset: "bl_grassblade", count: 24000, tint: 0xc2a868, scale: [0.55, 1.0] }, { asset: "bl_pebble", count: 18000, tint: 0x9a8260, scale: [0.6, 1.4] }];  // 황야: 마른풀+자갈
+      default: return [];
+    }
+  }
+  // 테마별 지면 커버를 InstancedMesh로 한 번에 — 지면을 '맨바닥'이 아니라 특색 있는 지면으로
+  private async ensureGroundCover() {
+    const covers = this.groundCoverCfg();
+    if (!covers.length) return;
+    const token = ++this.grassToken;
+    for (const c of covers) {
+      const tpl = await loadInstanceTemplate(c.asset);
+      if (this.destroyed || token !== this.grassToken) return;
+      if (!tpl) continue;
+      const mat = c.basic
+        ? new THREE.MeshBasicMaterial({ color: c.tint, vertexColors: true })               // 발광(unlit) → 블룸
+        : new THREE.MeshStandardMaterial({ color: c.tint, vertexColors: true, roughness: 0.95, metalness: 0.0 });
+      this.noOutline(mat);
+      const inst = new THREE.InstancedMesh(tpl.geometry, mat, c.count);
+      inst.receiveShadow = !c.basic; inst.castShadow = false; inst.frustumCulled = false;
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color();
+      let n = 0;
+      for (let i = 0; i < c.count; i++) {
+        const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * (ARENA - 4);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (this.inWater(x, z)) continue;
+        const s = c.scale[0] + Math.random() * (c.scale[1] - c.scale[0]);
+        q.setFromAxisAngle(UP, Math.random() * Math.PI * 2);
+        pos.set(x, this.terrainHeight(x, z) - 0.04, z);
+        scl.set(s, s * (0.85 + Math.random() * 0.4), s);
+        m.compose(pos, q, scl); inst.setMatrixAt(n, m);
+        const t = 0.84 + Math.random() * 0.3; col.setRGB(t, t, t); inst.setColorAt(n, col); // 밝기 변화
+        n++;
+      }
+      inst.count = n;
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this.envGroup.add(inst);
+    }
+  }
+  // 테마별 Blender 지형 GLB 로드 후 절차적 지형 평면을 교체(없으면 폴백 유지)
+  private async ensureTerrainModel() {
+    const token = ++this.terrainToken;
+    const name = TERRAIN_FILES[this.themeIndex];
+    let root: THREE.Object3D | null = null;
+    try { root = await loadTerrainModel(name); } catch { root = null; }
+    if (!root) return; // 폴백: 절차적 지형 유지
+    if (this.destroyed || token !== this.terrainToken) return;
+    // 외곽선: 넓은 지형 메시는 끄고(노이즈성 외곽선 방지), 바위는 유지해 스타일 강조
+    root.traverse((o) => {
+      const m = o as THREE.Mesh; if (!m.isMesh) return;
+      m.receiveShadow = true;
+      if (m.name.startsWith("terrain")) this.noOutline(m.material as THREE.Material | THREE.Material[]);
+      else m.castShadow = true;
+    });
+    this.envStandardize(root); // 지형 리얼 PBR(툰 밴딩 제거)
+    this.envGroup.add(root);
+    // 기존 절차적 지형 제거
+    const old = this.terrainMesh as THREE.Mesh | undefined;
+    if (old) { this.envGroup.remove(old); old.geometry?.dispose(); const mm = old.material; if (Array.isArray(mm)) mm.forEach((x) => x.dispose()); else (mm as THREE.Material)?.dispose(); }
+    this.terrainMesh = root;
+  }
+  // 테마별 사용할 Blender 생성 프롭 (big=나무/큰것, deco=풀/꽃/돌 등). public/models/env/bl_*.glb
+  private themeAssets(): { big: string[]; deco: string[] } {
+    switch (this.themeIndex) {
+      case 0: return { big: ["bl_tree1", "bl_tree2", "bl_tree3", "bl_pine1", "bl_bush2", "bl_rockbig1"], deco: ["bl_grass1", "bl_grass2", "bl_grass_big", "bl_flowerpatch", "bl_flowerY", "bl_rock1", "bl_rock2", "bl_mushroom1"] };
+      case 1: return { big: ["bl_palm1", "bl_cactus1", "bl_dead1"], deco: ["bl_rock1", "bl_rock2", "bl_grass_dry", "bl_stump1"] };
+      case 2: return { big: ["bl_pine_snow", "bl_tree_snow", "bl_dead2"], deco: ["bl_rock1", "bl_ice1", "bl_grass_dry"] };
+      case 3: return { big: ["bl_dead1", "bl_deadbig1", "bl_dead2"], deco: ["bl_lava1", "bl_lavabig1", "bl_lava1"] };
+      case 4: return { big: ["bl_tree1", "bl_tree3", "bl_dead1", "bl_bush1", "bl_rockbig1"], deco: ["bl_mushroom1", "bl_mushroom2", "bl_grass_big", "bl_grass1", "bl_rock1", "bl_bush2"] };
+      case 5: return { big: ["bl_crystalbig1", "bl_crystaltall1", "bl_crystalbig1"], deco: ["bl_crystal1", "bl_ice1", "bl_rock1"] };
+      case 6: return { big: ["bl_deadbig1", "bl_tree1", "bl_tree3", "bl_dead1"], deco: ["bl_grass_big", "bl_grass1", "bl_rock1", "bl_mushroom1", "bl_stump1"] };
+      case 7: return { big: ["bl_dead2", "bl_deadbig1", "bl_rockbig2"], deco: ["bl_rock1", "bl_rock2", "bl_grass_dry", "bl_stump1"] };
+      default: return { big: ["bl_tree1", "bl_tree2"], deco: ["bl_grass1", "bl_rock1", "bl_flowerY"] };
+    }
+  }
+  private envScale(name: string): number {
+    const r = (a: number, b: number) => a + Math.random() * (b - a);
+    if (/palm/.test(name)) return r(4.2, 5.6);
+    if (/tree|pine|dead/.test(name)) return r(3.6, 5.8);
+    if (/cactus/.test(name)) return r(3.0, 4.2);
+    if (/rockbig/.test(name)) return r(2.2, 3.4);
+    if (/crystalbig|crystaltall/.test(name)) return r(2.6, 4.0);
+    if (/bush/.test(name)) return r(1.6, 2.6);
+    if (/stump/.test(name)) return r(1.2, 2.0);
+    if (/lava/.test(name)) return r(0.9, 1.8);
+    if (/rock/.test(name)) return r(0.8, 1.5);
+    if (/crystal|ice/.test(name)) return r(0.9, 1.8);
+    if (/flower|mushroom/.test(name)) return r(0.5, 0.95);
+    return r(0.7, 1.45); // grass
+  }
+  // 프롭 배치 — useGLB면 CC0 모델 복제, 아니면 도형 폴백
+  private spawnProps(useGLB: boolean) {
+    const pg = this.propGroup; if (!pg) return;
+    for (let i = pg.children.length - 1; i >= 0; i--) pg.remove(pg.children[i]);
+    this.colliders = []; // 테마마다 재구성
+    const assets = this.themeAssets();
+    const bigOk = useGLB && assets.big.some((n) => this.envCache.has(n));
+    const decoOk = useGLB && assets.deco.some((n) => this.envCache.has(n));
+    // 큰 프롭 (넓어진 맵에 맞춰 밀도↑)
+    for (let i = 0; i < (bigOk ? 230 : 220); i++) {
+      const a = Math.random() * Math.PI * 2, r = 8 + Math.random() * (ARENA - 12); const x = Math.cos(a) * r, z = Math.sin(a) * r; if (this.inWater(x, z)) continue;
+      let obj: THREE.Object3D;
+      if (bigOk) { const name = assets.big[Math.floor(Math.random() * assets.big.length)]; const tpl = this.envCache.get(name); if (!tpl) continue; const s = this.envScale(name); obj = tpl.clone(true); obj.scale.setScalar(s); this.registerCollider(name, x, z, this.terrainHeight(x, z), s); }
+      else { obj = this.buildProp(); obj.scale.setScalar(0.8 + Math.random()); }
+      obj.position.set(x, this.terrainHeight(x, z), z); obj.rotation.y = Math.random() * Math.PI * 2; pg.add(obj);
+    }
+    // 바닥 장식
+    for (let i = 0; i < (decoOk ? 380 : 400); i++) {
+      const a = Math.random() * Math.PI * 2, r = 4 + Math.random() * (ARENA - 8); const x = Math.cos(a) * r, z = Math.sin(a) * r; if (this.inWater(x, z)) continue;
+      let obj: THREE.Object3D;
+      if (decoOk) { const name = assets.deco[Math.floor(Math.random() * assets.deco.length)]; const tpl = this.envCache.get(name); if (!tpl) continue; const s = this.envScale(name); obj = tpl.clone(true); obj.scale.setScalar(s); this.registerCollider(name, x, z, this.terrainHeight(x, z), s); }
+      else { obj = this.buildGroundDeco(); obj.scale.setScalar(0.8 + Math.random() * 0.7); }
+      obj.position.set(x, this.terrainHeight(x, z), z); obj.rotation.y = Math.random() * Math.PI * 2; pg.add(obj);
+    }
+    if (useGLB) this.envStandardize(pg); // 프롭 리얼 PBR(툰X, 외곽선X)
+  }
+  // 테마 에셋 로드 후 프롭을 GLB로 교체 (데모/메뉴 배경·프리뷰에서도 로드)
+  private async ensureEnvModels() {
+    const token = ++this.envToken;
+    const assets = this.themeAssets();
+    const names = [...new Set([...assets.big, ...assets.deco])].filter((n) => !this.envCache.has(n));
+    for (const n of names) {
+      try { const m = await loadEnvModel(n); if (m) this.envCache.set(n, m); } catch { /* skip */ }
+      if (this.destroyed || token !== this.envToken) return; // 파괴/테마변경 시 중단
+    }
+    if (this.destroyed || token !== this.envToken) return;
+    this.spawnProps(true);
   }
 
   // ----- 생명주기 -----
@@ -448,6 +775,8 @@ export class Engine3D {
     this.lastT = performance.now(); this.pushHud(); this.loop(this.lastT);
   }
   destroy() {
+    this.destroyed = true;
+    this.charAnim?.dispose(); this.charAnim = null;
     cancelAnimationFrame(this.raf);
     this.unlockPointer();
     window.removeEventListener("keydown", this.bKeyDown); window.removeEventListener("keyup", this.bKeyUp); window.removeEventListener("resize", this.bResize);
@@ -457,14 +786,34 @@ export class Engine3D {
     document.removeEventListener("pointerlockchange", this.bLock);
     for (const n of this.fxNodes) n.remove(); this.fxNodes = [];
     for (const m of this.meteors) this.scene.remove(m.mesh); this.meteors = [];
+    this.composer.dispose();
     this.renderer.dispose(); el.remove();
   }
-  private lockPointer() { try { this.renderer.domElement.requestPointerLock?.(); } catch { /* ignore */ } }
+  private lockPointer() {
+    // 락 해제 직후 ~1.4초는 브라우저가 재획득을 거부함 → 쿨다운으로 시도 자체를 건너뜀
+    if (performance.now() - this.lastUnlockT < 1400) return;
+    try {
+      const r = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      if (r && typeof r.then === "function") r.catch(() => { /* 재획득 불가 — 무시 */ });
+    } catch { /* ignore */ }
+  }
   private unlockPointer() { try { if (document.pointerLockElement) document.exitPointerLock(); } catch { /* ignore */ } }
   private isPointerLocked() { return typeof document !== "undefined" && document.pointerLockElement === this.renderer.domElement; }
   // 잠금이 예기치 않게 풀리면(ESC/포커스 이탈) 일시정지
-  private onLockChange() { if (!this.isPointerLocked() && this.mode === "playing") this.togglePause(); }
-  private resize() { const w = this.host.clientWidth, h = this.host.clientHeight; this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.renderer.setSize(w, h); this.outline.setSize(w, h); }
+  private onLockChange() { if (!this.isPointerLocked()) { this.lastUnlockT = performance.now(); if (this.mode === "playing") this.togglePause(); } }
+  private resize() { const w = this.host.clientWidth, h = this.host.clientHeight; this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.renderer.setSize(w, h); this.outline.setSize(w, h); this.composer.setSize(w, h); this.bloom.setSize(w, h); }
+  // Bloom(글로우) 포스트프로세싱 파이프라인 — 툰 외곽선 렌더 → 발광 합성 → 출력
+  private setupPostFx(w: number, h: number) {
+    const dpr = this.renderer.getPixelRatio();
+    // HalfFloat + MSAA(4x) 렌더타겟 — HDR 발광 + 안티앨리어싱 유지
+    const rt = new THREE.WebGLRenderTarget(Math.floor(w * dpr), Math.floor(h * dpr), { type: THREE.HalfFloatType, samples: 4 });
+    this.composer = new EffectComposer(this.renderer, rt);
+    this.composer.setSize(w, h);
+    this.composer.addPass(new OutlineRenderPass(this.outline, this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.72, 0.6, 0.78); // strength, radius, threshold
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+  }
 
   // ----- 입력 -----
   private onKey(e: KeyboardEvent, down: boolean) {
@@ -515,15 +864,16 @@ export class Engine3D {
     this.raf = requestAnimationFrame(this.loop);
     let dt = (t - this.lastT) / 1000; this.lastT = t; if (dt > 0.05) dt = 0.05;
     if (this.mode === "playing") { this.update(dt); this.hudAccum += dt; if (this.hudAccum >= 0.1) { this.hudAccum = 0; this.pushHud(); } }
-    this.updateCamera(dt); this.outline.render(this.scene, this.camera);
+    this.updateCamera(dt); this.composer.render();
   };
   private update(dt: number) {
     this.time += dt; if (this.invuln > 0) this.invuln -= dt; if (this.shootSfxCd > 0) this.shootSfxCd -= dt; if (this.hitTextCd > 0) this.hitTextCd -= dt;
     if (this.demo) this.demoPilot(dt);
     this.updatePlayer(dt); this.updateSpawns(dt); this.updateWeapons(dt);
     this.updateProjectiles(dt); this.updateEnemies(dt); this.updateShocks(dt); this.updatePickups(dt);
-    this.updatePortal(dt); this.updateChests(dt); this.updateParticles(dt); this.updateRings(dt); this.updateHitTexts(dt);
+    this.updatePortal(dt); this.updateChests(dt); this.updateParticles(dt); this.updateRings(dt); this.updateSlashes(dt); this.updateHitTexts(dt);
     this.updateAbilities(dt);
+    if (this.cloudGroup) this.cloudGroup.rotation.y += dt * 0.004; // 구름 드리프트
     if (this.hp <= 0 && !this.demo) this.endGame();
   }
   // 데모(메뉴 배경) 자동 조종: 천천히 배회 + 카메라 회전 + 무적
@@ -570,13 +920,16 @@ export class Engine3D {
     if (this.jumpY <= 0) {
       this.jumpY = 0; this.velY = 0; this.grounded = true; this.jumpsUsed = 0;
     }
-    this.player.position.y = this.terrainHeight(this.player.position.x, this.player.position.z) + this.jumpY;
+    // 지형물 충돌: 수평 차단 + 바위 위 올라서기(support=상단 높이). footY=이전 프레임 발 높이
+    const support = this.resolveCollision(this.player.position.y);
+    { const mr = ARENA - 2, rr = Math.hypot(this.player.position.x, this.player.position.z); if (rr > mr) { this.player.position.x *= mr / rr; this.player.position.z *= mr / rr; } }
+    const groundH = Math.max(this.terrainHeight(this.player.position.x, this.player.position.z), support);
+    this.player.position.y = groundH + this.jumpY;
     this.animateCharacter(dt, moving);
-    // 공격 펀치 모션 (발사 시 팔 앞으로 뻗음)
+    // 공격 펀치 모션 (도형 모델일 때만 — 실제 모델은 공격 애니메이션 사용)
     if (this.attackSwing > 0) {
       this.attackSwing = Math.max(0, this.attackSwing - dt * 5);
-      const punch = -this.attackSwing * 1.5;
-      this.armR.rotation.x += punch; this.armL.rotation.x += punch * 0.4;
+      if (!this.charAnim) { const punch = -this.attackSwing * 1.5; this.armR.rotation.x += punch; this.armL.rotation.x += punch * 0.4; }
     }
     // 오라 회전 + 맥동
     this.auraA.rotation.z += dt * 1.2; this.auraB.rotation.z -= dt * 1.8;
@@ -584,8 +937,21 @@ export class Engine3D {
     (this.auraA.material as THREE.MeshBasicMaterial).opacity = pulse;
     (this.auraB.material as THREE.MeshBasicMaterial).opacity = pulse + 0.06;
     const sc = this.sprinting ? 1.15 : 1; this.auraA.scale.setScalar(sc); this.auraB.scale.setScalar(sc);
+    // 보호막 돔
+    if (this.shieldDome) {
+      const on = this.shield > 0;
+      this.shieldDome.visible = on;
+      if (on) { this.shieldDome.rotation.y += dt * 1.6; this.shieldDome.rotation.x += dt * 0.7; (this.shieldDome.material as THREE.MeshBasicMaterial).opacity = 0.22 + Math.sin(this.time * 6) * 0.07; }
+    }
   }
   private animateCharacter(dt: number, moving: boolean) {
+    // 실제 모델이 로드됐으면 스켈레탈 애니메이션으로 구동
+    if (this.charAnim) {
+      this.charAnim.update(dt);
+      this.charAnim.setAirborne(!this.grounded);
+      this.charAnim.setLocomotion(moving && this.grounded);
+      return;
+    }
     const L = THREE.MathUtils.lerp;
     if (!this.grounded) {
       this.legL.rotation.x = L(this.legL.rotation.x, -0.7, 0.2); this.legR.rotation.x = L(this.legR.rotation.x, 0.6, 0.2);
@@ -621,6 +987,11 @@ export class Engine3D {
     if (camR > maxR) { const f = maxR / camR; this.camera.position.x *= f; this.camera.position.z *= f; }
     const minY = this.terrainHeight(this.camera.position.x, this.camera.position.z) + 1.6;
     if (this.camera.position.y < minY) this.camera.position.y = minY;
+    if (this.camShake > 0) { // 타격 임팩트 흔들림
+      const k = this.camShake;
+      this.camera.position.x += (Math.random() - 0.5) * k; this.camera.position.y += (Math.random() - 0.5) * k; this.camera.position.z += (Math.random() - 0.5) * k;
+      this.camShake = Math.max(0, this.camShake - dt * 3.5);
+    }
     this.camera.lookAt(this.camTarget);
     // 태양(그림자)이 플레이어를 따라오도록
     this.sun.position.set(this.player.position.x + 24, this.player.position.y + 42, this.player.position.z + 18);
@@ -629,8 +1000,13 @@ export class Engine3D {
 
   // ----- 스폰 -----
   private updateSpawns(dt: number) {
+    if (this.preview) { this.setupPreview(); return; } // DEV 프리뷰: 자동 스폰 대신 고정 배치
     if (!this.boss && !this.portal && this.time >= this.nextBossTime) { this.spawnBoss(); this.nextBossTime = this.time + 9999; }
     if (this.time >= this.nextMiniTime && !this.portal) { this.spawnMiniBoss(); this.nextMiniTime = this.time + 20; }
+    // 엘리트 고블린(실제 3D 모델) — 가끔 1마리씩, 최대 3마리
+    if (this.goblinTpl && this.time >= this.nextGoblinTime && !this.portal && this.enemies.filter((e) => e.kind === "goblin_elite").length < 3) {
+      this.spawnGoblinElite(); this.nextGoblinTime = this.time + 20 + Math.random() * 12;
+    }
     if (this.time >= this.nextSilverChest && this.chests.length < 4) { const cr = Math.random(); if (cr < 0.70) this.spawnChest("silver"); else if (cr < 0.74) this.spawnChest("gold"); this.nextSilverChest = this.time + 24; }
     if (this.time >= this.nextMagnetDrop) { this.dropPickup(this.spawnPos(), "magnet", 1); this.nextMagnetDrop = this.time + 40; }
     this.spawnTimer -= dt; if (this.spawnTimer > 0) return; this.spawnTimer = this.spawnInterval;
@@ -659,6 +1035,29 @@ export class Engine3D {
     });
     return { obj, mats, parts: { legL: obj.getObjectByName("legL"), legR: obj.getObjectByName("legR"), armL: obj.getObjectByName("armL"), armR: obj.getObjectByName("armR") } };
   }
+  // EnemyTemplate(유닛 키 리깅 모델)로 스켈레탈 애니 인스턴스 생성 — 걷기(run) 루프 + 접촉 시 attack 1회.
+  private makeAnimatedClone(tpl: EnemyTemplate): { obj: THREE.Group; mats: THREE.MeshStandardMaterial[]; model: NonNullable<Enemy["model"]> } {
+    const obj = skeletonClone(tpl.root) as THREE.Group;
+    const mats: THREE.MeshStandardMaterial[] = [];
+    obj.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      const mm = mesh.material as (THREE.Material & { isMeshStandardMaterial?: boolean }) | undefined;
+      if (mesh.isMesh && mm && !Array.isArray(mesh.material) && mm.isMeshStandardMaterial) {
+        const c = (mesh.material as THREE.MeshStandardMaterial).clone();
+        c.userData.be = c.emissive.getHex(); c.userData.bi = c.emissiveIntensity; mesh.material = c; mats.push(c as unknown as THREE.MeshStandardMaterial);
+      }
+    });
+    const mixer = new THREE.AnimationMixer(obj);
+    const mk = (clip: THREE.AnimationClip | null, loop: boolean) => { if (!clip) return null; const a = mixer.clipAction(clip); if (!loop) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } return a; };
+    const walk = mk(tpl.clips.run ?? tpl.clips.idle, true);
+    const attack = mk(tpl.clips.attack, false);
+    walk?.play();
+    const model = { mixer, walk, attack, attacking: false };
+    mixer.addEventListener("finished", (e: { action?: THREE.AnimationAction }) => {
+      if (e.action === attack && model.attacking) { model.attacking = false; walk?.reset().fadeIn(0.15).play(); }
+    });
+    return { obj, mats, model };
+  }
   private spawnEnemy() {
     const avail = this.enemyTypes.filter((t) => this.time >= t.minTime);
     const type = avail[Math.floor(Math.random() * avail.length)];
@@ -666,8 +1065,19 @@ export class Engine3D {
     const p = this.spawnPos();
     const hpScale = (1 + this.time / 70) * this.chapterMul();
     const scale = type.scale * (elite ? 1.5 : 1);
-    const { obj, mats, parts } = this.cloneModel(type.id);
-    obj.scale.setScalar(scale); obj.position.set(p.x, this.terrainHeight(p.x, p.z) + type.yOffset, p.z);
+    // 드롭인: public/models/enemies/<id>/ 에 GLB가 있으면 그 모델로, 없으면 절차적 도형으로 폴백.
+    // 유닛 키로 로드되므로 해당 몬스터의 원래(절차적) 높이에 자동 맞춤 → 네 모델을 아무 크기로 넣어도 됨.
+    let obj: THREE.Group, mats: THREE.MeshStandardMaterial[], parts: Parts, model: Enemy["model"];
+    const tpl = this.enemyTpls[type.id];
+    if (tpl) {
+      const a = this.makeAnimatedClone(tpl);
+      obj = a.obj; mats = a.mats; parts = {}; model = a.model;
+      obj.scale.setScalar(scale * (this.enemyModelH[type.id] ?? 1.8) * MONSTER_SCALE);
+    } else {
+      const c = this.cloneModel(type.id); obj = c.obj; mats = c.mats; parts = c.parts;
+      obj.scale.setScalar(scale);
+    }
+    obj.position.set(p.x, this.terrainHeight(p.x, p.z) + type.yOffset, p.z);
     obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
     if (elite) for (const m of mats) { m.emissive.setHex(0x00e5ff); m.emissiveIntensity = 0.4; m.userData.be = 0x00e5ff; m.userData.bi = 0.4; }
     this.scene.add(obj);
@@ -678,18 +1088,131 @@ export class Engine3D {
       contactCd: 0, orbitCd: 0, phase: Math.random() * Math.PI * 2, flash: 0, flashMats: mats, parts,
       knock: new THREE.Vector3(), xp: type.xp * (elite ? 5 : 1), gold: type.gold * (elite ? 6 : 1),
       name: elite ? "엘리트 " + type.id : type.id, bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
-      isMini: false, dropsKey: false, stun: 0, slow: 0,
+      isMini: false, dropsKey: false, stun: 0, slow: 0, model,
     });
   }
 
+  // 엘리트 고블린 템플릿(실제 3D 모델) 로드
+  private async loadGoblinTemplate() {
+    let tpl: EnemyTemplate | null = null;
+    try { tpl = await loadEnemyTemplate("goblin"); } catch (e) { console.warn("[enemy-model] goblin 로드 오류:", e); }
+    if (this.destroyed || !tpl) return;
+    this.goblinTpl = tpl;
+  }
+  // 전 일반 몬스터 드롭인 로드 — public/models/enemies/<id>/ 에 GLB가 있으면 enemyTpls에 등록.
+  // 실사 모델용으로 외곽선 OFF(outline=false). 없으면 절차적 폴백.
+  private async loadAllEnemyTemplates() {
+    for (const t of this.enemyTypes) {
+      try { const tpl = await loadEnemyTemplate(t.id, false); if (!this.destroyed && tpl) this.enemyTpls[t.id] = tpl; }
+      catch (e) { console.warn(`[enemy-model] ${t.id} 로드 오류:`, e); }
+    }
+  }
+  // 사신(중간보스) 리깅 템플릿 로드 — 버텍스컬러라 외곽선 유지
+  private async loadReaperTemplate() {
+    let tpl: EnemyTemplate | null = null;
+    try { tpl = await loadEnemyTemplate("reaper", false); } catch (e) { console.warn("[enemy-model] reaper 로드 오류:", e); }
+    if (this.destroyed || !tpl) return;
+    this.reaperTpl = tpl;
+  }
+  // 스테이지 최종보스 정적 모델 로드(있는 것만; 없으면 절차적 buildBoss 폴백)
+  private async loadBossTemplates() {
+    for (const kind of BOSS_KINDS) {
+      try { const t = await loadEnemyTemplate(`boss_${kind}`, false); if (!this.destroyed && t) this.bossTpls[kind] = t; }
+      catch (e) { console.warn(`[enemy-model] boss_${kind} 로드 오류:`, e); }
+    }
+  }
+  // 정적 보스 템플릿 복제(믹서 없음 — 기존 isBoss bob/AI가 애니). 재질 복제로 플래시/각성 색 적용.
+  private cloneBossTemplate(tpl: EnemyTemplate): { group: THREE.Group; mats: THREE.MeshStandardMaterial[] } {
+    const group = skeletonClone(tpl.root) as THREE.Group;
+    const mats: THREE.MeshStandardMaterial[] = [];
+    group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      const mm = m.material as (THREE.Material & { isMeshStandardMaterial?: boolean }) | undefined;
+      if (m.isMesh && mm && !Array.isArray(m.material) && mm.isMeshStandardMaterial) {
+        const c = (m.material as THREE.MeshStandardMaterial).clone();
+        c.userData.be = c.emissive.getHex(); c.userData.bi = c.emissiveIntensity; m.material = c; mats.push(c as unknown as THREE.MeshStandardMaterial);
+      }
+    });
+    return { group, mats };
+  }
+  // 엘리트 고블린 스폰 (SkeletonUtils 복제 + 애니메이션)
+  private spawnGoblinElite() {
+    const tpl = this.goblinTpl; if (!tpl) return;
+    const p = this.spawnPos();
+    const clone = skeletonClone(tpl.root) as THREE.Group;
+    const height = 2.7;
+    clone.scale.setScalar(height);
+    clone.position.set(p.x, this.terrainHeight(p.x, p.z), p.z);
+    clone.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+    this.scene.add(clone);
+    const mixer = new THREE.AnimationMixer(clone);
+    const mk = (clip: THREE.AnimationClip | null, loop: boolean) => { if (!clip) return null; const a = mixer.clipAction(clip); if (!loop) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } return a; };
+    const walk = mk(tpl.clips.run ?? tpl.clips.idle, true);
+    const attack = mk(tpl.clips.attack, false);
+    walk?.play();
+    const model = { mixer, walk, attack, attacking: false };
+    mixer.addEventListener("finished", (e: { action?: THREE.AnimationAction }) => {
+      if (e.action === attack && model.attacking) { model.attacking = false; walk?.reset().fadeIn(0.15).play(); }
+    });
+    const hp = 320 * this.chapterMul() * (1 + this.time / 90) * this.enemyPowerMul;
+    this.enemies.push({
+      id: this.enemyUid++, obj: clone, kind: "goblin_elite", isBoss: false, isElite: true, scale: height, yOffset: 0,
+      hp, maxHp: hp, speed: 3.3, radius: 0.55 * height, damage: 15 * this.chapterMul() * this.enemyPowerMul,
+      contactCd: 0, orbitCd: 0, phase: 0, flash: 0, flashMats: [], parts: {}, knock: new THREE.Vector3(),
+      xp: 10, gold: 24, name: "엘리트 고블린", bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(),
+      slammed: false, phase2: false, isMini: false, dropsKey: false, stun: 0, slow: 0, model,
+    });
+    this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.1, p.z), 0x00e5ff, 12);
+    this.spawnBurst(new THREE.Vector3(p.x, 1.5, p.z), 0x00e5ff, 24, 8);
+  }
+  // DEV 몬스터 프리뷰: 템플릿 로드되면 스켈레톤·사신·보스를 카메라 앞에 고정 배치
+  private setupPreview() {
+    if (this.previewDone || !this.reaperTpl) return; // 비동기 로드 대기
+    this.previewDone = true;
+    this.camYaw = Math.PI; this.camPitch = 0.36; this.camDist = 16; // 사신+낫 전체 확인
+    const pushEnemy = (obj: THREE.Group, mats: THREE.MeshStandardMaterial[], kind: string, x: number, z: number, scale: number, radius: number, model?: Enemy["model"]) => {
+      obj.scale.setScalar(scale); obj.position.set(x, this.terrainHeight(x, z), z);
+      obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+      this.scene.add(obj);
+      this.enemies.push({
+        id: this.enemyUid++, obj, kind, isBoss: false, isElite: false, scale, yOffset: 0,
+        hp: 1e9, maxHp: 1e9, speed: 0, radius, damage: 0, contactCd: 1e9, orbitCd: 0, phase: 0, flash: 0,
+        flashMats: mats, parts: {}, knock: new THREE.Vector3(), xp: 0, gold: 0, name: kind,
+        bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
+        isMini: false, dropsKey: false, stun: 0, slow: 0, model,
+      });
+    };
+    const animated = (tpl: EnemyTemplate, kind: string, x: number, z: number, scale: number, radius: number) => {
+      const a = this.makeAnimatedClone(tpl);
+      if (tpl.clips.idle && a.model) { a.model.walk?.stop(); a.model.mixer.clipAction(tpl.clips.idle).play(); }
+      pushEnemy(a.obj, a.mats, kind, x, z, scale, radius, a.model);
+    };
+    const staticBoss = (tpl: EnemyTemplate, kind: string, x: number, z: number, scale: number, radius: number) => {
+      const c = this.cloneBossTemplate(tpl); pushEnemy(c.group, c.mats, kind, x, z, scale, radius);
+    };
+    // 앞줄: 일반 몬스터 가까이(방향 체크) — 전부 플레이어(원점)=카메라를 향해야 정상
+    const H = (id: string) => (this.enemyModelH[id] ?? 1.8) * MONSTER_SCALE; // 인게임과 동일 크기
+    // 사신+낫(Mixamo 애니) 근접 확인
+    animated(this.reaperTpl, "reaper", 0, 2.5, 2.7 * REAPER_MODEL_HEIGHT, 1.3);
+    if (this.enemyTpls.skeleton) animated(this.enemyTpls.skeleton, "skeleton", -3, 2, H("skeleton"), 1.0);
+  }
   // 중간보스: 주기적으로 강한 적 1마리 → 처치 시 열쇠 드랍
   private spawnMiniBoss() {
     const p = this.spawnPos();
-    const scale = 2.2;
-    const { obj, mats } = this.buildReaper();
-    obj.scale.setScalar(scale); obj.position.set(p.x, this.terrainHeight(p.x, p.z), p.z);
+    const scale = 2.7; // 중간보스 크게(기존 절차적 사신급)
+    // Blender 리깅 사신이 로드돼 있으면 애니 인스턴스로, 아니면 절차적 buildReaper 폴백
+    let obj: THREE.Group, mats: THREE.MeshStandardMaterial[], model: Enemy["model"];
+    if (this.reaperTpl) {
+      const a = this.makeAnimatedClone(this.reaperTpl);
+      obj = a.obj; mats = a.mats; model = a.model;
+      obj.scale.setScalar(scale * REAPER_MODEL_HEIGHT);
+    } else {
+      const c = this.buildReaper(); obj = c.obj; mats = c.mats;
+      obj.scale.setScalar(scale);
+      for (const m of mats) { m.userData.be = m.emissive.getHex(); m.userData.bi = m.emissiveIntensity; }
+    }
+    obj.position.set(p.x, this.terrainHeight(p.x, p.z), p.z);
     obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
-    for (const m of mats) { m.userData.be = m.emissive.getHex(); m.userData.bi = m.emissiveIntensity; }
     this.scene.add(obj);
     const hp = 420 * this.chapterMul() * (1 + this.time / 120);
     this.enemies.push({
@@ -697,7 +1220,7 @@ export class Engine3D {
       hp, maxHp: hp, speed: 2.7, radius: 0.6 * scale, damage: 18 * this.chapterMul(), contactCd: 0, orbitCd: 0,
       phase: 0, flash: 0, flashMats: mats, parts: {}, knock: new THREE.Vector3(), xp: 10, gold: 25, name: "사신 (중간보스)",
       bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
-      isMini: true, dropsKey: true, stun: 0, slow: 0,
+      isMini: true, dropsKey: true, stun: 0, slow: 0, model,
     });
     this.spawnBurst(obj.position, 0x9b4dff, 28, 8); this.spawnRing(obj.position.clone().setY(this.terrainHeight(p.x, p.z) + 0.2), 0x9b4dff, 11); this.sfx.blip(110, 0.35, "sawtooth", 0.08);
   }
@@ -744,8 +1267,11 @@ export class Engine3D {
       7: { kind: "mummy", name: "미라", hpMul: 2.8, dmgMul: 1.6, scale: 2.0, yOff: 0.1, radius: 2.6 },
     };
     const def = defs[this.themeIndex] ?? defs[0];
-    const { group, mats } = this.buildBoss(def.kind);
-    group.scale.setScalar(def.scale);
+    // Blender 정적 보스 모델이 있으면 사용(유닛 키 → def.scale×BOSS_MODEL_HEIGHT), 없으면 절차적
+    const tpl = this.bossTpls[def.kind];
+    let group: THREE.Group, mats: THREE.MeshStandardMaterial[];
+    if (tpl) { const c = this.cloneBossTemplate(tpl); group = c.group; mats = c.mats; group.scale.setScalar(def.scale * BOSS_MODEL_HEIGHT); }
+    else { const c = this.buildBoss(def.kind); group = c.group; mats = c.mats; group.scale.setScalar(def.scale); }
     group.position.set(p.x, this.terrainHeight(p.x, p.z) + def.yOff, p.z);
     group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
     this.scene.add(group);
@@ -786,21 +1312,24 @@ export class Engine3D {
     }
   }
   private fire(type: WeaponType, dir: THREE.Vector3, damage: number, speed: number, life: number, pierce: number) {
-    const geo = type === "spread" || type === "flame" ? this.spreadGeo : this.boltGeo;
-    const mat = type === "laser" ? this.laserMat : type === "flame" ? this.flameMat : type === "spread" ? this.spreadMat : this.boltMat;
+    // 궁수: 볼트/산탄 투사체를 화살로 발사
+    const isArrow = this.ability === "archer" && (type === "bolt" || type === "spread");
+    const geo = isArrow ? this.arrowGeo : (type === "spread" || type === "flame" ? this.spreadGeo : this.boltGeo);
+    const mat = isArrow ? this.arrowMat : (type === "laser" ? this.laserMat : type === "flame" ? this.flameMat : type === "spread" ? this.spreadMat : this.boltMat);
     const mesh = new THREE.Mesh(geo, mat);
+    if (isArrow) mesh.rotation.y = Math.atan2(dir.x, dir.z);
     const muzzle = new THREE.Vector3(this.player.position.x + dir.x * 0.8, this.player.position.y + 1.1, this.player.position.z + dir.z * 0.8);
     mesh.position.copy(muzzle);
     this.scene.add(mesh);
-    const proj: Projectile = { mesh, vel: dir.clone().multiplyScalar(speed), damage: damage * this.damageMult, knockback: this.projectileKnockback, life, pierce, hit: new Set(), age: 0, speed };
+    const proj: Projectile = { mesh, vel: dir.clone().multiplyScalar(speed), damage: damage * this.damageMult, knockback: this.projectileKnockback, life, pierce, hit: new Set(), age: 0, speed, isArrow };
     if (this.ability === "archer") { proj.ricochet = 2; proj.pierce += 1; } // 견습 궁수: 도탄·관통
     this.projectiles.push(proj);
     // 발사 모션 + 총구 섬광
-    this.attackSwing = 1;
+    this.attackSwing = 1; this.charAnim?.triggerAttack();
     const flashCol = type === "laser" ? 0xff5cf0 : type === "flame" ? 0xff7a1a : type === "spread" ? 0xff9a3c : 0xffe14a;
     this.spawnBurst(muzzle, flashCol, 4, 4);
-    this.charRoot.rotation.y = Math.atan2(dir.x, dir.z);
-    this.playerAngle = this.charRoot.rotation.y;
+    // 이동 중엔 이동 방향을 보게 두고, 정지 중에만 적 쪽으로 회전(튐/홱도는 현상 방지)
+    if (!this.movingNow) { this.charRoot.rotation.y = Math.atan2(dir.x, dir.z); this.playerAngle = this.charRoot.rotation.y; }
   }
   private updateOrbit(w: Weapon, dt: number) {
     const st = this.weaponStats("orbit", w.level);
@@ -821,17 +1350,19 @@ export class Engine3D {
     w.timer = interval / this.fireRateMult;
     const range = 4.0 + w.level * 0.25, dmg = (16 + w.level * 7) * this.damageMult;
     const x = this.player.position.x, z = this.player.position.z;
+    // 가장 가까운 적을 향해 회전(정지 중일 때)
+    let nearest: Enemy | null = null, bestD = Infinity;
+    for (const e of this.enemies) { const dx = e.obj.position.x - x, dz = e.obj.position.z - z; const d2 = dx * dx + dz * dz; if (d2 < bestD) { bestD = d2; nearest = e; } }
+    if (nearest && !this.movingNow) { this.playerAngle = Math.atan2(nearest.obj.position.x - x, nearest.obj.position.z - z); this.charRoot.rotation.y = this.playerAngle; }
+    // 사거리 내 모든 적 타격
     let hitAny = false;
     for (const e of this.enemies) {
-      const dx = e.obj.position.x - x, dz = e.obj.position.z - z; const d2 = dx * dx + dz * dz;
-      if (d2 <= (range + e.radius) * (range + e.radius)) {
-        const d = Math.sqrt(d2) || 1;
-        this.damageEnemy(e, dmg, new THREE.Vector3(dx / d, 0, dz / d).multiplyScalar(this.projectileKnockback + 8));
-        hitAny = true;
-      }
+      const dx = e.obj.position.x - x, dz = e.obj.position.z - z; const d2 = dx * dx + dz * dz; const rr = range + e.radius;
+      if (d2 <= rr * rr) { const d = Math.sqrt(d2) || 1; this.damageEnemy(e, dmg, new THREE.Vector3(dx / d, 0, dz / d).multiplyScalar(this.projectileKnockback + 8)); hitAny = true; }
     }
-    this.attackSwing = 1;
+    this.attackSwing = 1; this.charAnim?.triggerAttack(); // 계속 때리기(모델은 공격 애니메이션 반복)
     this.spawnRing(new THREE.Vector3(x, this.terrainHeight(x, z) + 0.1, z), 0xffe14a, range);
+    this.spawnSlash(this.ability === "onepunch" ? 0xffd88a : 0xbfeeff); // 검기 궤적
     if (hitAny) { this.tryHitText(new THREE.Vector3(x, this.player.position.y, z), false); if (this.shootSfxCd <= 0) { this.sfx.blip(170, 0.07, "square", 0.045); this.shootSfxCd = 0.08; } }
   }
   // ===== 캐릭터 고유 능력 =====
@@ -843,8 +1374,12 @@ export class Engine3D {
     const p = this.player.position;
     const gy = () => this.terrainHeight(p.x, p.z) + 0.1;
     switch (this.ability) {
-      case "skiskel": // 얼음 자취: 이동 시 감속 패치
-        if (this.movingNow) { this.trailAccum += dt; if (this.trailAccum >= 0.16) { this.trailAccum = 0; this.addPatch(p.x, p.z, 2.4, 2.0, 5 * this.damageMult, 1.4, 0x9fe6ff); } }
+      case "skiskel": // 군인: 주기적 수류탄 투척(폭발 + 화염 장판)
+        if (this.abTimerA <= 0) {
+          this.abTimerA = 3.5;
+          const t = this.randomEnemy(42) ?? this.nearestEnemy(64);
+          if (t) { this.playerBlast(t.obj.position.x, t.obj.position.z, 5.5, 42 * this.damageMult, 0xffcf4d); this.addPatch(t.obj.position.x, t.obj.position.z, 3.2, 1.6, 14 * this.damageMult, 0, 0xff8a2a); this.sfx.blip(90, 0.25, "sawtooth", 0.06); }
+        }
         break;
       case "knight": // 수호 강타: 주기적 충격파
         if (this.abTimerA <= 0) { this.abTimerA = 3; this.playerBlast(p.x, p.z, 6, 16 * this.damageMult, 0x9fb3c8); }
@@ -1175,6 +1710,7 @@ export class Engine3D {
       else if (p.behavior === "boom") { p.mesh.rotation.y += dt * 18; if (p.age > (p.boomT ?? 0.85)) { const dir = new THREE.Vector3(this.player.position.x - p.mesh.position.x, 0, this.player.position.z - p.mesh.position.z).normalize(); p.vel.copy(dir.multiplyScalar(p.speed ?? 20)); if (p.age > (p.boomT ?? 0.85) + 0.15 && p.mesh.position.distanceTo(this.player.position) < 1.4) p.life = 0; } }
       p.mesh.position.addScaledVector(p.vel, dt);
       p.mesh.position.y = this.terrainHeight(p.mesh.position.x, p.mesh.position.z) + 1.1; // 언덕 따라감
+      if (p.isArrow) p.mesh.rotation.y = Math.atan2(p.vel.x, p.vel.z); // 화살 진행 방향 정렬
       p.life -= dt;
       let dead = p.life <= 0;
       if (!dead) for (const e of this.enemies) {
@@ -1198,7 +1734,7 @@ export class Engine3D {
     if (this.ability === "brawler") d *= 1 + (1 - this.hp / this.maxHp) * 1.4; // 격투가: 체력 낮을수록 강함
     if (this.ability === "onepunch" && !e.isBoss) { d = e.maxHp + 99999; crit = true; knock.multiplyScalar(2.6); this.spawnBurst(new THREE.Vector3(e.obj.position.x, e.obj.position.y + 1.3, e.obj.position.z), 0xfff2a0, 12, 13); } // 원펀맨: 펀치로 공중에 날려 삭제
     d *= this.abilityDmgMul;
-    e.hp -= d; e.flash = 0.1;
+    e.hp -= d; e.flash = 0.1; e.hitT = STATIC_HIT_DUR; // 피격 플래시 + 정적모델 움찔
     if (!e.isBoss) e.knock.add(knock); else e.knock.add(knock.multiplyScalar(0.04));
     if (this.ability === "bloodmage") this.hp = Math.min(this.maxHp, this.hp + d * 0.06); // 흡혈
     if (this.ability === "frost") e.slow = Math.max(e.slow, 1.8); // 빙설: 피격 둔화
@@ -1220,25 +1756,77 @@ export class Engine3D {
       if (e.stun > 0) spd = 0; // 기절 중 이동 정지
       else if (e.slow > 0) spd *= 0.4; // 빙결/감속
       if (this.stealth && !e.isBoss) spd *= 0.3; // 수풀 은신 중 접근 둔화
+      if (this.preview) spd = 0; // DEV 프리뷰: 제자리 고정
       e.obj.position.x += (toX / dist) * spd * dt; e.obj.position.z += (toZ / dist) * spd * dt;
       if (e.knock.lengthSq() > 0.0001) { e.obj.position.addScaledVector(e.knock, dt); e.knock.multiplyScalar(Math.pow(0.0025, dt)); }
       // 아레나 밖으로 못 나가게
       const er = Math.hypot(e.obj.position.x, e.obj.position.z);
       if (er > ARENA - 1) { const f = (ARENA - 1) / er; e.obj.position.x *= f; e.obj.position.z *= f; }
-      e.obj.rotation.y = Math.atan2(toX, toZ);
+      e.obj.rotation.y = Math.atan2(toX, toZ) + (ENEMY_YAW[e.kind] ?? 0); // 플레이어 바라보기 + 모델별 정면 보정
 
       e.phase += dt * e.speed * 2.2; const s = Math.sin(e.phase); const groundY = this.terrainHeight(e.obj.position.x, e.obj.position.z);
-      let bob = 0;
-      if (e.kind === "slime") { const w = Math.sin(e.phase * 1.6); e.obj.scale.set(e.scale * (1 - w * 0.12), e.scale * (1 + w * 0.18), e.scale * (1 - w * 0.12)); bob = Math.max(0, w) * 0.25; }
-      else if (e.kind === "bat") { if (e.parts.armL && e.parts.armR) { const f = Math.sin(e.phase * 3) * 0.9; e.parts.armL.rotation.z = f; e.parts.armR.rotation.z = -f; } bob = Math.sin(e.phase * 1.5) * 0.25; }
-      else if (e.parts.legL && e.parts.legR) { const amp = e.kind === "goblin" ? 0.9 : e.kind === "orc" ? 0.5 : 0.7; e.parts.legL.rotation.x = s * amp; e.parts.legR.rotation.x = -s * amp; if (e.parts.armL && e.parts.armR) { e.parts.armL.rotation.x = -s * amp * 0.8; e.parts.armR.rotation.x = s * amp * 0.8; } bob = Math.abs(s) * 0.1; }
-      else if (e.kind === "reaper") bob = 0.4 + Math.sin(e.phase * 0.8) * 0.22; // 사신 공중 부양
-      else if (e.isBoss) bob = Math.abs(Math.sin(e.phase * 0.6)) * 0.3;
-      e.obj.position.y = groundY + e.yOffset + bob;
+      if (e.model) {
+        e.model.mixer.update(dt);
+        if (e.model.walk || e.model.attack) {
+          // 스켈레탈 애니 보유 모델
+          const floatY = e.kind === "reaper" ? 0.5 + Math.sin(e.phase * 0.8) * 0.25 : 0;
+          e.obj.position.y = groundY + e.yOffset + floatY;
+        } else {
+          // 정적 GLB(Meshy 등): 절차적 전신 모션(걷기 뒤뚱 + 공격 돌진 + 피격 움찔)
+          e.obj.position.y = groundY + e.yOffset + this.animateStaticEnemy(e, dt);
+        }
+      } else {
+        let bob = 0;
+        if (e.kind === "slime") { const w = Math.sin(e.phase * 1.6); e.obj.scale.set(e.scale * (1 - w * 0.12), e.scale * (1 + w * 0.18), e.scale * (1 - w * 0.12)); bob = Math.max(0, w) * 0.25; }
+        else if (e.kind === "bat") { if (e.parts.armL && e.parts.armR) { const f = Math.sin(e.phase * 3) * 0.9; e.parts.armL.rotation.z = f; e.parts.armR.rotation.z = -f; } bob = Math.sin(e.phase * 1.5) * 0.25; }
+        else if (e.parts.legL && e.parts.legR) { const amp = e.kind === "goblin" ? 0.9 : e.kind === "orc" ? 0.5 : 0.7; e.parts.legL.rotation.x = s * amp; e.parts.legR.rotation.x = -s * amp; if (e.parts.armL && e.parts.armR) { e.parts.armL.rotation.x = -s * amp * 0.8; e.parts.armR.rotation.x = s * amp * 0.8; } bob = Math.abs(s) * 0.1; }
+        else if (e.kind === "reaper") bob = 0.4 + Math.sin(e.phase * 0.8) * 0.22; // 사신 공중 부양
+        else if (e.isBoss) bob = Math.abs(Math.sin(e.phase * 0.6)) * 0.3;
+        e.obj.position.y = groundY + e.yOffset + bob;
+      }
 
-      if (dist <= e.radius + 0.7 && e.contactCd <= 0 && this.invuln <= 0) { this.hurtPlayer(e.damage); e.contactCd = 0.6; }
+      if (dist <= e.radius + 0.7 && e.contactCd <= 0 && this.invuln <= 0 && this.grounded) { // 공중(점프)엔 접촉 데미지 X
+        this.hurtPlayer(e.damage); e.contactCd = 0.6;
+        if (e.model?.attack && !e.model.attacking) { e.model.attacking = true; e.model.walk?.fadeOut(0.1); e.model.attack.reset().fadeIn(0.1).play(); }
+        else e.atkT = STATIC_ATK_DUR; // 정적/절차 모델 → 돌진 모션
+        // 타격 임팩트: 접촉 지점 버스트 + 카메라 흔들림 + 사운드
+        const ix = (p.x + e.obj.position.x) / 2, iz = (p.z + e.obj.position.z) / 2;
+        this.spawnBurst(new THREE.Vector3(ix, p.y + 1.0, iz), 0xff5a3a, 10, 7);
+        this.spawnRing(new THREE.Vector3(ix, p.y + 0.6, iz), 0xff7a4a, 3);
+        this.camShake = Math.min(0.8, this.camShake + (e.isBoss ? 0.6 : e.isMini ? 0.4 : 0.22));
+        this.sfx.blip(e.isBoss ? 70 : 120, 0.18, "square", 0.06);
+      }
     }
     this.separateEnemies();
+  }
+  // 정적 GLB 적 절차적 전신 모션 — inner(정규화 모델)에 걷기 뒤뚱/호버/돌진/피격움찔 적용, 월드 bob 반환
+  private animateStaticEnemy(e: Enemy, dt: number): number {
+    const inner = e.obj.children[0] as THREE.Object3D | undefined;
+    const p = e.phase, s = Math.sin(p);
+    if (e.atkT && e.atkT > 0) e.atkT -= dt;
+    if (e.hitT && e.hitT > 0) e.hitT -= dt;
+    const atk = e.atkT && e.atkT > 0 ? Math.sin((1 - e.atkT / STATIC_ATK_DUR) * Math.PI) : 0; // 0→1→0 돌진
+    const hit = e.hitT && e.hitT > 0 ? e.hitT / STATIC_HIT_DUR : 0;                             // 1→0 움찔
+    if (inner) { inner.position.set(0, 0, 0); inner.rotation.set(0, 0, 0); inner.scale.setScalar(1); }
+    let bob = 0;
+    if (e.kind === "reaper") {
+      bob = 0.5 + Math.sin(p * 0.8) * 0.25; // 부양
+      if (inner) { inner.rotation.z = Math.sin(p * 0.6) * 0.05; inner.position.z = atk * 0.5; inner.rotation.x = -atk * 0.3; }
+    } else if (e.kind === "slime") {
+      const w = Math.sin(p * 1.6);
+      if (inner) inner.scale.set(1 - w * 0.12, 1 + w * 0.18, 1 - w * 0.12); // 말랑 바운스
+      bob = Math.max(0, w) * 0.22 + atk * 0.12;
+      if (inner) inner.position.z = atk * 0.3;
+    } else if (e.kind === "bat") {
+      bob = Math.sin(p * 1.5) * 0.3; // 호버
+      if (inner) { inner.rotation.z = Math.sin(p * 3) * 0.14; inner.position.z = atk * 0.4; inner.rotation.x = -atk * 0.3; }
+    } else {
+      // 인간형/사족: 좌우 뒤뚱 + 스텝 상하 + 공격 앞 돌진
+      bob = Math.abs(s) * 0.06;
+      if (inner) { inner.rotation.z = s * 0.05; inner.rotation.x = Math.sin(p * 2) * 0.02 - atk * 0.42; inner.position.z = atk * 0.5; }
+    }
+    if (inner && hit > 0) { inner.position.z -= hit * 0.18; inner.scale.multiplyScalar(1 - hit * 0.08); } // 피격 리코일
+    return bob;
   }
   // 적끼리 겹치지 않도록 밀어냄 (뭉침 방지)
   private separateEnemies() {
@@ -1271,7 +1859,7 @@ export class Engine3D {
     if (e.stateTime <= 0) { e.state = "chase"; e.bossTimer = cd; }
     return 0;
   }
-  private disposeEnemy(e: Enemy) { for (const m of e.flashMats) m.dispose(); }
+  private disposeEnemy(e: Enemy) { for (const m of e.flashMats) m.dispose(); if (e.model) { e.model.mixer.stopAllAction(); e.model.mixer.uncacheRoot(e.obj); } }
   private killEnemy(e: Enemy) {
     const idx = this.enemies.indexOf(e); if (idx < 0) return;
     this.enemies.splice(idx, 1); this.scene.remove(e.obj); this.disposeEnemy(e); this.kills++;
@@ -1297,6 +1885,27 @@ export class Engine3D {
     if (this.ability === "assassin" && Math.random() < 0.24) { this.spawnHitText(this.player.position.clone(), "회피!", "#9fe6ff"); this.invuln = 0.25; return; } // 그림자 암살자 회피
     this.hp -= dmg; this.invuln = 0.3; this.spawnBurst(new THREE.Vector3(this.player.position.x, this.player.position.y + 1, this.player.position.z), 0xff4444, 6, 4); this.sfx.blip(140, 0.12, "sawtooth", 0.05);
     this.pushHud();
+  }
+
+  // ----- 검기 궤적(슬래시) -----
+  private spawnSlash(color = 0xbfeeff) {
+    const geo = new THREE.RingGeometry(1.15, 1.75, 30, 1, Math.PI * 0.16, Math.PI * 0.68);
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false });
+    this.noOutline(mat);
+    const mesh = new THREE.Mesh(geo, mat);
+    const p = this.player.position, fx = Math.sin(this.playerAngle), fz = Math.cos(this.playerAngle);
+    mesh.position.set(p.x + fx * 0.7, p.y + 1.1, p.z + fz * 0.7);
+    mesh.rotation.y = this.playerAngle; mesh.rotation.z = -0.3;
+    this.scene.add(mesh);
+    this.slashes.push({ mesh, life: 0.22, maxLife: 0.22 });
+  }
+  private updateSlashes(dt: number) {
+    for (let i = this.slashes.length - 1; i >= 0; i--) {
+      const s = this.slashes[i]; s.life -= dt; const k = Math.max(0, s.life / s.maxLife);
+      s.mesh.scale.setScalar(1 + (1 - k) * 0.55);
+      (s.mesh.material as THREE.MeshBasicMaterial).opacity = 0.95 * k;
+      if (s.life <= 0) { this.scene.remove(s.mesh); (s.mesh.material as THREE.Material).dispose(); s.mesh.geometry.dispose(); this.slashes.splice(i, 1); }
+    }
   }
 
   // ----- 포탈 / 챕터 -----
@@ -1416,7 +2025,7 @@ export class Engine3D {
       const s = this.shocks[i]; s.r += 20 * dt; s.mesh.scale.setScalar(s.r);
       (s.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.8 * (1 - s.r / s.maxR));
       const pd = Math.hypot(this.player.position.x - s.cx, this.player.position.z - s.cz);
-      if (!s.hit && Math.abs(pd - s.r) < 1.6 && this.invuln <= 0) { this.hurtPlayer(s.dmg); s.hit = true; }
+      if (!s.hit && Math.abs(pd - s.r) < 1.6 && this.invuln <= 0 && this.grounded) { this.hurtPlayer(s.dmg); s.hit = true; } // 공중이면 충격파 회피
       if (s.r >= s.maxR) { this.scene.remove(s.mesh); (s.mesh.material as THREE.Material).dispose(); s.mesh.geometry.dispose(); this.shocks.splice(i, 1); }
     }
   }
@@ -1606,12 +2215,26 @@ export class Engine3D {
   // ----- 빌더 -----
   private mk(geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; return m; }
 
-  // 근육질 몸짱 히어로
+  // 캐릭터 (도형 모델 먼저 생성 → 실제 FBX 모델이 있으면 비동기 교체)
   private buildCharacter(root: THREE.Group) {
     const m = buildCharacterModel(this.ability, this.playerColor);
     this.bodyGroup = m.body; this.armL = m.armL; this.armR = m.armR; this.legL = m.legL; this.legR = m.legR;
+    this.proceduralGroup = m.group;
     root.add(m.group);
     this.toonify(root);
+    this.loadRealModel(root);
+  }
+  // 실제 3D 모델(Mixamo FBX)이 public/models/<id>/ 에 있으면 도형을 대체
+  private async loadRealModel(root: THREE.Group) {
+    if (this.demo) return; // 메뉴 배경 데모는 도형 유지
+    let model: LoadedCharModel | null = null;
+    try { model = await loadCharacterModel(this.charId); } catch (e) { console.warn(`[char-model] "${this.charId}" 로드 중 오류:`, e); model = null; }
+    if (this.destroyed) { model?.dispose(); return; }
+    if (!model) return; // 파일 없음 → 도형 폴백 유지
+    if (this.proceduralGroup) this.proceduralGroup.visible = false; // 도형 숨김
+    root.position.y = 0; root.rotation.z = 0;
+    root.add(model.group);
+    this.charAnim = model;
   }
   // 발밑 오라 (파랑/주황 회전 링)
   private buildAura() {
@@ -1619,8 +2242,57 @@ export class Engine3D {
     outer.rotation.x = -Math.PI / 2; outer.position.y = 0.06; this.noOutline(outer.material as THREE.Material); this.auraA = outer; this.player.add(outer);
     const inner = new THREE.Mesh(new THREE.RingGeometry(0.7, 1.0, 36), new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.4, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
     inner.rotation.x = -Math.PI / 2; inner.position.y = 0.05; this.noOutline(inner.material as THREE.Material); this.auraB = inner; this.player.add(inner);
+    // 회전하는 투명 보호막 돔 (보호막 활성 시 표시)
+    const domeMat = new THREE.MeshBasicMaterial({ color: 0x66e0ff, transparent: true, opacity: 0.25, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, wireframe: true });
+    this.noOutline(domeMat);
+    const dome = new THREE.Mesh(new THREE.IcosahedronGeometry(1.55, 1), domeMat);
+    dome.position.y = 1.05; dome.visible = false; this.player.add(dome); this.shieldDome = dome;
   }
   private noOutline(mat: THREE.Material | THREE.Material[]) { const arr = Array.isArray(mat) ? mat : [mat]; for (const m of arr) m.userData.outlineParameters = { visible: false }; }
+  // 큰 프롭을 충돌체로 등록 — 바위는 올라설 수 있고(climb), 나무/선인장/수정은 수평 차단만
+  private registerCollider(name: string, x: number, z: number, baseY: number, s: number) {
+    const cl = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+    if (/rockbig/.test(name)) this.colliders.push({ x, z, r: s * 0.6, top: baseY + s * 0.85, climb: true });
+    else if (/rock/.test(name)) this.colliders.push({ x, z, r: s * 0.58, top: baseY + s * 0.7, climb: true });       // 모든 바위
+    else if (/pine|tree|palm|dead/.test(name)) this.colliders.push({ x, z, r: cl(s * 0.16, 0.85, 1.4), top: baseY + s * 4, climb: false }); // 나무(넓게 막음)
+    else if (/cactus/.test(name)) this.colliders.push({ x, z, r: cl(s * 0.16, 0.5, 0.85), top: baseY + s * 3, climb: false });
+    else if (/stump/.test(name)) this.colliders.push({ x, z, r: s * 0.52, top: baseY + s * 0.55, climb: true });     // 그루터기(올라서기)
+    else if (/crystalbig|crystaltall/.test(name)) this.colliders.push({ x, z, r: s * 0.4, top: baseY + s * 2, climb: false });
+  }
+  // 플레이어 충돌 해결: 수평 차단 + 올라선 지형물의 상단 높이 반환(그 위를 지면으로)
+  private resolveCollision(footY: number): number {
+    let support = -Infinity; // 지형이 음수(계곡)여도 떠지 않게
+    for (const c of this.colliders) {
+      const dx = this.player.position.x - c.x, dz = this.player.position.z - c.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= c.r * c.r) continue;
+      if (c.climb && footY >= c.top - 0.35) { if (c.top > support) support = c.top; } // 위에 올라섬
+      else { const d = Math.sqrt(d2) || 0.0001; this.player.position.x = c.x + (dx / d) * c.r; this.player.position.z = c.z + (dz / d) * c.r; } // 차단
+    }
+    return support;
+  }
+  // 환경(지형/프롭/벽) → 리얼 PBR. 툰 대신 부드러운 MeshStandard 음영 + 외곽선 제거(실사 느낌).
+  // 캐릭터/적은 toonify 유지(카툰) → 실사환경+카툰캐릭 조합. ShaderMaterial(하늘)/Basic은 건드리지 않음.
+  private envStandardize(obj: THREE.Object3D) {
+    const cache = new Map<THREE.Material, THREE.Material>();
+    const conv = (src: THREE.Material): THREE.Material => {
+      if (!src) return src;
+      const toon = src as THREE.MeshToonMaterial;
+      if ((toon as unknown as { isMeshToonMaterial?: boolean }).isMeshToonMaterial) {
+        const hit = cache.get(src); if (hit) return hit;
+        const t = new THREE.MeshStandardMaterial({ color: toon.color.getHex(), transparent: toon.transparent, opacity: toon.opacity, side: toon.side, roughness: 0.94, metalness: 0.0 });
+        if (toon.map) t.map = toon.map;
+        (t as unknown as { flatShading: boolean }).flatShading = (toon as unknown as { flatShading: boolean }).flatShading;
+        t.vertexColors = toon.vertexColors; t.emissive.copy(toon.emissive); t.emissiveIntensity = toon.emissiveIntensity;
+        t.userData = { ...toon.userData, outlineParameters: { visible: false } };
+        cache.set(src, t); return t;
+      }
+      const std = src as THREE.MeshStandardMaterial;
+      if (std.isMeshStandardMaterial) { std.roughness = Math.max(0.82, std.roughness); std.metalness = 0.0; std.userData.outlineParameters = { visible: false }; }
+      return src;
+    };
+    obj.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; if (Array.isArray(m.material)) m.material = m.material.map(conv); else m.material = conv(m.material); });
+  }
   // 표준 머티리얼 → 툰 머티리얼(단계식 음영) 변환. 발광/투명/외곽선 설정 보존.
   private toonify(obj: THREE.Object3D) {
     const cache = new Map<THREE.Material, THREE.Material>();
@@ -1631,6 +2303,7 @@ export class Engine3D {
       const t = new THREE.MeshToonMaterial({ color: s.color.getHex(), gradientMap: this.gradMap, transparent: s.transparent, opacity: s.opacity, side: s.side });
       if (s.map) t.map = s.map;
       (t as unknown as { flatShading: boolean }).flatShading = s.flatShading; t.emissive.copy(s.emissive); t.emissiveIntensity = s.emissiveIntensity;
+      t.vertexColors = s.vertexColors; // 지형 버텍스 음영 유지
       t.userData = { ...s.userData };
       cache.set(src, t); return t;
     };
@@ -1955,15 +2628,65 @@ export class Engine3D {
   private buildProp(): THREE.Group {
     const g = new THREE.Group(); const color = this.theme.propColor;
     const add = (m: THREE.Mesh) => { m.castShadow = true; m.receiveShadow = true; g.add(m); };
+    const shade = (c: number, f: number) => new THREE.Color(c).multiplyScalar(f).getHex();
+    const rnd = (a: number, b: number) => a + Math.random() * (b - a);
     switch (this.theme.prop) {
-      case "tree": { const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 1.4, 7), new THREE.MeshStandardMaterial({ color: 0x7a4a24, roughness: 1, flatShading: true })); trunk.position.y = 0.7; add(trunk); const leaves = new THREE.Mesh(new THREE.ConeGeometry(1.1, 2, 8), new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true })); leaves.position.y = 2.2; add(leaves); break; }
-      case "cactus": { const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.9, flatShading: true }); const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 1.6, 4, 8), mat); b.position.y = 1.1; add(b); const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.7, 4, 8), mat); arm.position.set(0.5, 1.3, 0); arm.rotation.z = Math.PI / 3; add(arm); break; }
-      case "ice": { const c = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color, roughness: 0.1, metalness: 0.2, flatShading: true })); c.position.y = 1; c.scale.set(0.7, 1.6, 0.7); add(c); break; }
-      case "lavarock": { const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(1.1, 0), new THREE.MeshStandardMaterial({ color, emissive: 0xff5a1a, emissiveIntensity: 0.5, roughness: 1, flatShading: true })); rock.position.y = 0.7; rock.scale.y = 0.7; add(rock); break; }
-      case "mushroom": { const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 1.0, 7), new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.9, flatShading: true })); stem.position.y = 0.5; add(stem); const cap = new THREE.Mesh(new THREE.SphereGeometry(0.7, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, roughness: 0.6, flatShading: true })); cap.position.y = 1.0; cap.scale.y = 0.8; add(cap); break; }
-      case "crystal": { const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.6, roughness: 0.1, metalness: 0.3, flatShading: true }); for (let i = 0; i < 3; i++) { const c = new THREE.Mesh(new THREE.ConeGeometry(0.28 - i * 0.05, 1.6 - i * 0.3, 5), mat); c.position.set((i - 1) * 0.35, (1.6 - i * 0.3) / 2, (i - 1) * 0.2); c.rotation.z = (i - 1) * 0.2; add(c); } break; }
-      case "deadtree": { const mat = new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true }); const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.26, 2.2, 6), mat); trunk.position.y = 1.1; add(trunk); for (let i = 0; i < 3; i++) { const br = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 0.9, 5), mat); const a = i * 2.1; br.position.set(Math.cos(a) * 0.3, 1.5 + i * 0.3, Math.sin(a) * 0.3); br.rotation.z = Math.cos(a) * 0.9; br.rotation.x = Math.sin(a) * 0.9; add(br); } break; }
-      case "rock": { const mat = new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true }); const r1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.9, 0), mat); r1.position.y = 0.5; r1.scale.set(1.2, 0.8, 1); add(r1); const r2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.5, 0), mat); r2.position.set(0.7, 0.3, 0.3); add(r2); break; }
+      case "tree": { // 풍성한 다층 수관 + 랜덤 변형
+        const barks = [0x6e4524, 0x7a4a24, 0x5e3c1e];
+        const trunkMat = new THREE.MeshStandardMaterial({ color: barks[Math.floor(Math.random() * 3)], roughness: 1, flatShading: true });
+        const th = rnd(1.2, 2.0);
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.34, th, 7), trunkMat); trunk.position.y = th / 2; trunk.rotation.z = rnd(-0.05, 0.05); add(trunk);
+        const shades = [color, shade(color, 0.82), shade(color, 1.12)];
+        const blobs = 2 + Math.floor(Math.random() * 2);
+        for (let i = 0; i < blobs; i++) { const lm = new THREE.MeshStandardMaterial({ color: shades[i % 3], roughness: 1, flatShading: true }); const r = rnd(0.7, 1.0) - i * 0.14; const b = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), lm); b.position.set(rnd(-0.45, 0.45), th + 0.3 + i * 0.5, rnd(-0.45, 0.45)); b.scale.y = rnd(0.85, 1.05); add(b); }
+        break;
+      }
+      case "cactus": {
+        const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.9, flatShading: true });
+        const h = rnd(1.4, 2.2);
+        const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, h, 5, 10), mat); b.position.y = h / 2 + 0.3; add(b);
+        const arms = 1 + Math.floor(Math.random() * 2);
+        for (let i = 0; i < arms; i++) { const side = i === 0 ? 1 : -1; const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, rnd(0.5, 0.9), 4, 8), mat); arm.position.set(side * 0.45, rnd(1.0, 1.5), 0); arm.rotation.z = side * Math.PI / 3; add(arm); const up = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.4, 4, 8), mat); up.position.set(side * 0.72, rnd(1.4, 1.8), 0); add(up); }
+        if (Math.random() < 0.4) { const f = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), new THREE.MeshStandardMaterial({ color: 0xff5a7a, emissive: 0xff2a5a, emissiveIntensity: 0.4, roughness: 0.5 })); f.position.y = h + 0.3; add(f); }
+        break;
+      }
+      case "ice": {
+        const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.92, flatShading: true });
+        for (let i = 0; i < 3; i++) { const hgt = rnd(1.2, 2.2); const c = new THREE.Mesh(new THREE.ConeGeometry(rnd(0.25, 0.45), hgt, 6), mat); c.position.set(rnd(-0.4, 0.4), hgt / 2, rnd(-0.4, 0.4)); c.rotation.z = rnd(-0.15, 0.15); add(c); }
+        break;
+      }
+      case "lavarock": {
+        const mat = new THREE.MeshStandardMaterial({ color, emissive: 0xff5a1a, emissiveIntensity: 0.5, roughness: 1, flatShading: true });
+        for (let i = 0; i < 2; i++) { const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(rnd(0.7, 1.2), 0), mat); rock.position.set(rnd(-0.4, 0.4), rnd(0.4, 0.7), rnd(-0.4, 0.4)); rock.scale.y = 0.7; add(rock); }
+        break;
+      }
+      case "mushroom": {
+        const count = 1 + Math.floor(Math.random() * 2);
+        for (let k = 0; k < count; k++) { const ox = rnd(-0.4, 0.4), oz = rnd(-0.4, 0.4), sc = rnd(0.7, 1.1);
+          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * sc, 0.22 * sc, 1.0 * sc, 7), new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.9, flatShading: true })); stem.position.set(ox, 0.5 * sc, oz); add(stem);
+          const cap = new THREE.Mesh(new THREE.SphereGeometry(0.66 * sc, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.4, roughness: 0.6, flatShading: true })); cap.position.set(ox, 1.0 * sc, oz); cap.scale.y = 0.8; add(cap);
+        }
+        break;
+      }
+      case "crystal": {
+        const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.6, roughness: 0.1, metalness: 0.3, flatShading: true });
+        const n = 3 + Math.floor(Math.random() * 2);
+        for (let i = 0; i < n; i++) { const hgt = rnd(1.0, 1.8); const c = new THREE.Mesh(new THREE.ConeGeometry(rnd(0.14, 0.28), hgt, 5), mat); c.position.set(rnd(-0.5, 0.5), hgt / 2, rnd(-0.3, 0.3)); c.rotation.z = rnd(-0.3, 0.3); add(c); }
+        break;
+      }
+      case "deadtree": {
+        const mat = new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true });
+        const h = rnd(2.0, 2.8);
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.28, h, 6), mat); trunk.position.y = h / 2; add(trunk);
+        for (let i = 0; i < 4; i++) { const br = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.1, rnd(0.7, 1.1), 5), mat); const a = i * 1.7; br.position.set(Math.cos(a) * 0.3, h * 0.55 + i * 0.3, Math.sin(a) * 0.3); br.rotation.z = Math.cos(a) * 1.0; br.rotation.x = Math.sin(a) * 1.0; add(br); }
+        break;
+      }
+      case "rock": {
+        const mat = new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true });
+        const n = 2 + Math.floor(Math.random() * 2);
+        for (let i = 0; i < n; i++) { const s = rnd(0.4, 1.0); const r = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), mat); r.position.set(rnd(-0.6, 0.6), s * 0.5, rnd(-0.6, 0.6)); r.scale.set(rnd(1, 1.3), rnd(0.7, 0.95), rnd(1, 1.3)); r.rotation.set(rnd(0, 1), rnd(0, 3), rnd(0, 1)); add(r); }
+        break;
+      }
     }
     return g;
   }

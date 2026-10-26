@@ -31,9 +31,9 @@ export const CHARACTERS: CharacterData[] = [
   { id: "knight", name: "수습 기사", icon: "🛡️", desc: "방어력 최대의 입문 탱커", grade: "common", color: 0x9fb3c8,
     startWeapon: "melee", stats: { maxHp: 170, moveSpeed: 7.2, damageMult: 1.05, fireRateMult: 1 },
     abilityName: "수호 강타", ability: "knight" },
-  { id: "skiskel", name: "스키 해골", icon: "🎿", desc: "스피드·미끄러지기 특화", grade: "common", color: 0xdfe7ef,
-    startWeapon: "bolt", stats: { maxHp: 80, moveSpeed: 11, damageMult: 0.95, fireRateMult: 1.2 },
-    abilityName: "얼음 자취", ability: "skiskel" },
+  { id: "skiskel", name: "군인", icon: "🪖", desc: "소총 사격·수류탄 투척 특화", grade: "common", color: 0x6f7a52,
+    startWeapon: "bolt", stats: { maxHp: 120, moveSpeed: 8, damageMult: 1.1, fireRateMult: 1.15 },
+    abilityName: "수류탄 투척", ability: "skiskel" },
   { id: "archer", name: "견습 궁수", icon: "🏹", desc: "사거리·연사 특화", grade: "common", color: 0x8fc46a,
     startWeapon: "spread", stats: { maxHp: 90, moveSpeed: 8.4, damageMult: 1, fireRateMult: 1.3 },
     abilityName: "연속 사격", ability: "archer" },
@@ -164,5 +164,6 @@ export function buildEngineOptions(char: CharacterData, level: number): EngineOp
     color: char.color,
     maxJumps: char.jumps ?? 1,
     ability: char.ability,
+    charId: char.id,
   };
 }

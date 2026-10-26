@@ -1,0 +1,40 @@
+# Overview — 구조 / 기술스택 / 파일위치
+
+## 기술 스택
+- **언어**: TypeScript 5
+- **프레임워크**: Next.js 16.3.5 (Turbopack, App Router)
+- **UI**: React 19.2 + Tailwind CSS 4
+- **3D**: Three.js ^0.186 (`three/examples/jsm`에서 Loader·PostProcessing 사용)
+- **DB(서버, 일부 미사용)**: node:sqlite (`lib/db.ts`), scrypt 인증(`lib/auth.ts`)
+
+## 실행
+- `npm run dev` (dev 서버, 기본 포트 3000)
+- `npm run build` (프로덕션 빌드 검증용)
+- `npx tsc --noEmit` (타입 체크)
+
+## 두 개의 병렬 시스템 (중요)
+1. **실제 게임** = `content3d.ts`(캐릭터) + `save3d.ts`(localStorage) + `engine3d.ts`(엔진). **UI(page.tsx)가 이걸 씀.**
+2. **서버 DB 시스템** = `meta.ts`/`profile.ts`/`db.ts`/`api/*` + `auth.ts`. **UI에 거의 연결 안 됨**(레거시). 캐릭터 세트도 다름(rookie/gunner...). 건드릴 필요 거의 없음.
+
+## 주요 파일
+| 파일 | 역할 |
+|---|---|
+| `lib/game/engine3d.ts` | 게임 엔진: 렌더 파이프라인(Bloom), 카메라, 플레이어·적·무기·능력, 환경(지형/하늘/프롭), 레벨업, HUD. 최대 파일(~2300줄). |
+| `lib/game/modelLoader.ts` | 캐릭터 GLB/FBX 로더 + 애니메이션 상태머신 + 루트모션 제거 + 적 템플릿 + 환경 모델 로더 + 소총 부착. |
+| `lib/game/content3d.ts` | 캐릭터 데이터(스탯/무기/능력/등급), 스테이지, 가챠, 강화. `buildEngineOptions`가 엔진 옵션 생성. |
+| `lib/game/charModel.ts` | 도형(primitive) 캐릭터 빌더 — 실제 GLB 없을 때 폴백. |
+| `lib/game/save3d.ts` | localStorage 저장. 사용자별 키(`setActiveUser`) + 관리자 풀해금(`applyAdmin`). |
+| `lib/game/auth3d.ts` | 클라이언트 인증(회원가입/로그인/세션). 관리자 `1234/1234`. |
+| `lib/game/content.ts` | 적 정의(ENEMY_DEFS), 무기 스탯(서버계), 스테이지(서버계). |
+| `app/page.tsx` | 메인 UI: 인증게이트→메뉴→선택/스테이지/가챠→게임. |
+| `app/_components/Game3D.tsx` | 게임 캔버스 + HUD(React) + Engine3D 생성. |
+| `app/_components/CharacterPreview.tsx` | 선택화면 3D 프리뷰(모델 로드). |
+| `app/_components/MenuBackground.tsx` | 메뉴 배경 데모(demo 엔진). |
+
+## 에셋 폴더
+- `public/models/<charId>/` — 캐릭터: `model.glb` + `idle/run/attack/jump/death.glb`.
+- `public/models/env/` — CC0 자연 에셋 62종 (나무·바위·풀 등).
+- `public/models/enemies/<id>/` — 적 모델 (goblin).
+
+## 캐릭터 id ↔ 엔진
+`content3d.ts`의 각 캐릭터는 `id`와 `ability`가 동일(knight/knight 등). 엔진은 `ability`로 능력 분기, `charId`로 모델 폴더 찾음.

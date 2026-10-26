@@ -1,0 +1,63 @@
+# Asset Pipeline — FBX→GLB 변환 / 최적화 / Blender / 에셋 추가
+
+## 도구 위치 (스크래치패드)
+`<scratchpad>/node_modules/` 에 설치됨 (세션 임시, 재사용):
+- **fbx2gltf**: `node_modules/fbx2gltf/bin/Windows_NT/FBX2glTF.exe` (FBX→GLB, 옛 FBX 6100도 읽음)
+- **@gltf-transform/core, functions, extensions, sharp** (최적화/스트립)
+- 스크립트: `<scratchpad>/optimize-model.mjs`, `strip-anim.mjs`, `inspect.mjs`, `list-nodes.mjs`
+> `<scratchpad>` = `C:\Users\tjdwl\AppData\Local\Temp\claude\d-------5-\<session>\scratchpad`. 세션 바뀌면 재설치 필요(`npm i fbx2gltf @gltf-transform/core @gltf-transform/functions @gltf-transform/extensions sharp`).
+
+## 변환/최적화 커맨드
+- **FBX→GLB**: `FBX2glTF.exe --binary --input in.fbx --output out.glb` (출력 `.glb` 확장자 필수 — 아니면 외부리소스로 저장됨)
+- **애니 스트립(메시 제거, 수십KB)**: `node strip-anim.mjs in.glb out.glb` — 걷기/공격 등 애니는 무조건 스트립.
+- **모델 텍스처 최적화(1024 webp)**: `node optimize-model.mjs in.glb out.glb 1024` — 텍스처 큰 모델(수십~백MB)에. (webp는 three GLTFLoader의 EXT_texture_webp로 로드됨)
+- **분석**: `node inspect.mjs model.glb` (verts/texture/anim), `node list-nodes.mjs model.glb hand` (본 이름 검색).
+
+## 캐릭터 추가 (전체 절차)
+1. Mixamo: 캐릭터 model(With Skin) + idle/run/attack(+jump). 걷기/뛰기/공격은 **In Place** 체크. **반드시 Characters 탭에서 캐릭터를 바꿔 선택**(안 그러면 같은 모델 재다운로드됨).
+2. 변환: model→`model.glb`(+텍스처 크면 optimize), 각 애니→glb 후 **strip-anim**.
+3. `public/models/<id>/`에 `model/idle/run/attack/jump.glb` 배치. (id는 characters.md 표)
+4. 자동 적용. idle 없으면 코드가 정지 대기포즈 생성.
+
+## 환경(CC0 자연) 에셋
+- 출처: [flo-bit/low-poly-asset-packs (CC0)](https://github.com/flo-bit/low-poly-asset-packs) `nature-pack/glb/`.
+- GitHub API로 목록→`download_url`로 `public/models/env/`에 저장(현재 62종).
+- 사용처: graphics-map.md의 `themeAssets()`/`spawnProps()`.
+
+## Blender 활용 (사용자 설치함)
+- **FBX→GLB**: Import FBX → Export glTF 2.0(.glb). (fbx2gltf 대체 가능, 옛 포맷도 OK)
+- **군인 소총 해결(권장)**: model.glb Import → 총 메시를 `mixamorig:RightHand`에 Parent → 위치 눈으로 맞춤 → GLB Export. 그러면 코드의 `attachRifle` 자동부착 끄면 됨(modelLoader).
+- **캐릭터+모든 애니 한 파일**: 캐릭터+애니 Import 후 Export(모든 액션) → model.glb에 애니 내장. 단 로더는 현재 파일분리 방식이라 쓰려면 수정 필요.
+- Export 설정 팁: +Y Up, 스케일 1.0, 애니 포함 체크.
+
+## 몬스터 생성 (Blender 헤드리스 리깅) — `tools/mapgen/gen_monsters.py`
+적(몬스터)을 Blender로 절차 생성 → 리지드 스키닝 + idle/run/attack 베이크 → `public/models/enemies/<id>/{model,run,attack}.glb`.
+- 실행: `blender --background --python gen_monsters.py -- --out "<.../public/models/enemies>" [--only skeleton]`
+- 로우폴리 버텍스컬러 메시를 7뼈대(hips/spine/head/arm·leg L·R)에 **리지드 스키닝**(각 파트 weight 1.0). 사지는 어깨/골반에서 스윙(절차적 적과 동일 모션).
+- 액션 3개를 **각각 별도 GLB**로 export(`export_animation_mode='ACTIVE_ACTIONS'`): model.glb=idle, run.glb, attack.glb → `loadEnemyTemplate()`의 clips[0] 규칙과 일치.
+- 방향: 바디는 +Y(Blender) 저작 → export 전 아머처 180° 회전 → three +Z 정면(`e.obj.rotation.y=atan2(toX,toZ)`가 플레이어를 향함).
+- 엔진 연결: `engine3d.ts` `skeletonTpl`(=`loadEnemyTemplate("skeleton", true)`, 외곽선 유지) 로드 → `spawnEnemy()`에서 skeleton을 `makeAnimatedClone()`(SkeletonUtils.clone+AnimationMixer, 엘리트 고블린 패턴)로 교체. 모델 없으면 절차적 `buildSkeleton` 폴백.
+- 유닛 키 정규화되므로 스폰 시 `SKELETON_MODEL_HEIGHT(2.0)` 곱해 절차적 높이에 맞춤.
+- **입체감 핵심**: `bake_ao()`(Cycles→버텍스컬러)로 눈구멍/갈비뼈 틈/관절 음영을 굽는다. 이게 없으면 흰 blob. flatShading 필수.
+- QA: `blender --background --python <scratchpad>/preview_mon.py -- <in_dir> <shots_dir>`로 클립별 대표 프레임 렌더.
+- **완료**: `skeleton`(해부학 디테일+AO+장검), `reaper`(사신 중간보스: 후드로브+빛나는 눈+낫, `REAPER_BONES` 다리없는 부양형). reaper는 `spawnMiniBoss`에서 `reaperTpl`로 교체, `updateEnemies` 모델분기에 부양 보정(`e.kind==="reaper"`), `REAPER_MODEL_HEIGHT(2.4)`.
+- **스테이지 최종보스(정적 모델)**: 보스는 떠있거나 돌진/내려찍기라 걷기 리그 불필요 → `BOSSES` 레지스트리 + `build_boss()`(메시+AO, 리그 없음, model.glb만). 엔진: `bossTpls[kind]=loadEnemyTemplate("boss_<kind>", true)` → `spawnBoss`에서 `cloneBossTemplate()`로 교체(믹서 없음, 기존 isBoss bob/AI가 애니). `BOSS_MODEL_HEIGHT(3.3)×def.scale`. **완료: boss_spirit, boss_dragon. 남음: cleopatra/yeti/zombieking/joker/scorpion/mummy**(없으면 절차적 buildBoss 폴백). 디자인 참고는 engine3d의 bossXxx 절차적 빌더.
+- **미완(일반 몬스터)**: slime/goblin/imp/bat/wolf/zombie/knight/orc (`MONSTERS`/`ANIMS` 리깅). 날개/부양형은 별도 애니 스펙.
+- **하늘 구름**: `engine3d.buildClouds()`(buildSky에서 호출) — 테마색 로우폴리 뭉게구름을 `cloudGroup`에 담아 `update()`에서 천천히 회전 드리프트. envGroup 소속(챕터마다 재생성), noOutline 필수. 살짝 emissive로 어두운 하늘에도 또렷. 주의: 게임 카메라가 꽤 탑다운(기본 camPitch 0.85)이라 하늘은 낮은 각에서만 보임.
+- **인게임 QA**: dev 라우트 `/mondev?t=<테마>` (EngineOptions `preview:"monsters"`) — 스폰 정지 + 스켈레톤·사신 고정 배치 + 고정 카메라. `setupPreview()`. puppeteer-core(+Chrome) 헤드리스 스크린샷으로 확인. **주의: 헤드리스는 SwiftShader라 하늘/색이 실제 GPU보다 어둡게 나옴(모델 지오메트리 검증엔 유효, 하늘/라이팅 색은 실기 확인 필요).**
+
+## 맵 생성 (Blender 헤드리스) — `tools/mapgen/`
+스테이지 지형·프롭을 Blender로 절차 생성 → `public/models/env/{terrain/*.glb, bl_*.glb}`. 상세는 `tools/mapgen/README.md`.
+- `gen_maps.py`: 테마별 지형 GLB(엔진 `terrainHeight()` 포팅 → 게임플레이 높이 일치 + 디테일/버텍스컬러/바위). `--res 220 --out <terrain>`.
+- `gen_props.py`: `bl_*` 스타일라이즈드 프롭. `--out <env>`.
+- `optimize.mjs`: KHR_mesh_quantization(three 기본 지원). 용암·수정은 색 비양자화(블룸 보존).
+- Blender 경로: `C:\Program Files\Blender Foundation\Blender 5.2\blender.exe` (winget `BlenderFoundation.Blender`).
+- 인게임 검증: dev 라우트 `/mapdev?t=<n>` + 헤드리스 Chrome(puppeteer-core) 스크린샷.
+
+## 주의
+- 다운로드 에셋은 신뢰불가 데이터 — 전용 폴더에 두고 경로만 넘김.
+- 변환 후 원본 FBX는 삭제해 용량 절약(저장소 비대 방지).
+
+## 진행 로그
+- fbx2gltf/gltf-transform 세팅. knight/군인/herb/archer 변환·최적화. 군인 93MB→2.9MB(텍스처). env 62종 다운로드.
+- **Blender 맵 파이프라인(`tools/mapgen/`): 8테마 지형+`bl_*` 프롭 생성·양자화. Blender 5.2.3 설치.**

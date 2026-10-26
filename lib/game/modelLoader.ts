@@ -1,0 +1,342 @@
+// Mixamo FBX 캐릭터 모델 로더 + 애니메이션 상태머신 (클라이언트 전용).
+// public/models/<charId>/model.fbx (With Skin) + run/attack/jump/idle/death.fbx (Without Skin)
+// 파일이 없으면 null을 돌려주고, 호출부는 기존 도형 모델로 폴백한다.
+import * as THREE from "three";
+import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
+import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+
+export interface LoadedCharModel {
+  group: THREE.Group;
+  update(dt: number): void;           // 매 프레임 믹서 갱신
+  setLocomotion(moving: boolean): void; // 정지/이동 → idle/run
+  setAirborne(air: boolean): void;      // 공중 → jump
+  triggerAttack(): void;                // 공격 모션 1회
+  dispose(): void;
+}
+
+async function exists(url: string): Promise<boolean> {
+  try { const r = await fetch(url, { method: "HEAD" }); return r.ok; } catch { return false; }
+}
+
+interface Slot { obj: THREE.Object3D; animations: THREE.AnimationClip[]; }
+
+// 루트 모션 제거 — 엉덩이(Hips) 위치 트랙을 지워 캐릭터가 전후/좌우로 쏠리지 않게(제자리 고정)
+function stripRootMotion(clip: THREE.AnimationClip | null): THREE.AnimationClip | null {
+  if (!clip) return clip;
+  clip.tracks = clip.tracks.filter((t) => !(/\.position$/.test(t.name) && /hips/i.test(t.name)));
+  return clip;
+}
+
+// 슬롯 하나를 GLB 우선, 없으면 FBX로 로드 (둘 다 없으면 null)
+async function loadSlot(fbx: FBXLoader, gltf: GLTFLoader, base: string, name: string): Promise<Slot | null> {
+  const glbUrl = `${base}/${name}.glb`;
+  if (await exists(glbUrl)) {
+    try { const g = await new Promise<GLTF>((res, rej) => gltf.load(glbUrl, res, undefined, rej)); return { obj: g.scene, animations: g.animations ?? [] }; }
+    catch (e) { console.warn(`[char-model] ${name}.glb 로드 실패:`, e); }
+  }
+  const fbxUrl = `${base}/${name}.fbx`;
+  if (await exists(fbxUrl)) {
+    try { const o = await new Promise<THREE.Group>((res, rej) => fbx.load(fbxUrl, (x) => res(x as unknown as THREE.Group), undefined, rej)); return { obj: o, animations: o.animations ?? [] }; }
+    catch (e) { console.warn(`[char-model] ${name}.fbx 로드 실패:`, e); }
+  }
+  return null;
+}
+
+// ----- 군인 소총 (손 본에 부착) -----
+// 위치/회전이 안 맞으면 아래 3개 상수만 조절하면 됨 (손 본 로컬 기준)
+// 값은 dev 튜너(__rifle.suggest)로 왼손(포어그립) 위치에 맞춰 보정함 — 양손으로 가슴 앞에 소총을 든 자세
+const RIFLE_SCALE = 1.15;
+const RIFLE_POS: [number, number, number] = [0.0, 0.07, -0.084];        // 월드 단위 오프셋(그립이 오른손에 오도록)
+const RIFLE_ROT: [number, number, number] = [-1.20, 0.078, 0.053];      // 라디안(총열이 전방-포어그립 방향)
+
+function buildRifle(): THREE.Group {
+  const g = new THREE.Group();
+  const metal = new THREE.MeshStandardMaterial({ color: 0x23272d, metalness: 0.6, roughness: 0.42 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x14171b, metalness: 0.4, roughness: 0.6 });
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); g.add(m); return m; };
+  add(new THREE.BoxGeometry(0.07, 0.1, 0.5), metal, 0, 0, 0.1);                   // 몸통
+  const barrel = add(new THREE.CylinderGeometry(0.018, 0.018, 0.42, 10), metal, 0, 0.02, 0.46); barrel.rotation.x = Math.PI / 2; // 총열
+  const mag = add(new THREE.BoxGeometry(0.05, 0.18, 0.08), dark, 0, -0.13, 0.06); mag.rotation.x = -0.18; // 탄창
+  add(new THREE.BoxGeometry(0.055, 0.085, 0.22), dark, 0, -0.01, -0.22);          // 개머리판
+  const grip = add(new THREE.BoxGeometry(0.05, 0.13, 0.055), dark, 0, -0.09, -0.03); grip.rotation.x = 0.35; // 손잡이
+  add(new THREE.BoxGeometry(0.02, 0.045, 0.04), metal, 0, 0.08, 0.2);             // 조준기
+  g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; (m.material as THREE.Material).userData.outlineParameters = { visible: false }; } });
+  return g; // 총열 +Z 방향, 길이 ~0.85
+}
+
+// 본 찾기 — GLTFLoader가 이름의 콜론(:)을 지우는 등 변형해도 매칭되게 정규화 비교
+function findBone(root: THREE.Object3D, suffix: string): THREE.Object3D | null {
+  const want = suffix.toLowerCase();
+  let found: THREE.Object3D | null = null;
+  root.traverse((o) => { if (!found && o.name.replace(/[^a-zA-Z]/g, "").toLowerCase().endsWith(want)) found = o; });
+  return found;
+}
+
+type Vec3 = readonly [number, number, number];
+
+function attachRifle(root: THREE.Object3D) {
+  const hand = findBone(root, "righthand") ?? findBone(root, "lefthand");
+  if (!hand) { console.warn("[char-model] 군인 손 본을 찾지 못해 소총 미부착"); return; }
+  root.updateWorldMatrix(true, true);
+  const ws = new THREE.Vector3(); hand.getWorldScale(ws);
+  const inv = 1 / (ws.x || 1); // 본 월드 스케일 보정 → 월드 단위로 맞춤
+  const rifle = buildRifle();
+  const apply = (pos: Vec3, rot: Vec3, scale: number) => {
+    rifle.scale.setScalar(inv * scale);
+    rifle.position.set(pos[0] * inv, pos[1] * inv, pos[2] * inv);
+    rifle.rotation.set(rot[0], rot[1], rot[2]);
+  };
+  apply(RIFLE_POS, RIFLE_ROT, RIFLE_SCALE);
+  hand.add(rifle);
+  if (process.env.NODE_ENV !== "production") installRifleTuner(apply, root, hand, inv);
+}
+
+// 소총 로컬에서 오른손이 쥐는 그립점 (buildRifle 손잡이 위치 기준)
+const RIFLE_GRIP: Vec3 = [0, -0.09, -0.03];
+
+// ----- 개발용 소총 위치 실시간 튜너 (dev 전용, 프로덕션 빌드엔 안 들어감) -----
+// 브라우저 콘솔/자동화에서:
+//   __rifle.set([x,y,z], [rx,ry,rz], scale)  → 재컴파일 없이 즉시 반영 + 현재값 로그
+//   __rifle.suggest()  → 왼손 본 위치로부터 총열 방향·그립 위치를 계산해 자동 적용
+//   __rifle.log()      → 복붙용 RIFLE_* 라인 출력
+// 값이 맞으면 그 라인을 위 RIFLE_POS/ROT/SCALE 상수에 그대로 적는다.
+function installRifleTuner(apply: (pos: Vec3, rot: Vec3, scale: number) => void, root: THREE.Object3D, hand: THREE.Object3D, inv: number) {
+  if (typeof window === "undefined") return;
+  const st: { pos: [number, number, number]; rot: [number, number, number]; scale: number } = {
+    pos: [...RIFLE_POS], rot: [...RIFLE_ROT], scale: RIFLE_SCALE,
+  };
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const api = {
+    set(pos?: [number, number, number] | null, rot?: [number, number, number] | null, scale?: number | null) {
+      if (pos) st.pos = pos;
+      if (rot) st.rot = rot;
+      if (scale != null) st.scale = scale;
+      apply(st.pos, st.rot, st.scale);
+      return api.log();
+    },
+    // 왼손 본을 포어그립 목표로 삼아: 총열(+Z)이 오른손→왼손 방향을 향하게 회전,
+    // 그립점이 오른손(= 소총 부모 원점)에 오도록 위치를 역산.
+    suggest(scale = st.scale) {
+      root.updateWorldMatrix(true, true);
+      const left = findBone(root, "lefthand");
+      if (!left) { console.warn("[rifle] 왼손 본 없음"); return api.log(); }
+      // 왼손 위치를 오른손 로컬로 변환 → RIFLE_POS 단위(월드 스케일)로 환산
+      const lw = new THREE.Vector3(); left.getWorldPosition(lw);
+      const lLocal = hand.worldToLocal(lw.clone());           // 손 로컬 단위
+      const dir = lLocal.clone().multiplyScalar(inv).normalize(); // 방향(스케일 무관)
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      // 그립점을 회전·스케일 적용 후 원점에 맞추는 위치 역산 (RIFLE_POS 단위)
+      const grip = new THREE.Vector3(RIFLE_GRIP[0], RIFLE_GRIP[1], RIFLE_GRIP[2]).multiplyScalar(scale).applyQuaternion(q);
+      const e = new THREE.Euler().setFromQuaternion(q, "XYZ");
+      st.rot = [e.x, e.y, e.z];
+      st.pos = [-grip.x, -grip.y, -grip.z];
+      st.scale = scale;
+      apply(st.pos, st.rot, st.scale);
+      console.log(`[rifle] foregrip 목표(왼손) 로컬=${JSON.stringify([r3(dir.x), r3(dir.y), r3(dir.z)])}`);
+      return api.log();
+    },
+    // 캐릭터 루트 전방(+약간 아래)을 향해 총열을 겨누도록 회전/위치 역산.
+    // fwdSign: 모델 전방이 -Z이면 -1. downDeg: 총구를 아래로 기울이는 각(도).
+    aimForward(downDeg = 10, scale = st.scale, fwdSign = 1) {
+      root.updateWorldMatrix(true, true);
+      const rootQ = new THREE.Quaternion(); root.getWorldQuaternion(rootQ);
+      const handQ = new THREE.Quaternion(); hand.getWorldQuaternion(handQ);
+      const handRel = rootQ.clone().invert().multiply(handQ); // 루트 기준 손 회전
+      const d = (Math.PI / 180) * downDeg;
+      const fwdRoot = new THREE.Vector3(0, -Math.sin(d), fwdSign * Math.cos(d)).normalize();
+      const dir = fwdRoot.clone().applyQuaternion(handRel.clone().invert()); // 손 로컬로 변환
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      const grip = new THREE.Vector3(RIFLE_GRIP[0], RIFLE_GRIP[1], RIFLE_GRIP[2]).multiplyScalar(scale).applyQuaternion(q);
+      const e = new THREE.Euler().setFromQuaternion(q, "XYZ");
+      st.rot = [e.x, e.y, e.z];
+      st.pos = [-grip.x, -grip.y, -grip.z];
+      st.scale = scale;
+      apply(st.pos, st.rot, st.scale);
+      return api.log();
+    },
+    log() {
+      console.log(`[rifle] RIFLE_POS=[${st.pos.map(r3).join(", ")}]  RIFLE_ROT=[${st.rot.map(r3).join(", ")}]  RIFLE_SCALE=${r3(st.scale)}`);
+      return { ...st };
+    },
+  };
+  (window as unknown as { __rifle: typeof api }).__rifle = api;
+}
+
+export async function loadCharacterModel(charId: string, targetHeight = 2.3): Promise<LoadedCharModel | null> {
+  if (typeof window === "undefined" || !charId) return null;
+  const base = `/models/${encodeURIComponent(charId)}`;
+  const fbxL = new FBXLoader();
+  const gltfL = new GLTFLoader();
+
+  const modelSlot = await loadSlot(fbxL, gltfL, base, "model");
+  if (!modelSlot) return null; // 모델 없음 → 도형 폴백
+  const root = modelSlot.obj as THREE.Group;
+
+  const slotClip = async (name: string): Promise<THREE.AnimationClip | null> => {
+    const s = await loadSlot(fbxL, gltfL, base, name);
+    return s?.animations?.[0] ?? null;
+  };
+  let idleClip = (await slotClip("idle")) ?? modelSlot.animations[0]; // 전용 idle.glb 우선
+  const [runClip, attackSlot, jumpClip, deathClip] = await Promise.all([
+    slotClip("run"), slotClip("attack"), slotClip("jump"), slotClip("death"),
+  ]);
+  // 전용 attack.glb가 없으면 모델에 내장된 공격 모션 사용(무기와 일치)
+  const attackClip = attackSlot ?? (idleClip !== modelSlot.animations[0] ? modelSlot.animations[0] : null) ?? null;
+  // 전용 idle이 없으면 공격(또는 걷기) 모션을 복제해 0프레임에 정지 → 무기 자세 유지한 대기 포즈
+  let idleFrozen = false;
+  if (!idleClip) { const src = attackClip ?? runClip; if (src) { idleClip = src.clone(); idleFrozen = true; } }
+  // 모든 클립에서 루트 모션(엉덩이 이동) 제거 → 공격/이동 시 캐릭터가 튀지 않게
+  for (const c of [idleClip, runClip, attackClip, jumpClip, deathClip]) stripRootMotion(c);
+
+  // ----- 정규화: 크기 → 목표 키, 발바닥 y=0, x/z 중심 -----
+  let box = new THREE.Box3().setFromObject(root);
+  const size = new THREE.Vector3(); box.getSize(size);
+  const s = size.y > 0.0001 ? targetHeight / size.y : 1;
+  root.scale.setScalar(s);
+  box = new THREE.Box3().setFromObject(root);
+  const center = new THREE.Vector3(); box.getCenter(center);
+  root.position.x -= center.x; root.position.z -= center.z; root.position.y -= box.min.y;
+
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (const mat of mats) if (mat) (mat as THREE.Material).userData.outlineParameters = { visible: false }; // 사실적 모델엔 툰 외곽선 제외
+  });
+
+  if (charId === "skiskel") attachRifle(root); // 군인: 오른손에 소총
+
+  // ----- 애니메이션 상태머신 -----
+  const mixer = new THREE.AnimationMixer(root);
+  const makeAction = (clip: THREE.AnimationClip | null, loop: boolean) => {
+    if (!clip) return null;
+    const a = mixer.clipAction(clip);
+    if (!loop) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
+    return a;
+  };
+  const idle = makeAction(idleClip, true);
+  if (idle && idleFrozen) idle.setEffectiveTimeScale(0); // 정지된 대기 포즈
+  const run = makeAction(runClip, true);
+  const attack = makeAction(attackClip, true);  // 반복(loop) — 계속 때려도 끊기지 않게
+  const jump = makeAction(jumpClip, false);
+  makeAction(deathClip, false); // (게임오버 연출용 — 추후 연결)
+
+  let current: THREE.AnimationAction | null = idle ?? run ?? null;
+  current?.play();
+  let moving = false, airborne = false, attackHold = 0;
+
+  const crossfade = (to: THREE.AnimationAction | null, dur = 0.3) => {
+    if (!to || to === current) return;
+    if (current) current.fadeOut(dur);
+    to.reset().setEffectiveWeight(1).fadeIn(dur).play();
+    to.setEffectiveTimeScale(to === idle && idleFrozen ? 0 : 1); // 정지 Idle은 0프레임 유지
+    current = to;
+  };
+  // 매 프레임 원하는 상태: 점프 > 공격(이동 중에도 보이게) > 이동(걷기) > 대기
+  const desired = (): THREE.AnimationAction | null => {
+    if (airborne && jump) return jump;
+    if (attackHold > 0 && attack) return attack;
+    if (moving && run) return run;
+    return idle ?? run ?? null;
+  };
+
+  const group = new THREE.Group(); group.add(root);
+  return {
+    group,
+    update: (dt) => { if (attackHold > 0) attackHold -= dt; mixer.update(dt); crossfade(desired()); },
+    setLocomotion: (mv) => { moving = mv; },
+    setAirborne: (air) => { airborne = air; },
+    triggerAttack: () => { attackHold = 1.0; }, // 공격 들어올 때마다 갱신 → 연속 공격이면 계속 반복
+    dispose: () => { mixer.stopAllAction(); mixer.uncacheRoot(root); },
+  };
+}
+
+// ----- 적(몬스터) 모델 템플릿 -----
+// public/models/enemies/<id>/model.glb(+ idle/run/attack) 을 로드해 "유닛 키(1.0)"로 정규화.
+// 엔진이 SkeletonUtils.clone 으로 인스턴스를 복제해 사용한다.
+export interface EnemyTemplate {
+  root: THREE.Group; // 유닛 키(1.0), 발 y=0, x/z 중심
+  clips: { idle: THREE.AnimationClip | null; run: THREE.AnimationClip | null; attack: THREE.AnimationClip | null };
+}
+
+// 환경 프롭(나무/바위/풀 등) GLB 로드 — 유닛 키(1.0)로 정규화한 템플릿 반환(복제해서 배치)
+export async function loadEnvModel(name: string): Promise<THREE.Group | null> {
+  if (typeof window === "undefined") return null;
+  const url = `/models/env/${encodeURIComponent(name)}.glb`;
+  if (!(await exists(url))) return null;
+  const gltfL = new GLTFLoader();
+  const gltf = await new Promise<GLTF>((res, rej) => gltfL.load(url, res, undefined, rej)).catch(() => null);
+  if (!gltf) return null;
+  const root = gltf.scene;
+  let box = new THREE.Box3().setFromObject(root);
+  const size = new THREE.Vector3(); box.getSize(size);
+  const s = size.y > 0.0001 ? 1 / size.y : 1;
+  root.scale.setScalar(s);
+  box = new THREE.Box3().setFromObject(root);
+  const c = new THREE.Vector3(); box.getCenter(c);
+  root.position.set(-c.x, -box.min.y, -c.z);
+  root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+  const wrap = new THREE.Group(); wrap.add(root);
+  return wrap;
+}
+
+// 스테이지 지형 GLB 로드 — 월드 좌표(+Y up)가 이미 구워져 있어 정규화 없이 그대로 반환.
+// (Blender 생성물: engine3d terrainHeight 거시형태 + 디테일/버텍스컬러 + 바위)
+export async function loadTerrainModel(name: string): Promise<THREE.Group | null> {
+  if (typeof window === "undefined" || !name) return null;
+  const url = `/models/env/terrain/${encodeURIComponent(name)}.glb`;
+  if (!(await exists(url))) return null;
+  const gltfL = new GLTFLoader();
+  const gltf = await new Promise<GLTF>((res, rej) => gltfL.load(url, res, undefined, rej)).catch(() => null);
+  if (!gltf) return null;
+  const root = gltf.scene;
+  root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+  return root;
+}
+
+// 인스턴싱용 원본 지오메트리(정규화 X, GLB 원좌표). 잔디 카펫 등 대량 배치(InstancedMesh)용.
+export async function loadInstanceTemplate(name: string): Promise<{ geometry: THREE.BufferGeometry } | null> {
+  if (typeof window === "undefined" || !name) return null;
+  const url = `/models/env/${encodeURIComponent(name)}.glb`;
+  if (!(await exists(url))) return null;
+  const gltfL = new GLTFLoader();
+  const gltf = await new Promise<GLTF>((res, rej) => gltfL.load(url, res, undefined, rej)).catch(() => null);
+  if (!gltf) return null;
+  let geo: THREE.BufferGeometry | null = null;
+  gltf.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !geo) geo = (m.geometry as THREE.BufferGeometry).clone(); });
+  return geo ? { geometry: geo } : null;
+}
+
+// outline=true: 스타일라이즈드(버텍스컬러) 몬스터는 툰 외곽선 유지(절차적 적과 룩 일치).
+// outline=false(기본): 사실적 Mixamo 모델(고블린 등)은 외곽선 제외.
+export async function loadEnemyTemplate(id: string, outline = false): Promise<EnemyTemplate | null> {
+  if (typeof window === "undefined" || !id) return null;
+  const base = `/models/enemies/${encodeURIComponent(id)}`;
+  const fbxL = new FBXLoader();
+  const gltfL = new GLTFLoader();
+  const m = await loadSlot(fbxL, gltfL, base, "model");
+  if (!m) return null;
+  const clipOf = async (n: string) => (await loadSlot(fbxL, gltfL, base, n))?.animations?.[0] ?? null;
+  const [idle, run, attack] = await Promise.all([clipOf("idle"), clipOf("run"), clipOf("attack")]);
+
+  const inner = m.obj as THREE.Group;
+  let box = new THREE.Box3().setFromObject(inner);
+  const size = new THREE.Vector3(); box.getSize(size);
+  const s = size.y > 0.0001 ? 1 / size.y : 1;
+  inner.scale.setScalar(s);
+  box = new THREE.Box3().setFromObject(inner);
+  const c = new THREE.Vector3(); box.getCenter(c);
+  inner.position.set(-c.x, -box.min.y, -c.z);
+  inner.traverse((o) => {
+    const me = o as THREE.Mesh;
+    if (!me.isMesh) return;
+    me.castShadow = true; me.frustumCulled = false;
+    if (!outline) {
+      const mats = Array.isArray(me.material) ? me.material : [me.material];
+      for (const mt of mats) if (mt) (mt as THREE.Material).userData.outlineParameters = { visible: false };
+    }
+  });
+  const root = new THREE.Group(); root.add(inner);
+  return { root, clips: { idle: stripRootMotion(m.animations[0] ?? idle), run: stripRootMotion(run), attack: stripRootMotion(attack) } };
+}

@@ -40,3 +40,9 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 /data/
+
+# raw monster source assets (keep only game-used model/run/attack/idle .glb)
+# Meshy exports + Mixamo FBX are huge (some >100MB, rejected by GitHub) and redundant.
+public/models/enemies/**/Meshy_AI_*
+public/models/enemies/**/*.fbx
+public/models/enemies/**/*.fbm/
