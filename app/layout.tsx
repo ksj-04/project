@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -13,8 +14,12 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "서바이버 오브 미스",
-  description: "몰려오는 적을 처치하는 로그라이크 생존 액션 게임",
+  metadataBase: new URL(SITE_URL),
+  title: SITE_NAME,
+  description: SITE_DESCRIPTION,
+  alternates: {
+    types: { "application/rss+xml": "/rss.xml" },
+  },
   verification: {
     other: {
       "naver-site-verification": "4e7462b1396aa2ed29ebfc3f3abae939da4bab87",
