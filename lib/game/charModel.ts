@@ -4,7 +4,7 @@ import * as THREE from "three";
 
 export interface CharLook {
   skin: number; cloth: number; cloth2: number; accent: number; hair: number;
-  build: "muscle" | "mage" | "slim"; head: string; item: string; cape?: number; metal?: number;
+  build: "muscle" | "mage" | "slim"; head: string; item: string; offhand?: string; cape?: number; metal?: number;
   glove?: number; boot?: number; // 장갑/부츠 색 (없으면 피부/기본 어두운색)
 }
 export interface CharModel { group: THREE.Group; body: THREE.Group; armL: THREE.Group; armR: THREE.Group; legL: THREE.Group; legR: THREE.Group; }
