@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Game3D from "./_components/Game3D";
 import CharacterPreview from "./_components/CharacterPreview";
+import MenuScene from "./_components/MenuScene";
 import AuthScreen from "./_components/AuthScreen";
 import SiteFooter from "./_components/SiteFooter";
 import {
@@ -96,13 +97,13 @@ export default function Home() {
     <main className="relative flex min-h-[100dvh] w-full flex-col items-center overflow-y-auto bg-gradient-to-b from-[#0b1020] to-[#05070f] px-4 py-8 text-white">
       <div className={`pointer-events-none absolute inset-0 opacity-40 [background:radial-gradient(circle_at_50%_25%,rgba(56,189,248,0.22),transparent_60%)] ${screen === "menu" ? "hidden" : ""}`} />
 
-      {/* 상단 바 (메뉴 화면에선 아트에 포함되어 숨김) */}
-      <div className={`relative z-10 w-full max-w-5xl flex-wrap items-center justify-between gap-2 ${screen === "menu" ? "hidden" : "flex"}`}>
-        <h1 className={`text-2xl font-black sm:text-3xl ${screen === "menu" ? "invisible" : ""}`}><span className="text-sky-400">서바이버</span> 오브 미스</h1>
+      {/* 상단 바 */}
+      <div className="relative z-30 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2">
+        <h1 className={`text-2xl font-black sm:text-3xl [text-shadow:_0_2px_6px_rgba(0,0,0,0.9)] ${screen === "menu" ? "invisible" : ""}`}><span className="text-sky-400">팬</span>더스</h1>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full border-2 border-black/50 bg-amber-500/20 px-3 py-1.5 text-base font-black text-amber-300 ring-1 ring-amber-500/40">🪙 {save.gold}</span>
-          <span className="rounded-full border-2 border-black/50 bg-sky-500/20 px-3 py-1.5 text-base font-black text-sky-300 ring-1 ring-sky-500/40">🎟 {save.tickets}</span>
-          {save.selectorTickets > 0 && <span className="rounded-full border-2 border-black/50 bg-fuchsia-500/20 px-3 py-1.5 text-base font-black text-fuchsia-300 ring-1 ring-fuchsia-500/40">⭐ {save.selectorTickets}</span>}
+          <CurrencyChip icon={<CoinIcon />} value={save.gold} tone="text-amber-200" ring="ring-amber-500/50" />
+          <CurrencyChip icon={<GemIcon />} value={save.tickets} tone="text-sky-200" ring="ring-sky-500/50" />
+          {save.selectorTickets > 0 && <CurrencyChip icon={<StarIcon />} value={save.selectorTickets} tone="text-fuchsia-200" ring="ring-fuchsia-500/50" />}
           {user && (
             <span className={`rounded-full border-2 border-black/50 px-3 py-1.5 text-sm font-black ring-1 ${user.isAdmin ? "bg-rose-500/25 text-rose-200 ring-rose-500/50" : "bg-slate-700/40 text-slate-200 ring-white/15"}`}>
               {user.isAdmin ? "🛡 관리자" : `👤 ${user.displayName}`}
@@ -112,26 +113,22 @@ export default function Home() {
         </div>
       </div>
 
-      {/* 메인 메뉴 — 고퀄 아트(목업)를 비율 고정 스테이지로 그대로 보여주고, 그 위에 투명 클릭 영역만 얹는다 */}
+      {/* 메인 메뉴 — 생동감 있는 아트 배경 + 실제 메뉴 버튼 */}
       {screen === "menu" && (
-        <div className="fixed inset-0 z-20 flex items-center justify-center bg-black">
-          <div className="relative aspect-[1024/572] max-h-dvh w-full select-none" style={{ maxWidth: "calc(100dvh * 1024 / 572)" }}>
-            <img src="/menu-bg.png" alt="서바이버 오브 미스 — 로그라이크 생존" className="pointer-events-none absolute inset-0 h-full w-full" draggable={false} />
-
-            {/* 로그아웃 (아트의 로그아웃 버튼 위 클릭 영역) */}
-            <button onClick={handleLogout} aria-label="로그아웃"
-              className="absolute right-[0.8%] top-[2.3%] h-[5.5%] w-[6.6%] rounded-md transition-colors hover:bg-white/15" />
-
-            {/* 하단 메뉴 버튼 5개 (아트의 보석 버튼 위 클릭 영역) */}
-            <div className="absolute left-1/2 top-[70.5%] grid h-[18.5%] w-[65%] -translate-x-1/2 grid-cols-5 gap-[1.6%]">
-              <Hotspot onClick={() => { setRunKey((n) => n + 1); setScreen("game"); }} label="게임 시작" />
-              <Hotspot onClick={() => setScreen("select")} label="캐릭터 선택" />
-              <Hotspot onClick={() => setScreen("stages")} label="스테이지 선택" />
-              <Hotspot onClick={() => setScreen("gacha")} label="뽑기" />
-              <Hotspot onClick={() => { try { window.close(); } catch { /* ignore */ } }} label="게임 종료" />
+        <>
+          <MenuScene heroIcon={getCharacter(save.selected).icon} heroName={getCharacter(save.selected).name} stageIcon={stage.icon} stageName={stage.name} />
+          <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-3">
+            <div className="pointer-events-auto grid w-full max-w-2xl grid-cols-5 gap-2 sm:gap-3">
+              <MenuButton onClick={() => { setRunKey((n) => n + 1); setScreen("game"); }} img="/menu-btn/start.webp" label="게임 시작" glowColor="rgba(255,140,30,0.6)" />
+              <MenuButton onClick={() => setScreen("select")} img="/menu-btn/hero.webp" label="캐릭터 선택" glowColor="rgba(16,185,129,0.6)" />
+              <MenuButton onClick={() => setScreen("stages")} img="/menu-btn/stages.webp" label="스테이지 선택" glowColor="rgba(56,189,248,0.6)" />
+              <MenuButton onClick={() => setScreen("gacha")} img="/menu-btn/gacha.webp" label="뽑기" glowColor="rgba(192,38,211,0.6)" />
+              <MenuButton onClick={() => { try { window.close(); } catch { /* ignore */ } }} img="/menu-btn/exit.webp" label="게임 종료" glowColor="rgba(244,63,94,0.6)" />
             </div>
+            <p className="text-center text-[11px] font-bold text-slate-300/80 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">WASD 이동 · Space 점프 · 마우스 시점 · ESC 메뉴</p>
+            <SiteFooter variant="bar" />
           </div>
-        </div>
+        </>
       )}
 
       {/* 캐릭터 선택 */}
@@ -369,11 +366,55 @@ function PullBtn({ children, onClick, disabled, tone, textTone = "text-white" }:
     </button>
   );
 }
-function Hotspot({ onClick, label }: { onClick: () => void; label: string }) {
-  // 아트에 그려진 버튼 위에 얹는 투명 클릭 영역 — 호버 시 은은한 하이라이트만 준다.
+// 상단 바 재화 칩 — SVG 아이콘(코인/젬/별) + 천단위 콤마.
+function CurrencyChip({ icon, value, tone, ring }: { icon: React.ReactNode; value: number; tone: string; ring: string }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full border border-black/70 bg-gradient-to-b from-slate-800/95 to-slate-950/95 py-1 pl-1 pr-3 text-base font-black ring-1 ${ring} shadow-[inset_0_1px_0_rgba(255,255,255,0.15),0_2px_5px_rgba(0,0,0,0.55)]`}>
+      <span className="h-[22px] w-[22px] shrink-0 drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]">{icon}</span>
+      <span className={`${tone} [text-shadow:_0_1px_2px_rgba(0,0,0,0.85)]`}>{value.toLocaleString()}</span>
+    </span>
+  );
+}
+function CoinIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden>
+      <defs><radialGradient id="icCoin" cx="40%" cy="34%" r="72%"><stop offset="0" stopColor="#fff3c0" /><stop offset="55%" stopColor="#ffcf4d" /><stop offset="100%" stopColor="#c8871a" /></radialGradient></defs>
+      <circle cx="12" cy="12" r="10.5" fill="url(#icCoin)" stroke="#7a4e10" strokeWidth="1.3" />
+      <circle cx="12" cy="12" r="7.8" fill="none" stroke="#e8b54a" strokeWidth="1" />
+      <path d="M12 7 l1.45 3.25 3.55 .3 -2.7 2.35 .82 3.45 -3.12 -1.8 -3.12 1.8 .82 -3.45 -2.7 -2.35 3.55 -.3z" fill="#8a5a14" />
+    </svg>
+  );
+}
+function GemIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden>
+      <defs><linearGradient id="icGem" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#cdefff" /><stop offset="55%" stopColor="#38bdf8" /><stop offset="100%" stopColor="#0a6bb0" /></linearGradient></defs>
+      <polygon points="4.5,9 12,2.5 19.5,9 12,21.5" fill="url(#icGem)" stroke="#073a62" strokeWidth="1.1" strokeLinejoin="round" />
+      <polygon points="4.5,9 19.5,9 12,2.5" fill="#eaf7ff" opacity="0.45" />
+      <polygon points="4.5,9 12,21.5 12,9" fill="#ffffff" opacity="0.12" />
+      <line x1="12" y1="9" x2="12" y2="21.5" stroke="#073a62" strokeWidth="0.7" opacity="0.5" />
+    </svg>
+  );
+}
+function StarIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden>
+      <defs><radialGradient id="icStar" cx="50%" cy="38%" r="62%"><stop offset="0" stopColor="#fbe8ff" /><stop offset="55%" stopColor="#e879f9" /><stop offset="100%" stopColor="#a21caf" /></radialGradient></defs>
+      <path d="M12,2.5 L14.23,8.93 L21.04,9.06 L15.61,13.17 L17.59,19.69 L12,15.8 L6.42,19.69 L8.39,13.17 L2.96,9.06 L9.77,8.93 Z" fill="url(#icStar)" stroke="#f2c84b" strokeWidth="1.1" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+// 메뉴 버튼 — 18.png에서 추출·업스케일한 고퀄 보석 타일 이미지(라벨 포함). 호버 시 부양+글로우.
+function MenuButton({ img, label, onClick, glowColor }: { img: string; label: string; onClick: () => void; glowColor: string }) {
   return (
     <button onClick={onClick} aria-label={label}
-      className="h-full w-full rounded-2xl ring-inset transition-all hover:bg-white/10 hover:ring-2 hover:ring-white/40 active:scale-95" />
+      className="group relative block w-full transition-transform duration-200 hover:-translate-y-1.5 active:translate-y-0 active:scale-95">
+      {/* 색상 글로우(항상 은은, 호버 시 강조) */}
+      <span className="pointer-events-none absolute inset-[9%] rounded-2xl opacity-45 blur-md transition-opacity duration-200 group-hover:opacity-100" style={{ boxShadow: `0 0 22px ${glowColor}` }} />
+      <img src={img} alt={label} draggable={false}
+        className="relative block h-auto w-full select-none drop-shadow-[0_4px_5px_rgba(0,0,0,0.55)] transition duration-200 group-hover:brightness-110" />
+    </button>
   );
 }
 function StatBar({ icon, label, value, pct, color }: { icon: string; label: string; value: number | string; pct: number; color: string }) {

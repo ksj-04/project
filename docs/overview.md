@@ -29,7 +29,7 @@
 | `app/page.tsx` | 메인 UI: 인증게이트→메뉴→선택/스테이지/가챠→게임. |
 | `app/_components/Game3D.tsx` | 게임 캔버스 + HUD(React) + Engine3D 생성. |
 | `app/_components/CharacterPreview.tsx` | 선택화면 3D 프리뷰(모델 로드). |
-| `app/_components/MenuBackground.tsx` | (미사용) 메뉴 배경용 demo 엔진. 현재 메인 메뉴는 정적 고퀄 아트(`public/menu-bg.png`)를 비율고정 스테이지로 띄우고 그 위 투명 핫스팟(버튼·로그아웃)으로 동작. |
+| `app/_components/MenuScene.tsx` | 메인 메뉴 배경: 정적 아트 `public/menu-bg.png`(원본 18.png을 **sharp로 FHD 1920×1080 + 언샤프 마스크·대비**, 상단바/버튼 영역만 어둡게 — `scratchpad/mkbg.mjs` 참고. "팬더스" 로고·부제는 이미지에 포함돼 선명)를 **16:9 비율 고정 스테이지**(화면 덮도록 `max()`+`shrink-0`, 부모 overflow-hidden 클립 → 레터박스 없음)로 띄움. 유일한 오버레이는 **동적 배지**(선택 캐릭터/스테이지 props, cqw 스케일, 베이크 배지를 덮음). 생동감: 패럴럭스 드리프트·숨쉬기 줌·불티 canvas·안개·글로우·룬 맥동. 상단바는 `page.tsx`. **메뉴 버튼 5개**는 18.png에서 추출·업스케일·샤프닝한 고퀄 보석 타일 WebP(`public/menu-btn/*.webp`, 각 ~12KB, 라벨 포함)를 `<img>`로 — `MenuButton`은 호버 부양+색상 글로우만. 생성: `scratchpad/mkbtns.mjs`(좌표 left=260/360/460/560/660 top=402 w=h=104, 간격 100px). |
 
 ## 에셋 폴더
 - `public/models/<charId>/` — 캐릭터: `model.glb` + `idle/run/attack/jump/death.glb`.

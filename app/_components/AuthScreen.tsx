@@ -1,100 +1,141 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { login, register, type SessionUser } from "@/lib/game/auth3d";
-import SiteFooter from "./SiteFooter";
 
+// login-ice.webp(아이스 패널 아트, 입력칸 안내문구는 아트에서 제거된 깨끗한 버전) 위에
+// "완전 투명"한 컨트롤만 1:1로 얹는다. 포커스/클릭 시 어떤 블록·글래스·덧칠도 만들지 않는다.
+// 아이디/비번은 로그인·가입 공통이라 모드 전환이 없다:
+//   · 큰 "로그인" 버튼 & 상단 "로그인" 탭 → 로그인
+//   · 상단 "회원가입" 탭 → 그 자리에서 바로 가입
+// 마우스 패럴랙스 없음(정지). 배경은 눈/오로라/룬 글로우 등 은은한 대기 효과만.
 export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => void }) {
-  const [mode, setMode] = useState<"login" | "signup">("login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const doAuth = (kind: "login" | "register") => {
     if (busy) return;
-    setBusy(true);
-    setError("");
-    const res = mode === "login"
-      ? login(username, password)
-      : register(username, password, displayName);
+    setBusy(true); setError("");
+    const res = kind === "login" ? login(username, password) : register(username, password);
     setBusy(false);
-    if (res.ok) onAuth(res.user);
-    else setError(res.error);
+    if (res.ok) onAuth(res.user); else setError(res.error);
   };
+  const onSubmit = (e: React.FormEvent) => { e.preventDefault(); doAuth("login"); };
 
-  const swap = (m: "login" | "signup") => { setMode(m); setError(""); };
+  // 눈(2중 레이어) + 상승 아이스 모트 — 마우스와 무관한 대기 효과
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    let raf = 0, w = 0, h = 0;
+    const DPR = Math.min(window.devicePixelRatio || 1, 2);
+    const resize = () => { w = canvas.clientWidth; h = canvas.clientHeight; canvas.width = Math.round(w * DPR); canvas.height = Math.round(h * DPR); ctx.setTransform(DPR, 0, 0, DPR, 0, 0); };
+    resize();
+    window.addEventListener("resize", resize);
+    const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+    type S = { x: number; y: number; r: number; vy: number; vx: number; sway: number; ph: number; a: number };
+    const spawnSnow = (far: boolean, top = false): S => ({
+      x: rnd(0, w), y: top ? rnd(-20, -2) : rnd(0, h),
+      r: far ? rnd(0.6, 1.6) : rnd(1.6, 3.2),
+      vy: far ? rnd(10, 26) : rnd(28, 58), vx: rnd(-8, 8),
+      sway: rnd(8, 26), ph: rnd(0, 6.28), a: far ? rnd(0.2, 0.5) : rnd(0.45, 0.9),
+    });
+    const spawnMote = (): S => ({ x: rnd(0, w), y: rnd(0, h), r: rnd(0.6, 1.8), vy: -rnd(6, 20), vx: rnd(-6, 6), sway: rnd(6, 18), ph: rnd(0, 6.28), a: rnd(0.15, 0.55) });
+    const far: S[] = Array.from({ length: 70 }, () => spawnSnow(true));
+    const near: S[] = Array.from({ length: 55 }, () => spawnSnow(false));
+    const motes: S[] = Array.from({ length: 22 }, spawnMote);
+    let last = performance.now();
+    const draw = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      ctx.clearRect(0, 0, w, h);
+      for (const arr of [far, near]) for (const f of arr) {
+        f.ph += dt; f.y += f.vy * dt; f.x += (f.vx + Math.sin(f.ph) * f.sway) * dt;
+        if (f.y > h + 6) Object.assign(f, spawnSnow(arr === far, true));
+        if (f.x < -6) f.x = w + 6; else if (f.x > w + 6) f.x = -6;
+        ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(226,244,255,${f.a})`; ctx.shadowColor = "rgba(180,225,255,0.8)"; ctx.shadowBlur = f.r * 2; ctx.fill();
+      }
+      for (const m of motes) {
+        m.ph += dt; m.y += m.vy * dt; m.x += (m.vx + Math.sin(m.ph) * m.sway) * dt;
+        const tw = 0.55 + 0.45 * Math.sin(m.ph * 2.3);
+        if (m.y < -6) Object.assign(m, spawnMote(), { y: h + 6 });
+        if (m.x < -6) m.x = w + 6; else if (m.x > w + 6) m.x = -6;
+        ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(150,230,255,${m.a * tw})`; ctx.shadowColor = "rgba(90,200,255,0.9)"; ctx.shadowBlur = m.r * 4; ctx.fill();
+      }
+      ctx.shadowBlur = 0; raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => { window.removeEventListener("resize", resize); cancelAnimationFrame(raf); };
+  }, []);
+
+  // login-ice.webp 기준 요소 위치(%) — 아트 좌표에 1:1
+  const TAB_L = { left: "33.9%", top: "42.6%", width: "15.6%", height: "7%" };
+  const TAB_R = { left: "50.2%", top: "42.6%", width: "12.9%", height: "7%" };
+  const FLD_ID = { left: "38%", top: "56.6%", width: "23.6%", height: "5.6%" };
+  const FLD_PW = { left: "38%", top: "68.2%", width: "23.6%", height: "5.6%" };
+  const BTN = { left: "36.1%", top: "76.6%", width: "26.9%", height: "7.4%" };
+  // 완전 투명 입력(배경·링·포커스 테두리 없음). 안내문구는 아트에서 지웠으므로 자체 placeholder 사용.
+  const inputCls = "absolute bg-transparent px-[1.1cqw] text-[1.55cqw] font-bold leading-none text-cyan-50 caret-cyan-300 outline-none [text-shadow:0_1px_2px_rgba(0,8,16,0.85)] placeholder:font-normal placeholder:text-slate-400/80 placeholder:[text-shadow:none]";
 
   return (
-    <main className="relative flex min-h-[100dvh] w-full items-center justify-center overflow-hidden bg-gradient-to-b from-[#0b1020] to-[#05070f] px-4 py-8 text-white">
-      <div className="pointer-events-none absolute inset-0 opacity-40 [background:radial-gradient(circle_at_50%_25%,rgba(56,189,248,0.22),transparent_60%)]" />
+    <main className="relative flex min-h-[100dvh] w-full items-center justify-center overflow-hidden bg-[#070a12] text-white">
+      <style>{`
+        @keyframes auth-aurora { 0%{transform:translateX(-6%) skewX(-6deg);opacity:.4} 50%{transform:translateX(6%) skewX(6deg);opacity:.65} 100%{transform:translateX(-6%) skewX(-6deg);opacity:.4} }
+        @keyframes auth-aurora2 { 0%{transform:translateX(5%);opacity:.28} 50%{transform:translateX(-5%);opacity:.5} 100%{transform:translateX(5%);opacity:.28} }
+        @keyframes auth-glow { 0%,100%{opacity:.3;transform:scale(.94)} 50%{opacity:.7;transform:scale(1.06)} }
+        @keyframes auth-flame { 0%,100%{opacity:.45;transform:scale(1)} 50%{opacity:.85;transform:scale(1.1)} }
+        @keyframes auth-gem { 0%,100%{opacity:.4} 50%{opacity:.9} }
+      `}</style>
 
-      <div className="relative z-10 w-full max-w-sm">
-        {/* 타이틀 */}
-        <div className="mb-6 select-none text-center">
-          <h1
-            className="text-5xl font-black leading-none tracking-tight sm:text-6xl"
-            style={{ backgroundImage: "linear-gradient(180deg,#ffe25a 0%,#ff8c1a 45%,#ff3b1a 78%,#c81414 100%)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent", WebkitTextStroke: "3px #2a0a00", filter: "drop-shadow(0 3px 0 rgba(0,0,0,0.6)) drop-shadow(0 0 18px rgba(255,120,20,0.55))" }}
-          >
-            서바이버 오브 미스
-          </h1>
-          <div className="mt-2 text-xs font-black tracking-[0.35em] text-amber-200/90 [text-shadow:_0_2px_4px_rgba(0,0,0,0.8)]">ROGUELIKE SURVIVAL</div>
-        </div>
+      {/* 비율 고정 스테이지(정지) = 아이스 패널 아트 + 은은한 대기 효과 */}
+      <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
+        <div className="relative aspect-[1024/572] shrink-0 [container-type:size]" style={{ width: "min(100vw, calc(100dvh * 1024 / 572))" }}>
+          <img src="/login-ice.webp" alt="팬더스 — 로그라이크 생존" className="h-full w-full select-none" draggable={false} />
 
-        <div className="rounded-3xl border-2 border-black/60 bg-slate-900/80 p-6 shadow-[0_6px_0_rgba(0,0,0,0.5)] backdrop-blur">
-          {/* 탭 */}
-          <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-black/40 p-1">
-            <button onClick={() => swap("login")}
-              className={`rounded-lg py-2 text-sm font-black transition-all ${mode === "login" ? "bg-sky-500 text-white" : "text-slate-400 hover:text-white"}`}>로그인</button>
-            <button onClick={() => swap("signup")}
-              className={`rounded-lg py-2 text-sm font-black transition-all ${mode === "signup" ? "bg-emerald-500 text-black" : "text-slate-400 hover:text-white"}`}>회원가입</button>
+          {/* 오로라 셰이머(하늘 영역) */}
+          <div className="pointer-events-none absolute inset-x-[-10%] top-0 h-[48%] overflow-hidden">
+            <div className="absolute inset-0 blur-3xl mix-blend-screen" style={{ background: "linear-gradient(100deg, transparent 12%, rgba(56,220,200,0.3) 36%, rgba(130,110,255,0.26) 56%, rgba(80,200,255,0.26) 72%, transparent 92%)", animation: "auth-aurora 13s ease-in-out infinite" }} />
+            <div className="absolute inset-0 blur-2xl mix-blend-screen" style={{ background: "linear-gradient(80deg, transparent 22%, rgba(120,255,220,0.18) 48%, rgba(150,120,255,0.18) 66%, transparent 88%)", animation: "auth-aurora2 17s ease-in-out infinite" }} />
           </div>
 
-          <form onSubmit={submit} className="flex flex-col gap-3">
-            <Field label="아이디" value={username} onChange={setUsername} placeholder="3~16자" autoFocus />
-            {mode === "signup" && (
-              <Field label="닉네임 (선택)" value={displayName} onChange={setDisplayName} placeholder="게임에 표시될 이름" />
-            )}
-            <Field label="비밀번호" type="password" value={password} onChange={setPassword} placeholder="4자 이상" />
+          {/* 룬 오벨리스크 글로우(좌/우, 은은한 호흡) */}
+          <div className="pointer-events-none absolute mix-blend-screen" style={{ left: "7%", top: "30%", width: "12%", height: "34%", background: "radial-gradient(closest-side, rgba(70,200,255,0.45), transparent 70%)", animation: "auth-glow 5.5s ease-in-out infinite", filter: "blur(5px)" }} />
+          <div className="pointer-events-none absolute mix-blend-screen" style={{ left: "81%", top: "32%", width: "12%", height: "34%", background: "radial-gradient(closest-side, rgba(70,200,255,0.4), transparent 70%)", animation: "auth-glow 6.3s ease-in-out infinite 0.8s", filter: "blur(5px)" }} />
 
-            {error && <p className="rounded-lg bg-rose-500/15 px-3 py-2 text-center text-xs font-bold text-rose-300 ring-1 ring-rose-500/40">{error}</p>}
+          {/* 중앙 보석 반짝임 */}
+          <div className="pointer-events-none absolute mix-blend-screen" style={{ left: "46.5%", top: "37%", width: "7%", height: "9%", background: "radial-gradient(closest-side, rgba(120,225,255,0.7), transparent 70%)", animation: "auth-gem 4s ease-in-out infinite" }} />
 
-            <button type="submit" disabled={busy}
-              className={`mt-1 w-full rounded-xl border-2 border-black/50 py-3 text-base font-black shadow-[0_4px_0_rgba(0,0,0,0.5)] transition-all hover:brightness-110 active:translate-y-0.5 disabled:opacity-50 ${mode === "login" ? "bg-gradient-to-b from-sky-400 to-sky-600 text-white" : "bg-gradient-to-b from-emerald-400 to-emerald-600 text-black"}`}>
-              {mode === "login" ? "로그인" : "회원가입하고 시작"}
-            </button>
+          <form onSubmit={onSubmit}>
+            {/* 상단 탭: 로그인=로그인 실행, 회원가입=그 자리에서 가입 (덧칠 없음, 완전 투명) */}
+            <button type="button" onClick={() => doAuth("login")} disabled={busy} aria-label="로그인" className="absolute cursor-pointer rounded-lg" style={TAB_L} />
+            <button type="button" onClick={() => doAuth("register")} disabled={busy} aria-label="회원가입" className="absolute cursor-pointer rounded-lg" style={TAB_R} />
+
+            <input className={inputCls} style={FLD_ID} value={username} autoFocus onChange={(e) => setUsername(e.target.value)} placeholder="3~16자" aria-label="아이디" />
+            <input className={inputCls} style={FLD_PW} type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="4자 이상" aria-label="비밀번호" />
+
+            {/* 버튼 불꽃 글로우(은은) */}
+            <div className="pointer-events-none absolute mix-blend-screen" style={{ left: "32%", top: "73%", width: "36%", height: "14%", background: "radial-gradient(closest-side, rgba(56,200,255,0.4), transparent 72%)", animation: "auth-flame 3s ease-in-out infinite" }} />
+
+            {/* 큰 로그인 버튼(아트 그대로, 투명 클릭) */}
+            <button type="submit" disabled={busy} aria-label="로그인" className="absolute cursor-pointer rounded-xl" style={BTN} />
           </form>
-
-          <p className="mt-4 text-center text-[11px] leading-5 text-slate-500">
-            🛡 <span className="font-bold text-slate-400">관리자 모드</span> — 아이디 <span className="font-black text-amber-300">1234</span> · 비밀번호 <span className="font-black text-amber-300">1234</span><br />
-            로 로그인하면 모든 캐릭터·스테이지가 해금되고 재화가 무제한입니다.
-          </p>
         </div>
-        <p className="mt-4 text-center text-[11px] font-bold text-slate-600">계정은 이 브라우저에만 저장됩니다.</p>
       </div>
-      <div className="absolute inset-x-0 bottom-3 flex justify-center px-4">
-        <SiteFooter />
-      </div>
-    </main>
-  );
-}
 
-function Field({ label, value, onChange, type = "text", placeholder, autoFocus }: {
-  label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string; autoFocus?: boolean;
-}) {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-[11px] font-black text-slate-300">{label}</span>
-      <input
-        type={type}
-        value={value}
-        autoFocus={autoFocus}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="rounded-xl border-2 border-black/50 bg-slate-950/80 px-3 py-2.5 text-sm font-bold text-white outline-none ring-1 ring-white/10 transition-all placeholder:text-slate-600 focus:ring-2 focus:ring-sky-400"
-      />
-    </label>
+      {/* 눈 + 상승 모트 */}
+      <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-10 h-full w-full" />
+
+      {/* 에러 토스트 */}
+      {error && (
+        <div className="absolute left-1/2 top-6 z-20 -translate-x-1/2 rounded-xl border border-rose-500/50 bg-rose-950/90 px-4 py-2 text-center text-sm font-black text-rose-200 shadow-lg backdrop-blur">
+          {error}
+        </div>
+      )}
+    </main>
   );
 }
