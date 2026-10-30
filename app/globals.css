@@ -52,3 +52,11 @@ body {
   50% { box-shadow: 0 0 34px var(--glow, rgba(251, 191, 36, 0.8)); }
 }
 .animate-glow { animation: glow-pulse 1.6s ease-in-out infinite; }
+
+/* HUD 프레임 색상 글로우(색 무관, 투명도·크기만 맥동) */
+@keyframes hud-glow {
+  0%, 100% { opacity: 0.5;  transform: translate(-50%, -50%) scale(0.95); }
+  50%      { opacity: 0.95; transform: translate(-50%, -50%) scale(1.08); }
+}
+.hudGlow { animation: hud-glow 3.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .hudGlow { animation: none; } }
