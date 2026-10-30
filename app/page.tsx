@@ -6,6 +6,7 @@ import CharacterPreview from "./_components/CharacterPreview";
 import MenuScene from "./_components/MenuScene";
 import GachaScene from "./_components/GachaScene";
 import { FrameStat, FramePlate, FrameButton, FrameBadge } from "./_components/hudFrames";
+import SummonReveal from "./_components/SummonReveal";
 import AuthScreen from "./_components/AuthScreen";
 import SiteFooter from "./_components/SiteFooter";
 import {
@@ -285,39 +286,14 @@ export default function Home() {
         />
       )}
 
-      {/* 뽑기 결과 모달 */}
+      {/* 뽑기 소환 연출(마법진·포털·화염·카드 공개) */}
       {pullResults && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md" onClick={() => { setPullResults(null); setPullMilestones([]); }}>
-          <div className="w-full max-w-lg rounded-3xl border border-white/10 bg-slate-950/95 p-6 text-center shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <h3 className="mb-4 text-2xl font-black text-white">✨ 뽑기 결과 ✨</h3>
-            <div className={`grid gap-2 ${pullResults.length > 1 ? "grid-cols-5" : "grid-cols-1 justify-items-center"}`}>
-              {pullResults.map((r, i) => {
-                const c = getCharacter(r.id);
-                const cg = GRADE[c.grade];
-                return (
-                  <div key={i} className={`flex flex-col items-center gap-1 rounded-xl border-2 border-black/50 bg-slate-900/80 p-2 ring-2 ${cg.ring} ${cg.glow}`}
-                    style={{ animation: `pop 0.3s ease-out both`, animationDelay: `${i * 0.05}s` }}>
-                    <span className={`flex h-12 w-12 items-center justify-center rounded-xl text-2xl ${c.grade === "mythic" || c.grade === "legendary" ? "animate-pulse" : ""}`}
-                      style={{ backgroundImage: `radial-gradient(circle at 34% 26%, rgba(255,255,255,0.5), rgba(255,255,255,0) 55%), ${cg.plate}`, boxShadow: "inset 0 2px 3px rgba(255,255,255,0.4), inset 0 -4px 7px rgba(0,0,0,0.45)" }}>
-                      <span style={{ fontFamily: "'Segoe UI Emoji','Noto Color Emoji','Apple Color Emoji',sans-serif" }}>{c.icon}</span>
-                    </span>
-                    <span className={`text-[9px] font-black ${cg.text}`}>{cg.label}</span>
-                    <span className="text-[9px] font-bold text-white leading-tight">{c.name}</span>
-                    {r.isNew ? <span className="rounded bg-emerald-500 px-1 text-[8px] font-black text-black">NEW!</span>
-                      : <span className="text-[8px] text-slate-400">+1 사본</span>}
-                  </div>
-                );
-              })}
-            </div>
-            {pullMilestones.length > 0 && (
-              <div className="mt-4 rounded-xl bg-fuchsia-600/30 p-2 text-sm font-black text-fuchsia-200 ring-1 ring-fuchsia-500/50">
-                ⭐ 누적 보상 달성! 지정 선택권 +{pullMilestones.length}
-              </div>
-            )}
-            <button onClick={() => { setPullResults(null); setPullMilestones([]); }} className="mt-5 rounded-full bg-gradient-to-r from-sky-500 to-cyan-400 px-8 py-2.5 text-base font-black text-white hover:brightness-110">확인</button>
-          </div>
-          <style>{`@keyframes pop{0%{transform:scale(0.4);opacity:0}100%{transform:scale(1);opacity:1}}`}</style>
-        </div>
+        <SummonReveal
+          results={pullResults}
+          getChar={getCharacter}
+          milestonesHit={pullMilestones}
+          onClose={() => { setPullResults(null); setPullMilestones([]); }}
+        />
       )}
 
       {screen !== "menu" && screen !== "gacha" && <SiteFooter className="mt-auto pt-10" />}
