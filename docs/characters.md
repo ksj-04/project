@@ -30,7 +30,7 @@
 | skiskel | **군인**(해골→군인 교체) | ✅ 소총병 | Rifle Idle/Crouched Walk/Firing. 총 위치 보정 완료 |
 | herb | 약초꾼 | ✅ | Idle/Walking/Punching |
 | archer | 견습 궁수 | ✅ | Unarmed Idle/Catwalk/Draw Arrow |
-| 나머지(spirit/miner/assassin/frost/paladin/plague/pyro/brawler/mechanic/chrono/onepunch/bloodmage/void/rift) | — | ❌ 도형 | 모델 미추가 → 추후 |
+| 나머지(frost/pyro/mechanic/chrono/onepunch/bloodmage/rift) | — | ❌ 도형 | 모델 미추가 → 추후 |
 
 ## 캐릭터 추가 방법 (요약 — 상세 [asset-pipeline.md](asset-pipeline.md))
 1. Mixamo에서 캐릭터 + idle/run/attack(+jump) 받기(걷기류 In Place).
@@ -39,6 +39,7 @@
 4. 끝 — 코드 수정 없이 자동 적용(폴백 포함).
 
 ## 진행 로그
+- 캐릭터 선택 10종으로 축소: 유지=knight/skiskel/archer/frost/pyro/mechanic/chrono/onepunch/bloodmage/rift. 삭제=herb/spirit/miner/assassin/paladin/plague/brawler/void (content3d.ts `CHARACTERS`에서만 제거). engine3d.ts의 해당 ability switch 코드는 참조 안 돼 무해하게 남김, 보스 spirit("정령의 신")은 적이라 유지.
 - charModel.ts 도형 전면 개선(캡슐/디테일) 완료.
 - 실제 모델: knight·skiskel(군인)·herb·archer 적용.
 - 루트모션 제거·정지 Idle·공격 우선순위 적용(이동 중 공격 보임, 안 튐).

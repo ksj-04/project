@@ -27,7 +27,7 @@ export const GRADE_META: Record<Grade, GradeMeta> = {
 };
 
 export const CHARACTERS: CharacterData[] = [
-  // ───────── 일반 (6) ─────────
+  // ───────── 일반 (3) ─────────
   { id: "knight", name: "수습 기사", icon: "🛡️", desc: "방어력 최대의 입문 탱커", grade: "common", color: 0x9fb3c8,
     startWeapon: "melee", stats: { maxHp: 170, moveSpeed: 7.2, damageMult: 1.05, fireRateMult: 1 },
     abilityName: "수호 강타", ability: "knight" },
@@ -37,35 +37,14 @@ export const CHARACTERS: CharacterData[] = [
   { id: "archer", name: "견습 궁수", icon: "🏹", desc: "사거리·연사 특화", grade: "common", color: 0x8fc46a,
     startWeapon: "spread", stats: { maxHp: 90, moveSpeed: 8.4, damageMult: 1, fireRateMult: 1.3 },
     abilityName: "연속 사격", ability: "archer" },
-  { id: "herb", name: "약초꾼", icon: "🌿", desc: "회복·수집 특화", grade: "common", color: 0x6fae55,
-    startWeapon: "bolt", stats: { maxHp: 110, moveSpeed: 7.6, damageMult: 1, fireRateMult: 1.05 },
-    abilityName: "약초 치유", ability: "herb" },
-  { id: "spirit", name: "정령술사", icon: "🔮", desc: "회전 정령 방어·지원", grade: "common", color: 0x7fd0ff,
-    startWeapon: "orbit", stats: { maxHp: 95, moveSpeed: 7.8, damageMult: 1.05, fireRateMult: 1 },
-    abilityName: "수호 정령", ability: "spirit" },
-  { id: "miner", name: "광부", icon: "⛏️", desc: "경험치·골드 획득 특화", grade: "common", color: 0xc79a53,
-    startWeapon: "bolt", stats: { maxHp: 100, moveSpeed: 8, damageMult: 1, fireRateMult: 1.05 },
-    abilityName: "노다지", ability: "miner" },
 
-  // ───────── 에픽 (6) ─────────
-  { id: "assassin", name: "그림자 암살자", icon: "🥷", desc: "치명타·회피 특화", grade: "epic", color: 0x2b2d3a,
-    startWeapon: "bolt", stats: { maxHp: 82, moveSpeed: 10.5, damageMult: 1.3, fireRateMult: 1.25 },
-    abilityName: "그림자 베기", ability: "assassin" },
+  // ───────── 에픽 (2) ─────────
   { id: "frost", name: "빙설의 소환사", icon: "❄️", desc: "빙결·광역 제어", grade: "epic", color: 0x8fd4ff,
     startWeapon: "orbit", stats: { maxHp: 88, moveSpeed: 8, damageMult: 1.2, fireRateMult: 1.05 },
     abilityName: "빙결 연쇄", ability: "frost" },
-  { id: "paladin", name: "성기사", icon: "✨", desc: "보호막·신성 폭발", grade: "epic", color: 0xffe6a3,
-    startWeapon: "melee", stats: { maxHp: 150, moveSpeed: 7.4, damageMult: 1.15, fireRateMult: 0.95 },
-    abilityName: "신성 보호막", ability: "paladin" },
-  { id: "plague", name: "역병 의사", icon: "🧪", desc: "독 장판·전염", grade: "epic", color: 0x7bb661,
-    startWeapon: "laser", stats: { maxHp: 95, moveSpeed: 8, damageMult: 1.2, fireRateMult: 1.05 },
-    abilityName: "역병 전염", ability: "plague" },
   { id: "pyro", name: "화염술사", icon: "🔥", desc: "메테오·화염진", grade: "epic", color: 0xff7a2a,
     startWeapon: "flame", stats: { maxHp: 92, moveSpeed: 8, damageMult: 1.25, fireRateMult: 1.05 },
     abilityName: "작열 강림", ability: "pyro" },
-  { id: "brawler", name: "격투가", icon: "🥊", desc: "저체력일수록 폭발적", grade: "epic", color: 0xe0773a,
-    startWeapon: "melee", stats: { maxHp: 120, moveSpeed: 8.6, damageMult: 1.15, fireRateMult: 1.1 },
-    abilityName: "배수진", ability: "brawler" },
 
   // ───────── 레전드 (4) ─────────
   { id: "mechanic", name: "기계공학자", icon: "🤖", desc: "자율 전투 포탑 2기", grade: "legendary", color: 0x8a94a0,
@@ -81,10 +60,7 @@ export const CHARACTERS: CharacterData[] = [
     startWeapon: "orbit", stats: { maxHp: 110, moveSpeed: 8.4, damageMult: 1.25, fireRateMult: 1.1 },
     abilityName: "피의 각인", ability: "bloodmage" },
 
-  // ───────── 신화 (2) ─────────
-  { id: "void", name: "종말의 현신", icon: "🕳️", desc: "차원 균열·블랙홀", grade: "mythic", color: 0x9b6bff,
-    startWeapon: "laser", stats: { maxHp: 130, moveSpeed: 8.4, damageMult: 1.4, fireRateMult: 1.15 },
-    abilityName: "블랙홀", ability: "void" },
+  // ───────── 신화 (1) ─────────
   { id: "rift", name: "차원파쇄자 : 아포칼립스", icon: "🗡️", desc: "시공간 균열을 쌓아 한 번에 파쇄하고, 차원 붕괴로 전장을 소멸시키는 멸망의 기사", grade: "mythic", color: 0xb06bff,
     startWeapon: "melee", stats: { maxHp: 150, moveSpeed: 8.6, damageMult: 1.45, fireRateMult: 1.1 },
     abilityName: "시공간 균열 / 차원 붕괴", ability: "rift" },

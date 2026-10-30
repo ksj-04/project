@@ -2,17 +2,16 @@
 
 import { useEffect, useState } from "react";
 import Game3D from "./_components/Game3D";
-import CharacterPreview from "./_components/CharacterPreview";
 import MenuScene from "./_components/MenuScene";
 import GachaScene from "./_components/GachaScene";
+import CharacterSelectScene from "./_components/CharacterSelectScene";
 import { FrameStat, FramePlate, FrameButton, FrameBadge } from "./_components/hudFrames";
 import SummonReveal from "./_components/SummonReveal";
 import AuthScreen from "./_components/AuthScreen";
 import SiteFooter from "./_components/SiteFooter";
 import {
-  CHARACTERS, STAGES, STARTER_ID, GRADE_META, getCharacter, buildEngineOptions,
+  STAGES, STARTER_ID, getCharacter, buildEngineOptions,
   PULL_COST_SINGLE, PULL_COST_TEN, PULL_MILESTONES,
-  CHAR_MAX_LEVEL, upgradeCopyCost, upgradeGoldCost,
   type Grade, type StageData,
 } from "@/lib/game/content3d";
 import {
@@ -132,105 +131,18 @@ export default function Home() {
         </>
       )}
 
-      {/* 캐릭터 선택 */}
-      {screen === "select" && (() => {
-        const pc = getCharacter(preview);
-        const owned = save.owned.includes(pc.id);
-        const isSel = save.selected === pc.id;
-        const g = GRADE[pc.grade];
-        const copies = save.copies[pc.id] ?? 0;
-        const need = GRADE_META[pc.grade].copiesToUnlock;
-        const lv = save.charLevel[pc.id] ?? 1;
-        const maxed = lv >= CHAR_MAX_LEVEL;
-        const upCopies = upgradeCopyCost(pc.grade, lv);
-        const upGold = upgradeGoldCost(pc.grade, lv);
-        const canUpgrade = owned && !maxed && copies >= upCopies && save.gold >= upGold;
-        return (
-          <div className="relative z-10 mt-6 w-full max-w-5xl">
-            <h2 className="mb-4 text-center text-3xl font-black tracking-wide">캐릭터 선택</h2>
-            <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
-              <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6">
-                {CHARACTERS.map((c) => {
-                  const u = save.owned.includes(c.id);
-                  const sel = preview === c.id;
-                  const cg = GRADE[c.grade];
-                  return (
-                    <button key={c.id} onClick={() => setPreview(c.id)}
-                      className={`relative flex aspect-square flex-col items-center justify-center gap-1 rounded-xl border-2 bg-slate-900/80 p-1 ring-2 transition-all hover:-translate-y-0.5 ${sel ? "border-emerald-300 ring-emerald-400" : `border-black/50 ${cg.ring}`}`}>
-                      {save.selected === c.id && <span className="absolute right-1 top-1 z-10 text-[10px]">✅</span>}
-                      <span className={`flex h-11 w-11 items-center justify-center rounded-xl text-2xl sm:h-12 sm:w-12 sm:text-3xl ${!u ? "opacity-60 grayscale" : ""}`}
-                        style={{ backgroundImage: `radial-gradient(circle at 34% 26%, rgba(255,255,255,0.5), rgba(255,255,255,0) 55%), ${cg.plate}`, boxShadow: "inset 0 2px 3px rgba(255,255,255,0.4), inset 0 -4px 7px rgba(0,0,0,0.45), 0 4px 7px rgba(0,0,0,0.5)" }}>
-                        <span className="drop-shadow-[0_2px_2px_rgba(0,0,0,0.5)]" style={{ fontFamily: "'Segoe UI Emoji','Noto Color Emoji','Apple Color Emoji',sans-serif" }}>{c.icon}</span>
-                      </span>
-                      <span className="text-center text-[9px] font-black leading-tight text-white">{c.name}</span>
-                      {!u && <span className="absolute bottom-1 right-1 text-xs">🔒</span>}
-                    </button>
-                  );
-                })}
-              </div>
-              {/* 상세 패널 */}
-              <div className="rounded-2xl border-2 border-black/60 bg-slate-900/85 p-4 shadow-[0_4px_0_rgba(0,0,0,0.5)]">
-                <div className="flex items-center justify-between">
-                  <span className={`rounded-md px-2 py-0.5 text-[10px] font-black ${g.text} ring-1 ${g.ring}`}>{g.label}</span>
-                  {owned ? <span className="text-xs font-black text-emerald-300">Lv.{lv}/{CHAR_MAX_LEVEL}{isSel ? " · 사용 중" : ""}</span> : <span className="text-xs font-black text-slate-400">미보유</span>}
-                </div>
-                <div className="mt-2 flex flex-col items-center">
-                  <div className={`relative h-48 w-full overflow-hidden rounded-2xl ring-2 ring-white/15 ${g.glow}`}
-                    style={{ background: "radial-gradient(circle at 50% 30%, rgba(60,70,100,0.5), rgba(5,7,15,0.92))", boxShadow: "inset 0 2px 6px rgba(255,255,255,0.12), inset 0 -10px 24px rgba(0,0,0,0.6)" }}>
-                    <CharacterPreview ability={pc.ability} color={pc.color} className="absolute inset-0 h-full w-full" />
-                    <span className="absolute left-2 top-2 rounded-lg bg-black/45 px-1.5 py-0.5 text-xl ring-1 ring-white/15" style={{ fontFamily: "'Segoe UI Emoji','Noto Color Emoji','Apple Color Emoji',sans-serif" }}>{pc.icon}</span>
-                    <span className={`absolute right-2 top-2 rounded-md px-2 py-0.5 text-[10px] font-black ${g.text} bg-black/45 ring-1 ${g.ring}`}>{g.label}</span>
-                  </div>
-                  <div className="mt-3 text-xl font-black text-white">{pc.name}</div>
-                  <div className="text-center text-[11px] text-slate-400">{pc.desc}</div>
-                </div>
-                <div className="mt-3 flex flex-col gap-1.5">
-                  <StatBar icon="❤️" label="체력" value={pc.stats.maxHp} pct={pc.stats.maxHp / 180} color="bg-rose-500" />
-                  <StatBar icon="👟" label="이동" value={pc.stats.moveSpeed} pct={pc.stats.moveSpeed / 12} color="bg-emerald-500" />
-                  <StatBar icon="⚔️" label="공격" value={`x${pc.stats.damageMult}`} pct={pc.stats.damageMult / 1.5} color="bg-amber-500" />
-                  <StatBar icon="⚡" label="연사" value={`x${pc.stats.fireRateMult}`} pct={pc.stats.fireRateMult / 1.5} color="bg-sky-500" />
-                </div>
-                <div className="mt-3 rounded-xl bg-black/40 p-3 ring-1 ring-white/10">
-                  <div className="text-[10px] font-black uppercase tracking-widest text-fuchsia-300">고유 능력</div>
-                  <div className="text-sm font-black text-white">{pc.abilityName}</div>
-                  <div className="mt-1 text-[11px] leading-4 text-slate-300">{pc.desc}</div>
-                </div>
-
-                {/* 사본 진행도 */}
-                <div className="mt-3">
-                  <div className="mb-1 flex justify-between text-[10px] font-bold text-slate-300"><span>🧩 사본</span><span>{copies}{owned ? "" : ` / ${need}`}</span></div>
-                  <div className="h-2.5 overflow-hidden rounded-full border border-black/50 bg-black/50">
-                    <div className="h-full bg-gradient-to-r from-fuchsia-400 to-violet-500" style={{ width: `${Math.min(100, owned ? (upCopies ? (copies / upCopies) * 100 : 0) : (copies / need) * 100)}%` }} />
-                  </div>
-                </div>
-
-                {owned ? (
-                  <div className="mt-3 flex flex-col gap-2">
-                    <button onClick={() => setSave(selectCharacter(pc.id))} disabled={isSel}
-                      className={`w-full rounded-xl border-2 border-black/50 py-2.5 text-base font-black ${isSel ? "bg-emerald-700 text-white" : "bg-emerald-500 text-black hover:bg-emerald-400"}`}>
-                      {isSel ? "선택됨 ✓" : "이 영웅 선택"}
-                    </button>
-                    <button onClick={() => setSave(upgradeChar(pc.id))} disabled={!canUpgrade}
-                      className={`w-full rounded-xl border-2 border-black/50 py-2.5 text-sm font-black ${maxed ? "bg-slate-700 text-slate-400" : canUpgrade ? "bg-amber-500 text-black hover:bg-amber-400" : "bg-slate-700 text-slate-400"}`}>
-                      {maxed ? "최대 강화 ★" : `강화 (🧩${upCopies} · 🪙${upGold})`}
-                    </button>
-                  </div>
-                ) : save.selectorTickets > 0 ? (
-                  <button onClick={() => setSave(claimSelector(pc.id))}
-                    className="mt-3 w-full rounded-xl border-2 border-black/50 bg-fuchsia-500 py-3 text-base font-black text-white hover:bg-fuchsia-400">
-                    ⭐ 지정 선택권으로 해금
-                  </button>
-                ) : (
-                  <div className="mt-3 w-full rounded-xl border-2 border-black/50 bg-slate-800 py-3 text-center text-sm font-black text-slate-300">
-                    🔒 뽑기로 사본 {need}개 모으면 해금
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className="mt-6 flex justify-center"><BigBtn onClick={() => setScreen("menu")} className="from-slate-600 to-slate-500">← 뒤로</BigBtn></div>
-          </div>
-        );
-      })()}
+      {/* 캐릭터 선택 — 풀스크린 씬 */}
+      {screen === "select" && (
+        <CharacterSelectScene
+          save={save} user={user} preview={preview} grade={GRADE}
+          onPreview={setPreview}
+          onSelect={(id) => setSave(selectCharacter(id))}
+          onUpgrade={(id) => setSave(upgradeChar(id))}
+          onClaim={(id) => setSave(claimSelector(id))}
+          onBack={() => setScreen("menu")}
+          onLogout={handleLogout}
+        />
+      )}
 
       {/* 스테이지 선택 */}
       {screen === "stages" && (
@@ -296,7 +208,7 @@ export default function Home() {
         />
       )}
 
-      {screen !== "menu" && screen !== "gacha" && <SiteFooter className="mt-auto pt-10" />}
+      {screen !== "menu" && screen !== "gacha" && screen !== "select" && <SiteFooter className="mt-auto pt-10" />}
     </main>
   );
 }
@@ -314,17 +226,5 @@ function MenuButton({ img, label, onClick, glowColor }: { img: string; label: st
       <img src={img} alt={label} draggable={false}
         className="relative block h-auto w-full select-none drop-shadow-[0_4px_5px_rgba(0,0,0,0.55)] transition duration-200 group-hover:brightness-110" />
     </button>
-  );
-}
-function StatBar({ icon, label, value, pct, color }: { icon: string; label: string; value: number | string; pct: number; color: string }) {
-  const w = Math.max(6, Math.min(100, pct * 100));
-  return (
-    <div className="flex items-center gap-2">
-      <span className="w-12 shrink-0 text-[11px] font-bold text-slate-300">{icon}{label}</span>
-      <div className="h-3 flex-1 overflow-hidden rounded-full border border-black/50 bg-black/50">
-        <div className={`h-full ${color}`} style={{ width: `${w}%` }} />
-      </div>
-      <span className="w-10 shrink-0 text-right text-[11px] font-black text-white">{value}</span>
-    </div>
   );
 }
