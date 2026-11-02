@@ -5,11 +5,10 @@ import { useEffect, useRef } from "react";
 // 메인 메뉴 배경 — FHD 아트(public/menu-bg.png, 선명 샤프닝된 "팬더스" 로고 포함)를
 // 화면을 덮는 '비율 고정 스테이지'로 띄우고, 타이틀 아래 동적 배지만 1:1 정렬로 올린다.
 // 생동감: 자동 드리프트 + 마우스 패럴럭스 + 숨쉬기 줌 + 불티 + 안개 + 화톳불 깜빡임.
-const EMOJI = "'Segoe UI Emoji','Noto Color Emoji','Apple Color Emoji',sans-serif";
 const STAGE_SCALE = 0.8;
 const STAGE_MASK = "linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(to bottom, transparent, #000 7%, #000 93%, transparent)";
 
-export default function MenuScene({ heroIcon, heroName, stageIcon, stageName }: { heroIcon?: string; heroName?: string; stageIcon?: string; stageName?: string }) {
+export default function MenuScene({ heroImg, heroName, stageIcon, stageName }: { heroImg?: string; heroName?: string; stageIcon?: string; stageName?: string }) {
   const parallaxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -105,8 +104,8 @@ export default function MenuScene({ heroIcon, heroName, stageIcon, stageName }: 
             {/* 동적 배지 — 베이크 배지 위에 정확히 덮음(얼룩 없음) */}
             {heroName && (
               <div className="absolute left-1/2 top-[42.5%] -translate-x-1/2 -translate-y-1/2">
-                <div className="flex items-center rounded-[0.8cqw] border border-amber-400/70 bg-gradient-to-b from-[#312a19] to-[#0c0a06] shadow-[0_0.7cqw_2cqw_rgba(0,0,0,0.7)] ring-1 ring-black/70" style={{ gap: "1cqw", paddingLeft: "1.1cqw", paddingRight: "1.4cqw", paddingTop: "0.8cqw", paddingBottom: "0.8cqw" }}>
-                  <span className="flex items-center justify-center rounded-[0.5cqw] bg-gradient-to-b from-amber-600/45 to-black/70 shadow-[inset_0_0.12cqw_0.25cqw_rgba(0,0,0,0.6)] ring-1 ring-amber-400/55" style={{ fontFamily: EMOJI, width: "3.7cqw", height: "3.7cqw", fontSize: "2.1cqw" }}>{heroIcon}</span>
+                <div className="flex items-center rounded-[0.8cqw] border border-amber-400/70 bg-gradient-to-b from-[#312a19] to-[#0c0a06] shadow-[0_0.7cqw_2cqw_rgba(0,0,0,0.7)] ring-1 ring-black/70" style={{ gap: "1cqw", paddingLeft: "1.1cqw", paddingRight: "1.4cqw", paddingTop: "0.45cqw", paddingBottom: "0.45cqw" }}>
+                  {heroImg && <img src={heroImg} alt="" draggable={false} className="block max-w-none select-none object-cover object-top" style={{ width: "3.7cqw", height: "4.4cqw", filter: "drop-shadow(0 0.15cqw 0.3cqw rgba(0,0,0,0.7))" }} />}
                   <div className="pr-[0.3cqw] text-left leading-tight">
                     <div className="font-black text-amber-100" style={{ fontSize: "1.85cqw", textShadow: "0 0.12cqw 0.35cqw rgba(0,0,0,0.9)" }}>{heroName}</div>
                     <div className="font-bold text-emerald-300" style={{ fontSize: "1.3cqw", marginTop: "0.15cqw" }}>{stageIcon} {stageName}</div>

@@ -3,7 +3,7 @@
 import CharacterPreview from "./CharacterPreview";
 import { FrameStat, FramePlate, FrameButton, FrameBadge } from "./hudFrames";
 import {
-  CHARACTERS, getCharacter, GRADE_META, CHAR_MAX_LEVEL, upgradeCopyCost, upgradeGoldCost,
+  CHARACTERS, getCharacter, charEmblem, GRADE_META, CHAR_MAX_LEVEL, upgradeCopyCost, upgradeGoldCost,
 } from "@/lib/game/content3d";
 import type { SaveData } from "@/lib/game/save3d";
 
@@ -79,14 +79,14 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
           {/* 캐릭터 그리드 */}
           <div className="pointer-events-auto absolute left-[9%] top-[21%]" style={{ width: "50cqw" }}>
             <div className="grid grid-cols-5" style={{ gap: "1.4cqw 1.8cqw" }}>
-              {CHARACTERS.map((c, idx) => {
+              {CHARACTERS.map((c) => {
                 const u = save.owned.includes(c.id);
                 const sel = preview === c.id;
                 return (
                   <button key={c.id} onClick={() => onPreview(c.id)} className={`group relative block outline-none ${sel ? "z-10" : "z-0"}`}>
                     {/* 엠블럼 카드+명판(이미지, 168x260) + 선택 시 불 프레임(카드 나무틀에 정렬) */}
                     <span className="relative block w-full transition-transform duration-150 group-hover:-translate-y-[0.3cqw]">
-                      <img src={`/ui/cemb-${idx}.webp`} alt={c.name} draggable={false}
+                      <img src={charEmblem(c.id)} alt={c.name} draggable={false}
                         className={`relative block h-auto w-full select-none ${!u ? "opacity-55 grayscale" : ""}`}
                         style={{ filter: sel ? "brightness(1.08)" : "drop-shadow(0 0.3cqw 0.5cqw rgba(0,0,0,0.6))" }} />
                       {sel && <img key={c.id} src="/ui/emblem-fx.webp" alt="" aria-hidden draggable={false} className="emblemFx pointer-events-none absolute max-w-none select-none" style={{ left: "-12%", top: "-4%", width: "124.6%", height: "auto" }} />}

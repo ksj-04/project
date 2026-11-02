@@ -223,12 +223,12 @@ export default function GachaScene(props: GachaSceneProps) {
             <FrameButton src="/ui/btn-logout.webp" size="3.6cqw" onClick={onLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
           </div>
 
-          {/* 중앙 컬럼: 타이틀 → 불 게이지 → 마일스톤 박스 → 버튼 */}
-          <div className="pointer-events-auto absolute left-1/2 top-[3%] flex -translate-x-1/2 flex-col items-center" style={{ gap: "0.7cqw", width: "50cqw" }}>
+          {/* 중앙 컬럼: 타이틀 → 불 게이지 → 마일스톤 박스 → 버튼 4종(가로 한 줄) → 확률 */}
+          <div className="pointer-events-auto absolute left-1/2 top-[7%] flex -translate-x-1/2 flex-col items-center" style={{ gap: "0.7cqw", width: "72cqw" }}>
 
             {/* 타이틀(이미지) */}
             <img src="/ui/title-summon.webp" alt="차원 소환" draggable={false} className="select-none"
-              style={{ width: "27cqw", height: "auto", marginTop: "-1.5cqw", marginBottom: "-1cqw", filter: "drop-shadow(0 0.4cqw 0.8cqw rgba(0,0,0,0.6))" }} />
+              style={{ width: "22cqw", height: "auto", marginTop: "-1.5cqw", marginBottom: "-1cqw", filter: "drop-shadow(0 0.4cqw 0.8cqw rgba(0,0,0,0.6))" }} />
 
             {/* 불 게이지 */}
             <FireGauge milestones={milestones} pullTotal={pullTotal} />
@@ -236,22 +236,18 @@ export default function GachaScene(props: GachaSceneProps) {
             {/* 마일스톤 박스 */}
             <MilestoneBoxes milestones={milestones} pullTotal={pullTotal} />
 
-            {/* 뽑기 버튼 — 뽑기권(파랑) */}
-            <div className="grid grid-cols-2" style={{ gap: "1.4cqw", width: "100%" }}>
+            {/* 뽑기 버튼 — 뽑기권(파랑) 2 + 골드(화염) 2, 가로 한 줄 */}
+            <div className="grid grid-cols-4 items-center" style={{ gap: "1.2cqw", width: "100%", marginTop: "0.4cqw" }}>
               <PullFrame frame="/ui/pull-blue.webp" disabled={!canT1}  onClick={() => handlePull(1, "ticket")}  title="단일 소환" sub="뽑기권 1" glow="rgba(80,170,255,0.55)" />
               <PullFrame frame="/ui/pull-blue.webp" disabled={!canT10} onClick={() => handlePull(10, "ticket")} title="10회 소환" sub="뽑기권 10" glow="rgba(80,170,255,0.55)" ribbon />
+              <PullFrame frame="/ui/pull-fire.webp" disabled={!canG1}  onClick={() => handlePull(1, "gold")}  title="단일 소환" sub={`골드 ${costSingle.toLocaleString()}`} glow="rgba(255,110,40,0.55)" />
+              <PullFrame frame="/ui/pull-fire.webp" disabled={!canG10} onClick={() => handlePull(10, "gold")} title="10회 소환" sub={`골드 ${costTen.toLocaleString()}`} glow="rgba(255,110,40,0.55)" />
             </div>
 
             {/* 확률 */}
             <div className="inline-flex rounded-full border border-amber-300/30 bg-black/55 font-bold text-slate-200 backdrop-blur-sm"
-              style={{ fontSize: "1.25cqw", padding: "0.45cqw 1.6cqw", textShadow: "0 0.1cqw 0.2cqw rgba(0,0,0,0.9)" }}>
+              style={{ fontSize: "1.1cqw", padding: "0.4cqw 1.4cqw", textShadow: "0 0.1cqw 0.2cqw rgba(0,0,0,0.9)" }}>
               {odds}
-            </div>
-
-            {/* 뽑기 버튼 — 골드(화염) */}
-            <div className="grid grid-cols-2" style={{ gap: "1.4cqw", width: "100%" }}>
-              <PullFrame frame="/ui/pull-fire.webp" disabled={!canG1}  onClick={() => handlePull(1, "gold")}  title="단일 소환" sub={`골드 ${costSingle.toLocaleString()}`} glow="rgba(255,110,40,0.55)" />
-              <PullFrame frame="/ui/pull-fire.webp" disabled={!canG10} onClick={() => handlePull(10, "gold")} title="10회 소환" sub={`골드 ${costTen.toLocaleString()}`} glow="rgba(255,110,40,0.55)" />
             </div>
           </div>
 
@@ -373,14 +369,14 @@ function PullFrame({ frame, side, disabled, onClick, title, sub, badge, ribbon, 
   return (
     <FrameButton src={frame} w="100%" disabled={disabled} onClick={onClick} title={`${title} ${sub}`} glow={glow}>
       <span className="pointer-events-none absolute z-[2] flex flex-col items-center justify-center text-center" style={box}>
-        <span className="font-black text-white" style={{ fontSize: "2cqw", textShadow: "0 0.15cqw 0.3cqw rgba(0,0,0,0.95), 0 0 0.6cqw rgba(0,0,0,0.6)" }}>{title}</span>
-        <span className="font-bold text-white/90" style={{ fontSize: "1.3cqw", marginTop: "0.3cqw", textShadow: "0 0.12cqw 0.25cqw rgba(0,0,0,0.95)" }}>{sub}</span>
+        <span className="font-black text-white" style={{ fontSize: "1.5cqw", textShadow: "0 0.15cqw 0.3cqw rgba(0,0,0,0.95), 0 0 0.6cqw rgba(0,0,0,0.6)" }}>{title}</span>
+        <span className="font-bold text-white/90" style={{ fontSize: "1cqw", marginTop: "0.2cqw", textShadow: "0 0.12cqw 0.25cqw rgba(0,0,0,0.95)" }}>{sub}</span>
       </span>
       {ribbon && (
-        <span className="pointer-events-none absolute z-[3] overflow-hidden" style={{ top: 0, right: 0, width: "11cqw", height: "11cqw" }}>
+        <span className="pointer-events-none absolute z-[3] overflow-hidden" style={{ top: 0, right: 0, width: "7.8cqw", height: "7.8cqw" }}>
           <span className="absolute font-black"
-            style={{ top: "1.6cqw", right: "-3cqw", width: "12cqw", transform: "rotate(45deg)", textAlign: "center",
-              background: "linear-gradient(180deg,#ffe9a8,#d1962f)", color: "#3a2405", fontSize: "1.15cqw", padding: "0.3cqw 0",
+            style={{ top: "1.1cqw", right: "-2.1cqw", width: "8.5cqw", transform: "rotate(45deg)", textAlign: "center",
+              background: "linear-gradient(180deg,#ffe9a8,#d1962f)", color: "#3a2405", fontSize: "0.85cqw", padding: "0.2cqw 0",
               boxShadow: "0 0.2cqw 0.5cqw rgba(0,0,0,0.6)", textShadow: "0 0.08cqw 0.12cqw rgba(255,240,200,0.6)", letterSpacing: "0.1em" }}>
             BEST
           </span>

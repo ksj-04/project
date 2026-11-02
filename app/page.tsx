@@ -10,7 +10,7 @@ import SummonReveal from "./_components/SummonReveal";
 import AuthScreen from "./_components/AuthScreen";
 import SiteFooter from "./_components/SiteFooter";
 import {
-  STAGES, STARTER_ID, getCharacter, buildEngineOptions,
+  STAGES, STARTER_ID, getCharacter, charEmblem, buildEngineOptions,
   PULL_COST_SINGLE, PULL_COST_TEN, PULL_MILESTONES,
   type Grade, type StageData,
 } from "@/lib/game/content3d";
@@ -100,7 +100,7 @@ export default function Home() {
       <div className={`pointer-events-none absolute inset-0 opacity-40 [background:radial-gradient(circle_at_50%_25%,rgba(56,189,248,0.22),transparent_60%)] ${screen === "menu" ? "hidden" : ""}`} />
 
       {/* 상단 바 */}
-      <div className="relative z-30 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2">
+      <div className="relative z-30 -mt-5 flex w-full flex-wrap items-center justify-between gap-2">
         <h1 className={screen === "menu" ? "invisible" : ""}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/ui/logo-pandus.webp" alt="팬더스" draggable={false} className="h-14 w-auto select-none sm:h-16" />
@@ -119,14 +119,14 @@ export default function Home() {
       {/* 메인 메뉴 — 생동감 있는 아트 배경 + 실제 메뉴 버튼 */}
       {screen === "menu" && (
         <>
-          <MenuScene heroIcon={getCharacter(save.selected).icon} heroName={getCharacter(save.selected).name} stageIcon={stage.icon} stageName={stage.name} />
+          <MenuScene heroImg={charEmblem(save.selected)} heroName={getCharacter(save.selected).name} stageIcon={stage.icon} stageName={stage.name} />
           <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-3">
             <div className="pointer-events-auto grid w-full max-w-2xl grid-cols-5 gap-2 sm:gap-3">
               <MenuButton onClick={() => { setRunKey((n) => n + 1); setScreen("game"); }} img="/menu-btn/start.webp" label="게임 시작" glowColor="rgba(255,140,30,0.6)" />
               <MenuButton onClick={() => setScreen("select")} img="/menu-btn/hero.webp" label="캐릭터 선택" glowColor="rgba(16,185,129,0.6)" />
               <MenuButton onClick={() => setScreen("stages")} img="/menu-btn/stages.webp" label="스테이지 선택" glowColor="rgba(56,189,248,0.6)" />
               <MenuButton onClick={() => setScreen("gacha")} img="/menu-btn/gacha.webp" label="뽑기" glowColor="rgba(192,38,211,0.6)" />
-              <MenuButton onClick={() => { try { window.close(); } catch { /* ignore */ } }} img="/menu-btn/exit.webp" label="게임 종료" glowColor="rgba(244,63,94,0.6)" />
+              <MenuButton onClick={quitGame} img="/menu-btn/exit.webp" label="게임 종료" glowColor="rgba(244,63,94,0.6)" />
             </div>
             <p className="text-center text-[11px] font-bold text-slate-300/80 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">WASD 이동 · Space 점프 · 마우스 시점 · ESC 메뉴</p>
             <SiteFooter variant="bar" />
@@ -205,7 +205,7 @@ export default function Home() {
       {pullResults && (
         <SummonReveal
           results={pullResults}
-          getChar={getCharacter}
+          getChar={(id) => ({ ...getCharacter(id), img: charEmblem(id) })}
           milestonesHit={pullMilestones}
           onClose={() => { setPullResults(null); setPullMilestones([]); }}
         />
@@ -239,4 +239,12 @@ function MenuButton({ img, label, onClick, glowColor }: { img: string; label: st
         className="relative block h-auto w-full select-none drop-shadow-[0_4px_5px_rgba(0,0,0,0.55)] transition duration-200 group-hover:brightness-110" />
     </button>
   );
+}
+
+// 게임 종료: 탭 닫기 시도 → 브라우저가 막으면(직접 연 탭은 스크립트로 못 닫음) 빈 페이지로 이동해 게임을 내림
+function quitGame() {
+  if (!window.confirm("게임을 종료할까요?")) return;
+  window.close();
+  window.open("", "_self")?.close();   // 일부 브라우저(구형 크롬/엣지)는 이 우회로 닫힘
+  window.setTimeout(() => { if (!window.closed) window.location.replace("about:blank"); }, 150);
 }

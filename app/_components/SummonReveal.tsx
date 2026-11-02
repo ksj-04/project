@@ -12,10 +12,9 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 //  카메라 펀치/쉐이크 + UnrealBloom. 3D 카드(룬 뒷면→플립 공개). 배경(던전)은 비쳐 보이게.
 //  타임라인: 0~1.15s 빌드업 → 임팩트(섬광·폭발·펀치) → 카드 상승·플립(스태거) → 완료.
 
-const EMOJI = "'Segoe UI Emoji','Noto Color Emoji','Apple Color Emoji',sans-serif";
 const RUNES = ["ᚠ", "ᚱ", "ᚹ", "ᛉ", "ᛊ", "ᛏ", "ᛗ", "ᛖ", "ᛜ", "ᚦ"];
 const REVEAL = 1.15, PER = 0.14;
-type Char = { icon: string; name: string; grade: string };
+type Char = { img: string; name: string; grade: string };
 export type SummonResult = { id: string; isNew: boolean };
 
 const GC: Record<string, { b: string; p1: string; p2: string; lab: string; name: string }> = {
@@ -35,18 +34,32 @@ function tex(size: number, draw: (c: CanvasRenderingContext2D, s: number) => voi
   const cv = document.createElement("canvas"); cv.width = cv.height = size; const c = cv.getContext("2d")!; draw(c, size);
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
+// 앞면: 등급 테두리 + 엠블럼 카드 이미지(이름 명판 포함) + 하단 등급·NEW 표시. 이미지 로드 후 다시 그림.
+const emblemCache = new Map<string, HTMLImageElement>();
 function frontTex(char: Char, isNew: boolean) {
   const cv = document.createElement("canvas"); cv.width = 320; cv.height = 448; const ctx = cv.getContext("2d")!; const w = 320, h = 448; const C = gc(char.grade);
-  const bg = ctx.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "#1c2434"); bg.addColorStop(1, "#0c121e"); ctx.fillStyle = bg; roundRect(ctx, 8, 8, w - 16, h - 16, 26); ctx.fill();
-  ctx.lineWidth = 10; ctx.strokeStyle = C.b; ctx.shadowColor = C.b; ctx.shadowBlur = 26; roundRect(ctx, 14, 14, w - 28, h - 28, 22); ctx.stroke(); ctx.shadowBlur = 0;
-  const cx = w / 2, py = 150, pr = 92; const pg = ctx.createLinearGradient(cx, py - pr, cx, py + pr); pg.addColorStop(0, C.p1); pg.addColorStop(1, C.p2);
-  ctx.fillStyle = pg; ctx.beginPath(); ctx.arc(cx, py, pr, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 4; ctx.stroke();
-  ctx.font = `150px ${EMOJI}`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(char.icon, cx, py + 6);
-  ctx.font = "bold 44px sans-serif"; ctx.fillStyle = C.lab; ctx.fillText(C.name, cx, 290);
-  ctx.font = "bold 46px sans-serif"; ctx.fillStyle = "#ffffff"; ctx.fillText(char.name, cx, 352);
-  if (isNew) { ctx.fillStyle = "#22c55e"; roundRect(ctx, cx - 56, 388, 112, 44, 10); ctx.fill(); ctx.fillStyle = "#06240f"; ctx.font = "bold 30px sans-serif"; ctx.fillText("NEW!", cx, 412); }
-  else { ctx.fillStyle = "#94a3b8"; ctx.font = "bold 30px sans-serif"; ctx.fillText("+1 사본", cx, 410); }
-  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  const draw = (img?: HTMLImageElement) => {
+    ctx.clearRect(0, 0, w, h);
+    const bg = ctx.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "#1c2434"); bg.addColorStop(1, "#0c121e"); ctx.fillStyle = bg; roundRect(ctx, 8, 8, w - 16, h - 16, 26); ctx.fill();
+    ctx.lineWidth = 10; ctx.strokeStyle = C.b; ctx.shadowColor = C.b; ctx.shadowBlur = 26; roundRect(ctx, 14, 14, w - 28, h - 28, 22); ctx.stroke(); ctx.shadowBlur = 0;
+    const cx = w / 2;
+    if (img) { const ew = 236, eh = ew * 260 / 168; ctx.drawImage(img, cx - ew / 2, 24, ew, eh); }
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = "bold 30px sans-serif"; ctx.fillStyle = C.lab; ctx.fillText(C.name, cx - 58, 414);
+    if (isNew) { ctx.fillStyle = "#22c55e"; roundRect(ctx, cx + 4, 394, 104, 40, 10); ctx.fill(); ctx.fillStyle = "#06240f"; ctx.font = "bold 28px sans-serif"; ctx.fillText("NEW!", cx + 56, 415); }
+    else { ctx.fillStyle = "#94a3b8"; ctx.font = "bold 28px sans-serif"; ctx.fillText("+1 사본", cx + 56, 414); }
+    t.needsUpdate = true;
+  };
+  const cached = emblemCache.get(char.img);
+  if (cached?.complete) draw(cached);
+  else {
+    draw();
+    const img = cached ?? new Image(); emblemCache.set(char.img, img);
+    img.addEventListener("load", () => draw(img), { once: true });
+    if (!cached) img.src = char.img;
+  }
+  return t;
 }
 function backTex(rune: string) {
   const cv = document.createElement("canvas"); cv.width = 320; cv.height = 448; const ctx = cv.getContext("2d")!; const w = 320, h = 448;

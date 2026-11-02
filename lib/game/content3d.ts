@@ -70,6 +70,11 @@ export function getCharacter(id: string): CharacterData {
   return CHARACTERS.find((c) => c.id === id) ?? CHARACTERS[0];
 }
 
+// 캐릭터 엠블럼 카드 이미지(카드+이름 명판, 168x260) — CHARACTERS 순서 = cemb-0~9
+export function charEmblem(id: string): string {
+  return `/ui/cemb-${Math.max(0, CHARACTERS.findIndex((c) => c.id === id))}.webp`;
+}
+
 // 기본 보유 캐릭터 (수습 기사는 바로 사용 가능)
 export const STARTER_ID = CHARACTERS[0].id;
 
