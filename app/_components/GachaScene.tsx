@@ -275,7 +275,7 @@ export default function GachaScene(props: GachaSceneProps) {
         @keyframes gOrbGlow { 0%,100% { opacity:.55; transform: scale(.92);} 50% { opacity:1; transform: scale(1.08);} }
         .gOrb { animation: gOrbGlow 3.4s ease-in-out infinite; }
         /* 게이지 불꽃 */
-        @keyframes flameFlk { 0%,100% { transform: translate(-50%,0) scaleY(1) scaleX(1);} 25% { transform: translate(-50%,0) scaleY(1.18) scaleX(.9);} 50% { transform: translate(-50%,0) scaleY(.92) scaleX(1.08);} 75% { transform: translate(-50%,0) scaleY(1.12) scaleX(.94);} }
+        @keyframes flameFlk { 0%,100% { transform: scale(1); opacity:1;} 25% { transform: scale(1.08,1.12); opacity:.9;} 50% { transform: scale(.95,.94); opacity:1;} 75% { transform: scale(1.05,1.08); opacity:.85;} }
         .gaugeFlame { animation: flameFlk .42s ease-in-out infinite; }
         @keyframes flameGlow { 0%,100%{opacity:.6;} 50%{opacity:1;} }
         .gaugeGlow { animation: flameGlow .6s ease-in-out infinite; }
@@ -309,75 +309,26 @@ function gaugeFill(pullTotal: number, milestones: number[]) {
   return 100;
 }
 
-// ── 불 게이지(프레임 이미지 + 실시간 채움 + 캔버스 고퀄 불꽃) ─────────────────
-// 트랙 내부 영역(gauge-frame.webp 기준 %): 좌 L~우 (L+WID), 세로 T~T+HGT
-const G_L = 6, G_WID = 88, G_T = 42, G_HGT = 34;
-const G_CY = G_T + G_HGT / 2; // 트랙 세로 중심(≈59%)
+// ── 불 게이지(프레임 + 불 채움 이미지 + 머리 불꽃 이미지) ─────────────────────
+// 트랙 내부 영역(gauge-frame.webp 657x89 기준 %): 좌 52px~우 603px, 세로 28~54px
+const G_L = 7.9, G_WID = 83.9, G_T = 31.5, G_HGT = 29.2;
+// 머리 불꽃(gauge-flame.webp 130x86): 프레임 폭 대비 크기 + 혜성 머리 위치(이미지 내 %)
+const FL_W = 18, FL_HX = 0.73, FL_HY = 0.4, FL_H = FL_W * (86 / 130) * (657 / 89); // FL_H: 프레임 높이 대비 %
 function FireGauge({ milestones, pullTotal }: { milestones: number[]; pullTotal: number }) {
   const fill = gaugeFill(pullTotal, milestones);        // 0~100 (트랙 내부 비율)
-  const targetRef = useRef(fill);
-  targetRef.current = fill;
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  // 캔버스 불꽃: 채움 끝(head)에서 파티클이 솟아오르는 고퀄 화염 + 코어 글로우.
-  useEffect(() => {
-    const canvas = canvasRef.current; if (!canvas) return;
-    const ctx = canvas.getContext("2d"); if (!ctx) return;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let raf = 0, w = 0, h = 0;
-    const DPR = Math.min(window.devicePixelRatio || 1, 2);
-    const resize = () => { w = canvas.clientWidth; h = canvas.clientHeight; canvas.width = Math.round(w * DPR); canvas.height = Math.round(h * DPR); ctx.setTransform(DPR, 0, 0, DPR, 0, 0); };
-    resize();
-    const ro = new ResizeObserver(resize); ro.observe(canvas);
-    type P = { x: number; y: number; vx: number; vy: number; r: number; life: number; max: number; hue: number };
-    const parts: P[] = [];
-    const rnd = (a: number, b: number) => a + Math.random() * (b - a);
-    let cur = targetRef.current, last = performance.now();
-    const geom = () => { const cH = h / 1.7; return { cH, hy: 0.7 * cH + (G_CY / 100) * cH, base: cH * 0.42 }; };
-    const drawCore = (hx: number, hy: number, base: number) => {
-      const cg = ctx.createRadialGradient(hx, hy, 0, hx, hy, base * 1.05);
-      cg.addColorStop(0, "rgba(255,246,205,0.95)"); cg.addColorStop(0.32, "rgba(255,186,66,0.8)");
-      cg.addColorStop(0.7, "rgba(255,92,20,0.33)"); cg.addColorStop(1, "rgba(255,60,10,0)");
-      ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(hx, hy, base * 1.05, 0, Math.PI * 2); ctx.fill();
-    };
-    const draw = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000); last = now;
-      cur += (targetRef.current - cur) * 0.09;
-      const { hy, base } = geom();
-      const hx = ((G_L + (G_WID * cur) / 100) / 100) * w;
-      ctx.clearRect(0, 0, w, h);
-      ctx.globalCompositeOperation = "lighter";
-      for (let k = 0; k < 3; k++) parts.push({ x: hx + rnd(-base * 0.3, base * 0.3), y: hy + rnd(-base * 0.2, base * 0.2), vx: rnd(-base * 0.6, base * 1.4), vy: rnd(-base * 3.4, -base * 1.7), r: rnd(base * 0.22, base * 0.5), life: 0, max: rnd(0.32, 0.72), hue: rnd(16, 46) });
-      drawCore(hx, hy, base);
-      for (let i = parts.length - 1; i >= 0; i--) {
-        const p = parts[i]; p.life += dt;
-        if (p.life >= p.max) { parts.splice(i, 1); continue; }
-        p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.97; p.vy *= 0.99;
-        const tt = p.life / p.max, a = 1 - tt, rad = p.r * (1 - tt * 0.5), l = 72 - tt * 42;
-        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
-        g.addColorStop(0, `hsla(${p.hue + 14},100%,${Math.min(90, l + 16)}%,${a})`);
-        g.addColorStop(0.5, `hsla(${p.hue},100%,${l}%,${a * 0.55})`);
-        g.addColorStop(1, `hsla(${p.hue - 12},100%,46%,0)`);
-        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
-      }
-      if (parts.length > 500) parts.splice(0, parts.length - 500);
-      ctx.globalCompositeOperation = "source-over";
-      raf = requestAnimationFrame(draw);
-    };
-    if (reduce) { const { hy, base } = geom(); const hx = ((G_L + (G_WID * cur) / 100) / 100) * w; ctx.globalCompositeOperation = "lighter"; drawCore(hx, hy, base); }
-    else raf = requestAnimationFrame(draw);
-    return () => { ro.disconnect(); cancelAnimationFrame(raf); };
-  }, []);
-
+  const headX = G_L + (G_WID * fill) / 100;
+  const ease = "0.7s ease-out";
   return (
     <div className="relative" style={{ width: "50cqw" }}>
       <img src="/ui/gauge-frame.webp" alt="" draggable={false} className="block h-auto w-full select-none" />
-      {/* 채움(트랙 내부) */}
-      <div className="absolute overflow-hidden" style={{ left: `${G_L}%`, top: `${G_T}%`, height: `${G_HGT}%`, width: `${(G_WID * fill) / 100}%`, borderRadius: "999px", transition: "width 0.7s ease-out" }}>
-        <div className="h-full w-full" style={{ background: "linear-gradient(90deg,#7a2e06,#ff8a1e 58%,#ffe08a)", boxShadow: "inset 0 0 0.6cqw rgba(255,220,140,0.6)" }} />
-      </div>
-      {/* 캔버스 불꽃(머리에서 솟음, 게이지 위로 확장) */}
-      <canvas ref={canvasRef} className="pointer-events-none absolute left-0 w-full" style={{ bottom: 0, height: "170%" }} />
+      {/* 채움(트랙 내부) — 불 이미지를 트랙 크기로 깔고 오른쪽을 잘라 진행도 표시 */}
+      <img src="/ui/gauge-fill.webp" alt="" draggable={false} className="absolute select-none"
+        style={{ left: `${G_L}%`, top: `${G_T}%`, width: `${G_WID}%`, height: `${G_HGT}%`, clipPath: `inset(0 ${100 - fill}% 0 0 round 999px)`, transition: `clip-path ${ease}` }} />
+      {/* 머리 불꽃(채움 끝) */}
+      {fill > 0 && (
+        <img src="/ui/gauge-flame.webp" alt="" draggable={false} className="gaugeFlame pointer-events-none absolute select-none"
+          style={{ width: `${FL_W}%`, height: "auto", left: `${headX - FL_W * FL_HX}%`, top: `${G_T + G_HGT / 2 - FL_H * FL_HY}%`, transformOrigin: `${FL_HX * 100}% ${FL_HY * 100}%`, mixBlendMode: "screen", transition: `left ${ease}` }} />
+      )}
     </div>
   );
 }
@@ -391,7 +342,7 @@ function MilestoneBoxes({ milestones, pullTotal }: { milestones: number[]; pullT
         const done = pullTotal >= m;
         const count = Math.min(pullTotal, m);
         return (
-          <div key={m} className="absolute flex flex-col items-center" style={{ left: `${nodePos(i, n)}%`, top: 0, transform: "translateX(-50%)", gap: "0.2cqw" }}>
+          <div key={m} className="absolute flex flex-col items-center" style={{ left: `${G_L + (G_WID * nodePos(i, n)) / 100}%`, top: 0, transform: "translateX(-50%)", gap: "0.2cqw" }}>
             {/* 보상 상자 */}
             <img src={`/ui/reward-${i}.webp`} alt="" draggable={false} className="block w-auto select-none transition-all"
               style={{ height: "3.7cqw", filter: done ? "drop-shadow(0 0 0.7cqw rgba(255,200,90,0.6))" : "grayscale(0.85) brightness(0.6)" }} />

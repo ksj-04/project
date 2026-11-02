@@ -157,7 +157,7 @@ export default function Home() {
               return (
                 <button key={s.id} disabled={!unlocked} onClick={() => { if (unlocked) setStage(s); }}
                   className={`relative flex flex-col items-center gap-2 rounded-2xl bg-slate-900/80 p-4 text-center ring-2 transition-all ${!unlocked ? "cursor-not-allowed opacity-60 ring-white/5" : selected ? "ring-emerald-400 hover:-translate-y-0.5" : "ring-white/10 hover:-translate-y-0.5"}`}>
-                  <span className={`text-5xl ${!unlocked ? "grayscale" : ""}`}>{s.icon}</span>
+                  <StageIcon stage={s} locked={!unlocked} />
                   <span className="text-sm font-black text-white">{s.name}</span>
                   <span className="text-[11px] leading-4 text-slate-400">{s.desc}</span>
                   <span className="mt-1 flex gap-0.5 text-xs">{"🔥".repeat(s.difficulty)}<span className="text-slate-600">{"·".repeat(4 - s.difficulty)}</span></span>
@@ -211,6 +211,15 @@ export default function Home() {
       {screen !== "menu" && screen !== "gacha" && screen !== "select" && <SiteFooter className="mt-auto pt-10" />}
     </main>
   );
+}
+
+// 스테이지 아이콘 — public/stages/<id>.webp가 있으면 이미지, 없으면 이모지로 폴백.
+function StageIcon({ stage, locked }: { stage: StageData; locked: boolean }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <span className={`text-5xl ${locked ? "grayscale" : ""}`}>{stage.icon}</span>;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={`/stages/${stage.id}.webp`} alt={stage.name} draggable={false} onError={() => setFailed(true)}
+    className={`h-16 w-16 object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] ${locked ? "grayscale" : ""}`} />;
 }
 
 function BigBtn({ children, onClick, className = "" }: { children: React.ReactNode; onClick: () => void; className?: string }) {
