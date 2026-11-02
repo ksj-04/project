@@ -6,7 +6,7 @@ import MenuScene from "./_components/MenuScene";
 import GachaScene from "./_components/GachaScene";
 import CharacterSelectScene from "./_components/CharacterSelectScene";
 import { FrameStat, FramePlate, FrameButton, FrameBadge } from "./_components/hudFrames";
-import SummonReveal from "./_components/SummonReveal";
+import CardReveal from "./_components/CardReveal";
 import AuthScreen from "./_components/AuthScreen";
 import SiteFooter from "./_components/SiteFooter";
 import {
@@ -201,9 +201,9 @@ export default function Home() {
         />
       )}
 
-      {/* 뽑기 소환 연출(마법진·포털·화염·카드 공개) */}
+      {/* 뽑기 연출 — 영상(10연차) + 카드 이미지에 캐릭터 공개 */}
       {pullResults && (
-        <SummonReveal
+        <CardReveal
           results={pullResults}
           getChar={(id) => ({ ...getCharacter(id), img: charEmblem(id) })}
           milestonesHit={pullMilestones}

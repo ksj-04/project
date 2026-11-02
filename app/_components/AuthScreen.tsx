@@ -1,19 +1,28 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { login, register, type SessionUser } from "@/lib/game/auth3d";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  login,
+  register,
+  validateUsername,
+  validatePassword,
+  isUsernameTaken,
+  isNicknameTaken,
+  type SessionUser,
+} from "@/lib/game/auth3d";
 import SiteFooter from "./SiteFooter";
 
-// 로그인/회원가입 둘 다 "아트 + 완전 투명 컨트롤".
-//  · 로그인  = /login-ice.webp        (로그인 탭 활성 / 아이디·비번 2칸 / 로그인 버튼)
-//  · 회원가입 = /login-ice-signup.webp (회원가입 타이틀 / 4칸 / 회원가입 버튼 / 돌아가기)
-const LOGIN_ART = "/login-ice.webp";
-// 좌우 확장판(1684×572) — 원본 1024px 양옆에 가장자리 330px를 반사·블러해 붙임. 가운데는 원본과 동일
-const LOGIN_WIDE = "/login-ice-wide.webp";
-const SIGNUP_WIDE = "/login-ice-signup-wide.webp";
-const WIDE_W = `${(1684 / 1024) * 100}%`;
-const WIDE_LEFT = `${(-330 / 1024) * 100}%`;
-const STAGE_MASK = "linear-gradient(to bottom, #000 88%, transparent)";
+// 로그인 = 아트(webp) + 완전 투명 컨트롤 그대로 유지.
+// 회원가입 = 배경 아트 위에 "선명한 라이브 HTML 패널"을 얹는다.
+//   · 라벨/입력/검증 문구를 래스터 이미지에 굽지 않고 실제 텍스트로 렌더 → 어떤 배율에서도 선명
+//   · 입력칸은 반투명 블록 → 배경 그래픽이 비쳐 깨지지 않음
+// 전체화면 배경 아트 — 로그인/회원가입 공통 배경
+const LOGIN_BG = "/login-castle.webp";
+// 로그인 전 인트로 영상 — 끝나면 로그인 화면으로 전환(음소거 자동재생: 브라우저 자동재생 정책 때문)
+const INTRO_VIDEO = "/Hands_opening_giant_doors_ce33858b.mp4";
+
+// ── 검증 결과 ──
+type Status = { kind: "ok" | "err"; msg: string } | null;
 
 export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => void }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
@@ -21,9 +30,70 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => 
   const [nick, setNick] = useState("");
   const [pw, setPw] = useState("");
   const [pwc, setPwc] = useState("");
+  const [showPw, setShowPw] = useState(false);
+  const [showPwc, setShowPwc] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [intro, setIntro] = useState(true);
+  const [introFading, setIntroFading] = useState(false); // 영상 끝→로그인 전환 페이드 중
+  const introTimer = useRef<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  // 딥링크: #signup 으로 들어오면 회원가입 탭으로 시작
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 마운트 후 URL 해시를 읽어 탭 결정(SSR 하이드레이션 안전)
+    if (typeof window !== "undefined" && window.location.hash === "#signup") setMode("signup");
+  }, []);
+
+  // 인트로 영상: 같은 세션에서 이미 봤으면 건너뛰기(새로고침마다 반복 재생 방지)
+  useEffect(() => {
+    try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- 마운트 후 세션 기록을 읽어 재생 여부 결정(SSR 하이드레이션 안전)
+      if (sessionStorage.getItem("pandus:intro") === "done") setIntro(false);
+    } catch { /* sessionStorage 불가 환경 → 그냥 재생 */ }
+  }, []);
+
+  // 영상 종료/건너뛰기 → 오버레이를 서서히 페이드아웃하며 로그인 화면을 드러냄
+  const endIntro = () => {
+    if (introFading) return;
+    try { sessionStorage.setItem("pandus:intro", "done"); } catch { /* 무시 */ }
+    setIntroFading(true);
+    introTimer.current = window.setTimeout(() => setIntro(false), 1000); // 아래 transition duration과 일치
+  };
+
+  // 언마운트 시 페이드 타이머 정리
+  useEffect(() => () => { if (introTimer.current) window.clearTimeout(introTimer.current); }, []);
+
+  // ── 실시간 검증 ──
+  const idV: Status = useMemo(() => {
+    if (!id.trim()) return null;
+    const e = validateUsername(id);
+    if (e) return { kind: "err", msg: e };
+    if (isUsernameTaken(id)) return { kind: "err", msg: "이미 사용 중인 아이디입니다." };
+    return { kind: "ok", msg: "사용 가능한 아이디입니다!" };
+  }, [id]);
+
+  const pwV: Status = useMemo(() => {
+    if (!pw) return null;
+    const e = validatePassword(pw);
+    if (e) return { kind: "err", msg: e };
+    return { kind: "ok", msg: "사용 가능한 비밀번호입니다." };
+  }, [pw]);
+
+  const pwcV: Status = useMemo(() => {
+    if (!pwc) return null;
+    if (pw !== pwc) return { kind: "err", msg: "비밀번호가 일치하지 않습니다." };
+    return { kind: "ok", msg: "비밀번호가 일치합니다." };
+  }, [pw, pwc]);
+
+  const nickV: Status = useMemo(() => {
+    if (!nick.trim()) return null;
+    if (isNicknameTaken(nick)) return { kind: "err", msg: "이미 사용 중인 닉네임입니다." };
+    return { kind: "ok", msg: "사용 가능한 닉네임입니다!" };
+  }, [nick]);
+
+  const canSubmit =
+    idV?.kind === "ok" && pwV?.kind === "ok" && pwcV?.kind === "ok" && nickV?.kind === "ok";
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,7 +104,11 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => 
     setBusy(false);
     if (res.ok) onAuth(res.user); else setError(res.error);
   };
-  const swap = (m: "login" | "signup") => { if (m === mode) return; setMode(m); setError(""); };
+  const swap = (m: "login" | "signup") => {
+    if (m === mode) return;
+    setMode(m); setError("");
+    setShowPw(false); setShowPwc(false);
+  };
 
   // 눈 파티클
   useEffect(() => {
@@ -68,69 +142,294 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => 
     return () => { window.removeEventListener("resize", resize); cancelAnimationFrame(raf); };
   }, []);
 
-  // ── 로그인 아트 좌표(%) ──
-  const TAB_L = { left: "33.9%", top: "42.6%", width: "15.6%", height: "7%" };
-  const TAB_R = { left: "50.2%", top: "42.6%", width: "12.9%", height: "7%" };
-  const LG_ID = { left: "38%", top: "56.6%", width: "23.6%", height: "5.6%" };
-  const LG_PW = { left: "38%", top: "68.2%", width: "23.6%", height: "5.6%" };
-  const LG_BTN = { left: "36.1%", top: "76.6%", width: "26.9%", height: "7.4%" };
-  // ── 회원가입 아트(재배치: 4칸 고른 간격) 좌표(%) — 틀(알약)에 정확히 1:1 ──
-  const SU_ID = { left: "36.7%", top: "37.4%", width: "26.2%", height: "5.3%" };
-  const SU_NICK = { left: "36.7%", top: "47.6%", width: "26.2%", height: "5.3%" };
-  const SU_PW = { left: "36.7%", top: "57.7%", width: "26.2%", height: "5.3%" };
-  const SU_PWC = { left: "36.7%", top: "67.8%", width: "26.2%", height: "5.3%" };
-  const SU_BTN = { left: "35%", top: "77%", width: "30%", height: "7.5%" };
-  const SU_BACK = { left: "40%", top: "84.5%", width: "20%", height: "4%" };
-
-    const inputCls = "absolute bg-transparent px-[1.1cqw] text-[1.5cqw] font-bold leading-none text-cyan-50 caret-cyan-300 outline-none [text-shadow:0_1px_2px_rgba(0,8,16,0.85)] placeholder:font-normal placeholder:text-slate-400/75";
-  // 회원가입 입력 — 한글이 라인박스 위에 떠서 위로 보이므로 pt로 눌러 틀 수직 중앙 정렬
-  const suInputCls = "absolute bg-transparent px-[1.9cqw] pt-[1cqw] text-[1.5cqw] font-bold leading-none text-cyan-50 caret-cyan-300 outline-none [text-shadow:0_1px_2px_rgba(0,8,16,0.85)] placeholder:font-normal placeholder:text-slate-400/75";
-
   return (
     <main className="relative flex min-h-[100dvh] w-full flex-col items-center overflow-x-hidden bg-[#05070d] text-white">
-      {/* 전체화면 블러 배경(레터박스 가로 선 제거) */}
-      <img src={LOGIN_ART} alt="" aria-hidden className="fixed inset-0 h-full w-full scale-110 select-none object-cover blur-2xl brightness-[0.5]" draggable={false} />
+      {/* 전체화면 배경 아트 + 가독성용 어둠 그라데이션 */}
+      <img src={LOGIN_BG} alt="" aria-hidden className="fixed inset-0 h-full w-full select-none object-cover" draggable={false} />
+      <div aria-hidden className="pointer-events-none fixed inset-0 bg-gradient-to-b from-[#05070d]/35 via-[#05070d]/25 to-[#05070d]/80" />
 
-      {/* 아트 스테이지(원본 1024 영역 = 컨트롤 좌표 기준) + 투명 컨트롤.
-          제목·로그인 창은 확대하지 않고, 좌우 확장 아트가 스테이지 밖으로 뻗어 화면 가로를 채움 */}
-      <div className="relative z-[1] flex w-full shrink-0 justify-center overflow-hidden">
-        <div className="relative aspect-[1024/572] shrink-0 [container-type:size]" style={{ width: "min(100vw, calc(80dvh * 1024 / 572))" }}>
-          <img src={mode === "login" ? LOGIN_WIDE : SIGNUP_WIDE} alt="팬더스 — 로그라이크 생존" className="absolute top-0 h-full max-w-none select-none" style={{ width: WIDE_W, left: WIDE_LEFT, maskImage: STAGE_MASK, WebkitMaskImage: STAGE_MASK }} draggable={false} />
-
-          <form onSubmit={submit}>
-            {mode === "login" ? (
-              <>
-                <button type="button" onClick={() => swap("login")} aria-label="로그인" className="absolute cursor-pointer rounded-lg" style={TAB_L} />
-                <button type="button" onClick={() => swap("signup")} aria-label="회원가입" className="absolute cursor-pointer rounded-lg" style={TAB_R} />
-                <input className={inputCls} style={LG_ID} value={id} autoFocus onChange={(e) => setId(e.target.value)} placeholder="3~16자" aria-label="아이디" />
-                <input className={inputCls} style={LG_PW} type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="4자 이상" aria-label="비밀번호" />
-                <button type="submit" disabled={busy} aria-label="로그인" className="absolute cursor-pointer rounded-xl" style={LG_BTN} />
-              </>
-            ) : (
-              <>
-                <input className={suInputCls} style={SU_ID} value={id} autoFocus onChange={(e) => setId(e.target.value)} placeholder="3~16자" aria-label="아이디" />
-                <input className={suInputCls} style={SU_NICK} value={nick} maxLength={16} onChange={(e) => setNick(e.target.value)} placeholder="게임에 표시될 이름" aria-label="유저이름" />
-                <input className={suInputCls} style={SU_PW} type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="4자 이상" aria-label="비밀번호" />
-                <input className={suInputCls} style={SU_PWC} type="password" value={pwc} onChange={(e) => setPwc(e.target.value)} placeholder="다시 입력" aria-label="비밀번호 확인" />
-                <button type="submit" disabled={busy} aria-label="회원가입" className="absolute cursor-pointer rounded-xl" style={SU_BTN} />
-                <button type="button" onClick={() => swap("login")} aria-label="로그인으로 돌아가기" className="absolute cursor-pointer rounded" style={SU_BACK} />
-              </>
-            )}
+      {mode === "login" ? (
+        /* ── 로그인 ── */
+        <AuthPanel
+          frame="/login-frame.png" aspect="501 / 587" width="25rem"
+          title="로그인" subtitle="LOGIN" titleTop="14%" subtitleTop="20.5%"
+          hollow={{ top: "24.7%", left: "14.8%", right: "12.8%", bottom: "13.1%" }}
+        >
+          <form onSubmit={submit} className="flex flex-col gap-3">
+            <Field
+              label="아이디" icon={<UserIcon />}
+              value={id} onChange={setId} autoFocus maxLength={16}
+              placeholder="아이디를 입력하세요." status={null} hideStatus
+            />
+            <Field
+              label="비밀번호" icon={<LockIcon />}
+              value={pw} onChange={setPw} type={showPw ? "text" : "password"}
+              placeholder="비밀번호를 입력하세요." status={null} hideStatus
+              reveal={showPw} onReveal={() => setShowPw((v) => !v)}
+            />
+            <SubmitButton label="로그인" disabled={busy} />
+            <button
+              type="button" onClick={() => swap("signup")}
+              className="mt-0.5 cursor-pointer text-center text-[0.85rem] font-semibold text-slate-300 transition hover:text-cyan-100"
+            >
+              계정이 없으신가요? <span className="font-bold text-cyan-300">회원가입 →</span>
+            </button>
           </form>
-        </div>
-      </div>
+        </AuthPanel>
+      ) : (
+        /* ── 회원가입 ── */
+        <AuthPanel
+          frame="/signup-frame.png" aspect="516 / 630" width="32rem"
+          title="회원가입" subtitle="SIGN UP" titleTop="19%" subtitleTop="25.5%"
+          hollow={{ top: "29.4%", left: "14.3%", right: "15.5%", bottom: "13.5%" }}
+        >
+          <form onSubmit={submit} className="flex flex-col gap-1.5">
+            <Field
+              label="유저이름" icon={<UserIcon />}
+              value={nick} onChange={setNick} autoFocus maxLength={16}
+              placeholder="이름을 입력하세요." status={nickV}
+            />
+            <Field
+              label="아이디" icon={<UserIcon />}
+              value={id} onChange={setId} maxLength={16}
+              placeholder="아이디를 입력하세요." status={idV}
+            />
+            <Field
+              label="비밀번호" icon={<LockIcon />}
+              value={pw} onChange={setPw} type={showPw ? "text" : "password"}
+              placeholder="비밀번호를 입력하세요." status={pwV}
+              reveal={showPw} onReveal={() => setShowPw((v) => !v)}
+            />
+            <Field
+              label="비밀번호 확인" icon={<LockIcon />}
+              value={pwc} onChange={setPwc} type={showPwc ? "text" : "password"}
+              placeholder="비밀번호를 다시 입력하세요." status={pwcV}
+              reveal={showPwc} onReveal={() => setShowPwc((v) => !v)}
+            />
+            <SubmitButton label="회원가입" disabled={busy || !canSubmit} />
+            <button
+              type="button" onClick={() => swap("login")}
+              className="mt-0.5 cursor-pointer text-center text-[0.85rem] font-semibold text-slate-300 transition hover:text-cyan-100"
+            >
+              이미 계정이 있으신가요? <span className="font-bold text-cyan-300">로그인 →</span>
+            </button>
+          </form>
+        </AuthPanel>
+      )}
 
-      <SiteFooter plain className="relative z-[1] -mt-[4dvh] mb-4 px-4" />
+      <SiteFooter plain className="relative z-[1] mb-4 mt-2 px-4" />
 
       {/* 눈 */}
       <canvas ref={canvasRef} className="pointer-events-none fixed inset-0 z-10 h-full w-full" />
 
-      {/* 에러 토스트 */}
+      {/* 제출 오류 토스트 */}
       {error && (
         <div className="fixed left-1/2 top-6 z-20 -translate-x-1/2 rounded-xl border border-rose-500/50 bg-rose-950/90 px-4 py-2 text-center text-sm font-black text-rose-200 shadow-lg backdrop-blur">
           {error}
         </div>
       )}
+
+      {/* 로그인 전 인트로 영상 — 끝나거나 건너뛰면 서서히 사라지며 로그인 화면 노출 */}
+      {intro && (
+        <div
+          className={
+            "fixed inset-0 z-50 bg-black transition-opacity duration-1000 ease-out " +
+            (introFading ? "pointer-events-none opacity-0" : "opacity-100")
+          }
+        >
+          <video
+            src={INTRO_VIDEO}
+            autoPlay
+            muted
+            playsInline
+            preload="auto"
+            onEnded={endIntro}
+            onError={endIntro}
+            className="h-full w-full object-cover"
+          />
+          {!introFading && (
+            <button
+              type="button"
+              onClick={endIntro}
+              className="absolute bottom-6 right-6 cursor-pointer rounded-full border border-white/25 bg-black/40 px-4 py-2 text-sm font-semibold text-white/90 backdrop-blur transition hover:bg-black/60"
+            >
+              건너뛰기 ›
+            </button>
+          )}
+        </div>
+      )}
     </main>
+  );
+}
+
+// ── 입력 필드(아이콘 배지 라벨 + 입력칸, 검증은 라벨 줄 오른쪽에 표시) ──
+function Field({
+  label, icon, value, onChange, placeholder, status,
+  type = "text", maxLength, autoFocus, reveal, onReveal, hideStatus,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  status: Status;
+  type?: string;
+  maxLength?: number;
+  autoFocus?: boolean;
+  reveal?: boolean;
+  onReveal?: () => void;
+  hideStatus?: boolean;
+}) {
+  return (
+    <div>
+      {/* 아이콘 배지 + 라벨 (+ 검증문구 우측) */}
+      <div className="mb-1 flex items-center gap-2">
+        <span className="flex h-[1.4rem] w-[1.4rem] shrink-0 items-center justify-center rounded-md border border-cyan-300/35 bg-cyan-400/10 text-cyan-300 shadow-[inset_0_0_6px_rgba(56,189,248,0.3)]">
+          {icon}
+        </span>
+        <span className="text-[0.9rem] font-semibold text-slate-100">{label}</span>
+        {!hideStatus && status && (
+          <span className={"ml-auto truncate pl-2 text-[0.68rem] font-semibold " + (status.kind === "ok" ? "text-emerald-300" : "text-rose-300")}>
+            {status.msg}
+          </span>
+        )}
+      </div>
+      <div className="relative">
+        <input
+          type={type}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          maxLength={maxLength}
+          autoFocus={autoFocus}
+          aria-label={label}
+          className={
+            "w-full rounded-lg border bg-[#070e22]/85 py-2 pl-3 text-[0.9rem] font-medium text-cyan-50 caret-cyan-300 outline-none transition " +
+            "[text-shadow:0_1px_2px_rgba(0,8,16,0.6)] shadow-[inset_0_1px_8px_rgba(0,0,0,0.45)] placeholder:font-normal placeholder:text-slate-500 " +
+            "focus:bg-[#0a1430]/90 focus:ring-2 focus:ring-cyan-400/25 " +
+            (onReveal ? "pr-10 " : "pr-3 ") +
+            (status?.kind === "err"
+              ? "border-rose-400/50 focus:border-rose-300/70"
+              : status?.kind === "ok"
+                ? "border-emerald-400/45 focus:border-emerald-300/70"
+                : "border-cyan-200/20 focus:border-cyan-300/60")
+          }
+        />
+        {onReveal && (
+          <button
+            type="button" onClick={onReveal} tabIndex={-1}
+            aria-label={reveal ? "비밀번호 숨기기" : "비밀번호 보기"}
+            className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-slate-400 transition hover:text-cyan-200"
+          >
+            {reveal ? <EyeOffIcon /> : <EyeIcon />}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── 공용 인증 패널(프레임 아트 이미지 + 네이비 바 제목 + 빈 중앙 폼) ──
+function AuthPanel({ frame, aspect, width, title, subtitle, titleTop, subtitleTop, hollow, children }: {
+  frame: string;
+  aspect: string;             // "501/587"
+  width: string;              // "25rem"
+  title: string;
+  subtitle: string;
+  titleTop: string;           // 제목 top %
+  subtitleTop: string;        // 서브타이틀 top %(네이비 바 중앙)
+  hollow: { top: string; left: string; right: string; bottom: string }; // 빈 중앙 영역 inset %
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="relative z-[1] flex w-full flex-1 items-center justify-center px-3 py-6">
+      <div className="relative" style={{ width: `min(94vw, ${width})`, aspectRatio: aspect }}>
+        {/* 크리스탈 프레임 아트 */}
+        <img
+          src={frame} alt="" aria-hidden draggable={false}
+          className="pointer-events-none absolute inset-0 z-0 h-full w-full select-none"
+          style={{ objectFit: "fill", filter: "drop-shadow(0 0 26px rgba(56,189,248,0.35))" }}
+        />
+        {/* 제목 */}
+        <div className="absolute inset-x-0 z-10 text-center" style={{ top: titleTop }}>
+          <h1 className="text-[1.9rem] font-black leading-none tracking-[0.12em] [text-indent:0.12em] text-sky-50 [text-shadow:0_2px_2px_rgba(2,12,30,0.85),0_0_16px_rgba(56,189,248,0.65),0_0_34px_rgba(56,189,248,0.45)]">
+            {title}
+          </h1>
+        </div>
+        {/* 서브타이틀 (네이비 바 중앙) */}
+        <div className="absolute inset-x-0 z-10 flex items-center justify-center gap-2 text-[0.66rem] font-bold text-cyan-200/90" style={{ top: subtitleTop }}>
+          <Diamond className="h-[6px] w-[6px]" />
+          <span className="pl-[0.4em] tracking-[0.4em]">{subtitle}</span>
+          <Diamond className="h-[6px] w-[6px]" />
+        </div>
+        {/* 폼 (빈 중앙) */}
+        <div
+          className="absolute z-10 flex flex-col justify-center"
+          style={{ top: hollow.top, left: hollow.left, right: hollow.right, bottom: hollow.bottom }}
+        >
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── 제출 버튼(그라데이션 + 화살표) ──
+function SubmitButton({ label, disabled }: { label: string; disabled?: boolean }) {
+  return (
+    <button
+      type="submit" disabled={disabled}
+      className="group relative flex w-full items-center justify-center rounded-lg border border-cyan-200/50 bg-gradient-to-b from-cyan-400 via-sky-500 to-blue-700 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),inset_0_0_0_1px_rgba(125,211,252,0.3),0_0_22px_rgba(56,189,248,0.55)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-70 disabled:saturate-75"
+    >
+      <span className="text-[1.05rem] font-black tracking-wide text-white [text-shadow:0_1px_3px_rgba(2,12,30,0.65)]">{label}</span>
+      <ChevronRight className="absolute right-4 text-white/90 transition group-hover:translate-x-0.5" />
+    </button>
+  );
+}
+
+// ── 아이콘(인라인 SVG — 항상 선명) ──
+function UserIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="8" r="4" /><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1" />
+    </svg>
+  );
+}
+function LockIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" />
+    </svg>
+  );
+}
+function EyeIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+function EyeOffIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9.9 4.24A9.1 9.1 0 0 1 12 4c6.5 0 10 7 10 7a13.2 13.2 0 0 1-2.16 2.92M6.5 6.5A13.3 13.3 0 0 0 2 11s3.5 7 10 7a9.3 9.3 0 0 0 4.3-1M3 3l18 18" />
+    </svg>
+  );
+}
+// 작은 다이아몬드(제목 장식용)
+function Diamond({ className = "" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 10 10" fill="none" aria-hidden>
+      <path d="M5 0 9.5 5 5 10 0.5 5Z" fill="#7dd3fc" stroke="#e0f2fe" strokeWidth="0.7" />
+      <path d="M5 0 7.25 5 5 10 2.75 5Z" fill="rgba(255,255,255,0.3)" />
+    </svg>
+  );
+}
+// 오른쪽 화살표(버튼용)
+function ChevronRight({ className = "" }: { className?: string }) {
+  return (
+    <svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M9 6l6 6-6 6" />
+    </svg>
   );
 }

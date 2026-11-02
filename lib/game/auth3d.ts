@@ -46,8 +46,23 @@ export function validateUsername(u: string): string | null {
   return null;
 }
 export function validatePassword(p: string): string | null {
-  if (p.length < 4 || p.length > 32) return "비밀번호는 4~32자여야 합니다.";
+  if (p.length < 8) return "비밀번호는 8자 이상이어야 합니다.";
+  if (p.length > 32) return "비밀번호는 32자 이하여야 합니다.";
   return null;
+}
+
+// 실시간 입력 검증용 — 이미 사용 중인 아이디/닉네임인지 (대소문자 무시)
+export function isUsernameTaken(u: string): boolean {
+  const name = u.trim().toLowerCase();
+  if (!name) return false;
+  if (name === ADMIN_ID.toLowerCase()) return true;
+  return readUsers().some((x) => x.username.toLowerCase() === name);
+}
+export function isNicknameTaken(n: string): boolean {
+  const name = n.trim().toLowerCase();
+  if (!name) return false;
+  if (name === ADMIN_DISPLAY.toLowerCase()) return true;
+  return readUsers().some((x) => x.displayName.trim().toLowerCase() === name);
 }
 
 export type AuthResult = { ok: true; user: SessionUser } | { ok: false; error: string };
@@ -62,6 +77,9 @@ export function register(usernameRaw: string, password: string, displayNameRaw?:
     return { ok: false, error: "이미 사용 중인 아이디입니다." };
   }
   const displayName = (displayNameRaw?.trim() || username).slice(0, 16);
+  if (users.some((u) => u.displayName.trim().toLowerCase() === displayName.toLowerCase())) {
+    return { ok: false, error: "이미 사용 중인 닉네임입니다." };
+  }
   users.push({ username, password: scramble(password), displayName, createdAt: Date.now() });
   writeUsers(users);
   const user: SessionUser = { username, displayName, isAdmin: false };

@@ -1,38 +1,37 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
-// 메인 메뉴 배경 — FHD 아트(public/menu-bg.png, 선명 샤프닝된 "팬더스" 로고 포함)를
-// 화면을 덮는 '비율 고정 스테이지'로 띄우고, 타이틀 아래 동적 배지만 1:1 정렬로 올린다.
+// 메인 메뉴 배경 — 영상(main-bg.mp4)이 재생된 뒤 자연스럽게 정지 이미지(main-bg.jpg)로
+// 전환·유지된다. 제목("팬더스")은 아트에 포함. 화면을 덮는 '비율 고정 스테이지'로 띄우고,
+// 타이틀 아래 동적 배지만 1:1 정렬로 올린다.
 // 생동감: 자동 드리프트 + 마우스 패럴럭스 + 숨쉬기 줌 + 불티 + 안개 + 화톳불 깜빡임.
 const STAGE_SCALE = 0.8;
+const MENU_VIDEO = "/main-bg.mp4";
+const MENU_IMAGE = "/main-bg.jpg";
 const STAGE_MASK = "linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(to bottom, transparent, #000 7%, #000 93%, transparent)";
 
 export default function MenuScene({ heroImg, heroName, stageIcon, stageName }: { heroImg?: string; heroName?: string; stageIcon?: string; stageName?: string }) {
   const parallaxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [videoDone, setVideoDone] = useState(false); // 영상 끝나면 정지 이미지로 전환
 
-  // 패럴럭스(마우스) + 상시 느린 드리프트
+  // 상시 느린 드리프트(마우스 반응 제거 — 더 이상 마우스로 흔들리지 않음)
   useEffect(() => {
     const el = parallaxRef.current;
     if (!el) return;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let raf = 0, tx = 0, ty = 0, cx = 0, cy = 0;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let raf = 0, cx = 0, cy = 0;
     const t0 = performance.now();
-    const onMove = (e: PointerEvent) => {
-      tx = -(e.clientX / window.innerWidth - 0.5) * 2 * 16;
-      ty = -(e.clientY / window.innerHeight - 0.5) * 2 * 12;
-    };
     const tick = (now: number) => {
       const d = (now - t0) * 0.00045;
-      cx += (tx + Math.sin(d) * 6 - cx) * 0.045;
-      cy += (ty + Math.cos(d * 0.8) * 4 - cy) * 0.045;
+      cx += (Math.sin(d) * 6 - cx) * 0.045;
+      cy += (Math.cos(d * 0.8) * 4 - cy) * 0.045;
       el.style.transform = `translate3d(${cx.toFixed(2)}px, ${cy.toFixed(2)}px, 0)`;
       raf = requestAnimationFrame(tick);
     };
-    if (!reduce) window.addEventListener("pointermove", onMove, { passive: true });
     raf = requestAnimationFrame(tick);
-    return () => { window.removeEventListener("pointermove", onMove); cancelAnimationFrame(raf); };
+    return () => cancelAnimationFrame(raf);
   }, []);
 
   // 불티 파티클
@@ -89,17 +88,26 @@ export default function MenuScene({ heroImg, heroName, stageIcon, stageName }: {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-0 flex items-center justify-center overflow-hidden bg-black">
-      {/* 전체화면 블러 배경 — 축소된 스테이지 바깥을 채움 */}
-      <div className="absolute inset-0 scale-110 bg-cover bg-center blur-2xl brightness-[0.45]" style={{ backgroundImage: "url(/menu-bg.png)" }} />
+      {/* 전체화면 블러 배경 — 축소된 스테이지 바깥을 채움(정지 이미지 블러) */}
+      <div className="absolute inset-0 scale-110 bg-cover bg-center blur-2xl brightness-[0.45]" style={{ backgroundImage: `url(${MENU_IMAGE})` }} />
       {/* 비율 고정 스테이지(= 아트). cover 크기의 80%로 줄여 제목·배지가 덜 커 보이게, 가장자리는 마스크로 블러 배경에 녹임.
           비율이 고정이라 내부 오버레이(cqw)가 아트와 항상 1:1 정렬됨 */}
       <div className="relative aspect-[16/9] shrink-0 [container-type:size]" style={{ width: `calc(max(100vw, 100dvh * 16 / 9) * ${STAGE_SCALE})`, maskImage: STAGE_MASK, WebkitMaskImage: STAGE_MASK, maskComposite: "intersect", WebkitMaskComposite: "source-in" }}>
         {/* 아트 + 오버레이 (패럴럭스 래퍼 > 숨쉬기 줌) */}
         <div ref={parallaxRef} className="absolute inset-0 will-change-transform">
           <div className="menuArt absolute inset-0">
-            <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: "url(/menu-bg.png)" }} />
+            {/* 정지 이미지(항상 아래에 깔림) — 영상 종료 후 자연스럽게 유지 */}
+            <img src={MENU_IMAGE} alt="" aria-hidden draggable={false} className="absolute inset-0 h-full w-full select-none object-cover object-center" />
+            {/* 배경 영상 — 재생 후 페이드아웃되며 정지 이미지로 전환 */}
+            <video
+              src={MENU_VIDEO}
+              autoPlay muted playsInline preload="auto"
+              onEnded={() => setVideoDone(true)}
+              onError={() => setVideoDone(true)}
+              className={"absolute inset-0 h-full w-full select-none object-cover object-center transition-opacity duration-1000 ease-out " + (videoDone ? "opacity-0" : "opacity-100")}
+            />
 
-            {/* 제목(팬더스)·부제는 아트에 포함(FHD 샤프닝) — 오버레이 없음 */}
+            {/* 제목(팬더스)·부제는 아트/영상에 포함 — 오버레이 없음 */}
 
             {/* 동적 배지 — 베이크 배지 위에 정확히 덮음(얼룩 없음) */}
             {heroName && (
