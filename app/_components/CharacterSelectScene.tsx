@@ -9,7 +9,6 @@ import type { SaveData } from "@/lib/game/save3d";
 
 // 캐릭터 선택 풀스크린 씬(70.png) — 던전 배경 + "캐릭터 선택" 타이틀 + 장식 엠블럼 그리드 +
 // 우측 상세 패널(실시간 3D 프리뷰 `key={preview}`로 선택 시 즉시 교체).
-const EMOJI = "'Segoe UI Emoji','Noto Color Emoji','Apple Color Emoji',sans-serif";
 type GradeUI = { label: string; ring: string; text: string; plate: string; glow: string };
 
 export type CharacterSelectSceneProps = {
@@ -38,7 +37,6 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
   const upCopies = upgradeCopyCost(pc.grade, lv);
   const upGold = upgradeGoldCost(pc.grade, lv);
   const canUpgrade = owned && !maxed && copies >= upCopies && save.gold >= upGold;
-  const copyPct = Math.min(100, owned ? (upCopies ? (copies / upCopies) * 100 : 100) : (copies / need) * 100);
 
   return (
     <div className="fixed inset-0 z-40 select-none overflow-hidden bg-black">
@@ -75,27 +73,25 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
             <FrameButton src="/ui/btn-logout.webp" size="3.6cqw" onClick={onLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
           </div>
 
-          {/* 타이틀 */}
-          <div className="absolute left-1/2 top-[3%] -translate-x-1/2"><TitleBanner /></div>
+          {/* 타이틀(이미지) */}
+          <img src="/ui/title-charselect.webp" alt="캐릭터 선택" draggable={false} className="absolute left-1/2 top-[2.5%] -translate-x-1/2 select-none" style={{ width: "34cqw", height: "auto", filter: "drop-shadow(0 0.3cqw 0.6cqw rgba(0,0,0,0.7))" }} />
 
           {/* 캐릭터 그리드 */}
           <div className="pointer-events-auto absolute left-[3%] top-[20%]" style={{ width: "60cqw" }}>
             <div className="grid grid-cols-6" style={{ gap: "1.1cqw" }}>
-              {CHARACTERS.map((c) => {
+              {CHARACTERS.map((c, idx) => {
                 const u = save.owned.includes(c.id);
                 const sel = preview === c.id;
-                const cg = grade[c.grade];
                 return (
-                  <button key={c.id} onClick={() => onPreview(c.id)} className="group relative flex flex-col items-center" style={{ gap: "0.5cqw" }}>
-                    {/* 엠블럼 */}
-                    <span className="relative block aspect-square w-full rounded-[1.4cqw] transition-all group-hover:-translate-y-[0.3cqw]"
-                      style={{ padding: "0.5cqw", background: sel ? "linear-gradient(160deg,#ffe9a8,#b07a22)" : "linear-gradient(160deg,#5c6474,#23272f)", boxShadow: sel ? "0 0 1.6cqw rgba(255,190,80,0.85), 0 0.3cqw 0.6cqw rgba(0,0,0,0.6)" : "0 0.3cqw 0.6cqw rgba(0,0,0,0.6)" }}>
-                      <span className={`relative flex h-full w-full items-center justify-center rounded-[1cqw] ring-1 ${cg.ring}`}
-                        style={{ backgroundImage: `radial-gradient(circle at 36% 26%, rgba(255,255,255,0.45), rgba(255,255,255,0) 55%), ${cg.plate}`, boxShadow: "inset 0 0.2cqw 0.3cqw rgba(255,255,255,0.35), inset 0 -0.3cqw 0.6cqw rgba(0,0,0,0.5)" }}>
-                        <span className={!u ? "opacity-70 grayscale" : ""} style={{ fontFamily: EMOJI, fontSize: "3.6cqw", filter: "drop-shadow(0 0.15cqw 0.2cqw rgba(0,0,0,0.5))" }}>{c.icon}</span>
-                        {!u && <span className="absolute" style={{ fontSize: "1.8cqw", right: "0.3cqw", bottom: "0.2cqw" }}>🔒</span>}
-                        {save.selected === c.id && <span className="absolute left-[0.3cqw] top-[0.1cqw] rounded-full bg-emerald-500 font-black text-black" style={{ fontSize: "0.9cqw", padding: "0 0.4cqw" }}>✓</span>}
-                      </span>
+                  <button key={c.id} onClick={() => onPreview(c.id)} className="group relative flex flex-col items-center" style={{ gap: "0.4cqw" }}>
+                    {/* 엠블럼(이미지) + 선택 시 불 이펙트 */}
+                    <span className="relative block w-full">
+                      {sel && <img src="/ui/emblem-fx.webp" alt="" aria-hidden draggable={false} className="emblemFx pointer-events-none absolute left-[49%] top-1/2 z-0 -translate-x-1/2 -translate-y-1/2 select-none" style={{ width: "166%", height: "auto" }} />}
+                      <img src={`/ui/cemb-${idx}.webp`} alt={c.name} draggable={false}
+                        className={`relative z-[1] block h-auto w-full select-none transition-transform duration-150 group-hover:-translate-y-[0.3cqw] ${!u ? "opacity-55 grayscale" : ""}`}
+                        style={{ filter: sel ? "brightness(1.06) drop-shadow(0 0 0.9cqw rgba(255,190,80,0.9))" : "drop-shadow(0 0.3cqw 0.5cqw rgba(0,0,0,0.6))" }} />
+                      {!u && <span className="pointer-events-none absolute drop-shadow" style={{ right: "8%", bottom: "6%", fontSize: "1.9cqw" }}>🔒</span>}
+                      {save.selected === c.id && <span className="pointer-events-none absolute rounded-full bg-emerald-500 font-black text-black" style={{ left: "4%", top: "2%", fontSize: "0.9cqw", padding: "0 0.4cqw" }}>✓</span>}
                     </span>
                     <span className="whitespace-nowrap font-black leading-none" style={{ fontSize: "1cqw", color: sel ? "#fcd34d" : "#e2e8f0", textShadow: "0 0.08cqw 0.2cqw rgba(0,0,0,0.95)" }}>{c.name}</span>
                   </button>
@@ -143,18 +139,22 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
               <div className="font-black text-white" style={{ fontSize: "1.2cqw" }}>{pc.abilityName}</div>
               <div className="leading-tight text-slate-300" style={{ fontSize: "0.95cqw", marginTop: "0.2cqw" }}>{pc.desc}</div>
             </div>
-            {/* 사본 진행도 */}
+            {/* 자본(골드) */}
             <div>
-              <div className="mb-[0.3cqw] flex justify-between font-bold text-slate-300" style={{ fontSize: "0.9cqw" }}><span>🧩 사본</span><span>{copies}{owned ? "" : ` / ${need}`}</span></div>
+              <div className="mb-[0.3cqw] flex justify-between font-bold" style={{ fontSize: "0.9cqw" }}><span className="text-amber-200">💰 자본</span><span className="text-amber-100">{save.gold.toLocaleString()}</span></div>
               <div className="overflow-hidden rounded-full border border-black/50 bg-black/55" style={{ height: "1cqw" }}>
-                <div className="h-full bg-gradient-to-r from-fuchsia-400 to-violet-500" style={{ width: `${copyPct}%` }} />
+                <div className="h-full bg-gradient-to-r from-amber-300 to-amber-600" style={{ width: `${Math.min(100, Math.max(8, (save.gold / 50000) * 100))}%`, boxShadow: "0 0 0.6cqw rgba(255,190,80,0.7)" }} />
               </div>
             </div>
-            {/* 액션 */}
+            {/* 액션(버튼 프레임) */}
             {owned ? (
               <div className="flex flex-col" style={{ gap: "0.6cqw" }}>
-                <PanelBtn tone={isSel ? "sel" : "green"} disabled={isSel} onClick={() => onSelect(pc.id)}>{isSel ? "선택됨 ✓" : "이 영웅 선택"}</PanelBtn>
-                <PanelBtn tone="gold" disabled={!canUpgrade} onClick={() => onUpgrade(pc.id)}>{maxed ? "최대 강화 ★" : `강화 (🧩${upCopies} · 🪙${upGold.toLocaleString()})`}</PanelBtn>
+                {isSel
+                  ? <FrameTextBtn src="/ui/btn-select.webp" disabled onClick={() => {}} />
+                  : <FrameTextBtn src="/ui/btn-select.webp" onClick={() => onSelect(pc.id)} overlay="이 영웅 선택" />}
+                {maxed
+                  ? <FrameTextBtn src="/ui/btn-upgrade.webp" disabled onClick={() => {}} />
+                  : <FrameTextBtn src="/ui/btn-upgrade.webp" disabled={!canUpgrade} onClick={() => onUpgrade(pc.id)} overlay={`강화 (🧩${upCopies} · 🪙${upGold.toLocaleString()})`} />}
               </div>
             ) : save.selectorTickets > 0 ? (
               <PanelBtn tone="fuchsia" onClick={() => onClaim(pc.id)}>⭐ 지정 선택권으로 해금</PanelBtn>
@@ -171,7 +171,9 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
         @keyframes csFlk { 0%,100% { opacity:.5; } 45% { opacity:.8; } 65% { opacity:.4; } }
         .csFlick  { animation: csFlk 3.1s ease-in-out infinite; }
         .csFlick2 { animation: csFlk 2.5s ease-in-out infinite .5s; }
-        @media (prefers-reduced-motion: reduce) { .csArt,.csFlick,.csFlick2 { animation: none; } }
+        @keyframes emFx { 0%,100% { opacity:.82; transform: translate(-50%,-50%) scale(1) rotate(0deg);} 50% { opacity:1; transform: translate(-50%,-50%) scale(1.045) rotate(0.4deg);} }
+        .emblemFx { animation: emFx 1.25s ease-in-out infinite; filter: drop-shadow(0 0 1cqw rgba(255,160,50,0.75)); }
+        @media (prefers-reduced-motion: reduce) { .csArt,.csFlick,.csFlick2,.emblemFx { animation: none; } }
       `}</style>
     </div>
   );
@@ -204,27 +206,17 @@ function PanelBtn({ tone, disabled, onClick, children }: { tone: string; disable
   );
 }
 
-// "캐릭터 선택" 장식 타이틀(금색 텍스트 + 금속 배너 프레임)
-function TitleBanner() {
+// 버튼 프레임 이미지(글자 박힘) + 선택적 동적 텍스트 오버레이(+마스크로 박힌 글자 가림)
+function FrameTextBtn({ src, disabled, onClick, overlay }: { src: string; disabled?: boolean; onClick: () => void; overlay?: React.ReactNode }) {
   return (
-    <div className="relative flex items-center justify-center" style={{ width: "40cqw", height: "9cqw" }}>
-      <svg viewBox="0 0 600 130" className="absolute inset-0 h-full w-full" preserveAspectRatio="xMidYMid meet" aria-hidden>
-        <defs>
-          <linearGradient id="csM" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#4b4357" /><stop offset="48%" stopColor="#241f2e" /><stop offset="100%" stopColor="#14111a" /></linearGradient>
-          <linearGradient id="csG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#ffe9a8" /><stop offset="100%" stopColor="#9c6a1e" /></linearGradient>
-        </defs>
-        <path d="M110,22 L74,2 L92,24 L66,22 L120,40 Z" fill="url(#csM)" stroke="#7a6038" strokeWidth="2" strokeLinejoin="round" />
-        <path d="M490,22 L526,2 L508,24 L534,22 L480,40 Z" fill="url(#csM)" stroke="#7a6038" strokeWidth="2" strokeLinejoin="round" />
-        <path d="M40,65 L112,24 L250,24 Q300,13 350,24 L488,24 L560,65 L488,106 L350,106 Q300,117 250,106 L112,106 Z" fill="url(#csM)" stroke="#8a6a3a" strokeWidth="3.5" strokeLinejoin="round" />
-        <path d="M62,65 L120,34 L252,34 Q300,25 348,34 L480,34 L538,65 L480,96 L348,96 Q300,105 252,96 L120,96 Z" fill="none" stroke="url(#csG)" strokeWidth="2" strokeLinejoin="round" opacity="0.9" />
-        <path d="M300,6 L312,20 L300,34 L288,20 Z" fill="#c4a6ff" stroke="#5a3a08" strokeWidth="1.2" strokeLinejoin="round" />
-        <circle cx="66" cy="65" r="4" fill="url(#csG)" stroke="#5a3a08" strokeWidth="1" />
-        <circle cx="534" cy="65" r="4" fill="url(#csG)" stroke="#5a3a08" strokeWidth="1" />
-      </svg>
-      <span className="relative bg-gradient-to-b from-[#fff3c0] via-[#ffd24d] to-[#a9640f] bg-clip-text font-black text-transparent"
-        style={{ fontSize: "3.6cqw", letterSpacing: "0.08em", WebkitTextStroke: "0.12cqw rgba(45,22,0,0.75)", filter: "drop-shadow(0 0 0.9cqw rgba(190,120,255,0.55)) drop-shadow(0 0.2cqw 0.4cqw rgba(0,0,0,0.9))" }}>
-        캐릭터 선택
-      </span>
-    </div>
+    <button onClick={onClick} disabled={disabled}
+      className="relative block w-full transition-all hover:brightness-110 active:translate-y-[0.1cqw] disabled:cursor-not-allowed disabled:brightness-90 disabled:saturate-[0.85]">
+      <img src={src} alt="" draggable={false} className="block h-auto w-full select-none" />
+      {overlay != null && (
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span className="rounded-[0.6cqw] font-black text-white" style={{ fontSize: "1.2cqw", padding: "0.2cqw 1.3cqw", background: "linear-gradient(180deg,rgba(0,0,0,0.72),rgba(0,0,0,0.56))", textShadow: "0 0.1cqw 0.2cqw rgba(0,0,0,0.9)" }}>{overlay}</span>
+        </span>
+      )}
+    </button>
   );
 }
