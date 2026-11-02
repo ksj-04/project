@@ -63,7 +63,7 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
           <img src="/ui/logo-pandus.webp" alt="팬더스" draggable={false} className="absolute left-[2.5%] top-[2.5%] select-none" style={{ width: "15cqw", height: "auto", filter: "drop-shadow(0 0.3cqw 0.6cqw rgba(0,0,0,0.7))" }} />
 
           {/* 상단바 */}
-          <div className="pointer-events-auto absolute right-[1.5%] top-[1.5%] flex flex-wrap items-center justify-end" style={{ gap: "0.8cqw", maxWidth: "46cqw" }}>
+          <div className="pointer-events-auto absolute z-20 flex flex-wrap items-center justify-end" style={{ right: "calc((100cqw - 100vw) / 2 + 1.2cqw)", top: "calc((56.25cqw - 100dvh) / 2 + 1cqw)", gap: "0.8cqw", maxWidth: "46cqw" }}>
             <FrameStat src="/ui/chip-gold.webp" value={save.gold} size="3.6cqw" panel={{ left: 43, right: 4, top: 24, bottom: 24 }} fontSize="1.25cqw" color="#ffe8ad" maxChars={6} glow="rgba(255,196,80,0.55)" />
             <FrameStat src="/ui/chip-ticket.webp" value={save.tickets} size="3.6cqw" panel={{ left: 46, right: 6, top: 26, bottom: 26 }} fontSize="1.25cqw" color="#d6efff" maxChars={4} glow="rgba(90,190,255,0.55)" />
             {save.selectorTickets > 0 && <FrameStat src="/ui/chip-star.webp" value={save.selectorTickets} size="3.6cqw" panel={{ left: 46, right: 6, top: 26, bottom: 26 }} fontSize="1.25cqw" color="#f1d4ff" maxChars={4} glow="rgba(200,110,255,0.55)" />}
@@ -77,23 +77,22 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
           <img src="/ui/title-charselect.webp" alt="캐릭터 선택" draggable={false} className="absolute left-1/2 top-[2.5%] -translate-x-1/2 select-none" style={{ width: "34cqw", height: "auto", filter: "drop-shadow(0 0.3cqw 0.6cqw rgba(0,0,0,0.7))" }} />
 
           {/* 캐릭터 그리드 */}
-          <div className="pointer-events-auto absolute left-[3%] top-[20%]" style={{ width: "60cqw" }}>
-            <div className="grid grid-cols-6" style={{ gap: "1.1cqw" }}>
+          <div className="pointer-events-auto absolute left-[9%] top-[21%]" style={{ width: "50cqw" }}>
+            <div className="grid grid-cols-5" style={{ gap: "1.4cqw 1.8cqw" }}>
               {CHARACTERS.map((c, idx) => {
                 const u = save.owned.includes(c.id);
                 const sel = preview === c.id;
                 return (
-                  <button key={c.id} onClick={() => onPreview(c.id)} className="group relative flex flex-col items-center" style={{ gap: "0.4cqw" }}>
-                    {/* 엠블럼(이미지) + 선택 시 불 이펙트 */}
-                    <span className="relative block w-full">
-                      {sel && <img src="/ui/emblem-fx.webp" alt="" aria-hidden draggable={false} className="emblemFx pointer-events-none absolute left-[49%] top-1/2 z-0 -translate-x-1/2 -translate-y-1/2 select-none" style={{ width: "166%", height: "auto" }} />}
+                  <button key={c.id} onClick={() => onPreview(c.id)} className={`group relative block outline-none ${sel ? "z-10" : "z-0"}`}>
+                    {/* 엠블럼 카드+명판(이미지, 168x260) + 선택 시 불 프레임(카드 나무틀에 정렬) */}
+                    <span className="relative block w-full transition-transform duration-150 group-hover:-translate-y-[0.3cqw]">
                       <img src={`/ui/cemb-${idx}.webp`} alt={c.name} draggable={false}
-                        className={`relative z-[1] block h-auto w-full select-none transition-transform duration-150 group-hover:-translate-y-[0.3cqw] ${!u ? "opacity-55 grayscale" : ""}`}
-                        style={{ filter: sel ? "brightness(1.06) drop-shadow(0 0 0.9cqw rgba(255,190,80,0.9))" : "drop-shadow(0 0.3cqw 0.5cqw rgba(0,0,0,0.6))" }} />
-                      {!u && <span className="pointer-events-none absolute drop-shadow" style={{ right: "8%", bottom: "6%", fontSize: "1.9cqw" }}>🔒</span>}
-                      {save.selected === c.id && <span className="pointer-events-none absolute rounded-full bg-emerald-500 font-black text-black" style={{ left: "4%", top: "2%", fontSize: "0.9cqw", padding: "0 0.4cqw" }}>✓</span>}
+                        className={`relative block h-auto w-full select-none ${!u ? "opacity-55 grayscale" : ""}`}
+                        style={{ filter: sel ? "brightness(1.08)" : "drop-shadow(0 0.3cqw 0.5cqw rgba(0,0,0,0.6))" }} />
+                      {sel && <img key={c.id} src="/ui/emblem-fx.webp" alt="" aria-hidden draggable={false} className="emblemFx pointer-events-none absolute max-w-none select-none" style={{ left: "-12%", top: "-4%", width: "124.6%", height: "auto" }} />}
+                      {!u && <span className="pointer-events-none absolute drop-shadow" style={{ right: "10%", top: "56%", fontSize: "1.7cqw" }}>🔒</span>}
+                      {save.selected === c.id && <span className="pointer-events-none absolute rounded-full bg-emerald-500 font-black text-black" style={{ left: "8%", top: "11%", fontSize: "0.9cqw", padding: "0 0.4cqw" }}>✓</span>}
                     </span>
-                    <span className="whitespace-nowrap font-black leading-none" style={{ fontSize: "1cqw", color: sel ? "#fcd34d" : "#e2e8f0", textShadow: "0 0.08cqw 0.2cqw rgba(0,0,0,0.95)" }}>{c.name}</span>
                   </button>
                 );
               })}
@@ -101,12 +100,12 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
           </div>
 
           {/* 뒤로 */}
-          <div className="pointer-events-auto absolute bottom-[3%] left-[31%] -translate-x-1/2">
+          <div className="pointer-events-auto absolute bottom-[4%] left-[34%] -translate-x-1/2">
             <FrameButton src="/ui/btn-back.webp" size="4.2cqw" onClick={onBack} title="뒤로" glow="rgba(255,120,40,0.6)" />
           </div>
 
           {/* ══ 우측 상세 패널 ══ */}
-          <div className="pointer-events-auto absolute right-[2%] top-[11.5%] flex flex-col rounded-[1.6cqw]" style={{ width: "30cqw", padding: "1cqw", gap: "0.55cqw", background: "linear-gradient(180deg,rgba(26,20,34,0.94),rgba(9,7,15,0.96))", border: "0.18cqw solid rgba(212,175,95,0.5)", boxShadow: "0 0.6cqw 1.6cqw rgba(0,0,0,0.7), inset 0 0.12cqw 0.3cqw rgba(255,220,150,0.22)" }}>
+          <div className="pointer-events-auto absolute right-[2%] top-[11.5%] flex flex-col rounded-[1.6cqw]" style={{ width: "30cqw", padding: "0.9cqw", gap: "0.45cqw", background: "linear-gradient(180deg,rgba(26,20,34,0.94),rgba(9,7,15,0.96))", border: "0.18cqw solid rgba(212,175,95,0.5)", boxShadow: "0 0.6cqw 1.6cqw rgba(0,0,0,0.7), inset 0 0.12cqw 0.3cqw rgba(255,220,150,0.22)" }}>
             {/* 헤더 */}
             <div className="flex items-center justify-between">
               <span className={`rounded-[0.5cqw] font-black ring-1 ${g.text} ${g.ring}`} style={{ fontSize: "1.1cqw", padding: "0.2cqw 0.7cqw" }}>{g.label}</span>
@@ -115,7 +114,7 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
                 : <span className="font-black text-slate-400" style={{ fontSize: "1.1cqw" }}>미보유</span>}
             </div>
             {/* 프리뷰(룬 단상) */}
-            <div className={`relative overflow-hidden rounded-[1.2cqw] ring-1 ring-white/15 ${g.glow}`} style={{ height: "13cqw", background: "radial-gradient(circle at 50% 28%, rgba(60,70,100,0.5), rgba(5,7,15,0.92))" }}>
+            <div className={`relative overflow-hidden rounded-[1.2cqw] ring-1 ring-white/15 ${g.glow}`} style={{ height: "10.5cqw", background: "radial-gradient(circle at 50% 28%, rgba(60,70,100,0.5), rgba(5,7,15,0.92))" }}>
               <CharacterPreview key={pc.id} ability={pc.ability} color={pc.color} className="absolute inset-0 h-full w-full" />
               {/* 룬 단상 글로우 */}
               <div className="pointer-events-none absolute bottom-[6%] left-1/2 h-[14%] w-[62%] -translate-x-1/2 rounded-[50%]" style={{ background: "radial-gradient(ellipse,rgba(120,180,255,0.5),transparent 65%)", filter: "blur(0.4cqw)" }} />
@@ -148,7 +147,7 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
             </div>
             {/* 액션(버튼 프레임) */}
             {owned ? (
-              <div className="flex flex-col" style={{ gap: "0.6cqw" }}>
+              <div className="mx-auto flex flex-col" style={{ width: "82%", gap: "0.4cqw" }}>
                 {isSel
                   ? <FrameTextBtn src="/ui/btn-select.webp" disabled onClick={() => {}} />
                   : <FrameTextBtn src="/ui/btn-select.webp" onClick={() => onSelect(pc.id)} overlay="이 영웅 선택" />}
@@ -171,8 +170,9 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
         @keyframes csFlk { 0%,100% { opacity:.5; } 45% { opacity:.8; } 65% { opacity:.4; } }
         .csFlick  { animation: csFlk 3.1s ease-in-out infinite; }
         .csFlick2 { animation: csFlk 2.5s ease-in-out infinite .5s; }
-        @keyframes emFx { 0%,100% { opacity:.82; transform: translate(-50%,-50%) scale(1) rotate(0deg);} 50% { opacity:1; transform: translate(-50%,-50%) scale(1.045) rotate(0.4deg);} }
-        .emblemFx { animation: emFx 1.25s ease-in-out infinite; filter: drop-shadow(0 0 1cqw rgba(255,160,50,0.75)); }
+        @keyframes emFxIn { 0% { opacity:0; transform: scale(.88); filter: brightness(2.2) drop-shadow(0 0 2cqw rgba(255,190,80,1)); } 60% { opacity:1; transform: scale(1.04); } 100% { opacity:1; transform: scale(1); } }
+        @keyframes emFx { 0%,100% { opacity:.86; transform: scale(1);} 30% { opacity:1; transform: scale(1.012);} 55% { opacity:.92; transform: scale(.998);} 80% { opacity:1; transform: scale(1.018);} }
+        .emblemFx { transform-origin: 50% 46%; animation: emFxIn .35s ease-out both, emFx 1.1s ease-in-out .35s infinite; filter: drop-shadow(0 0 0.8cqw rgba(255,140,40,0.7)); }
         @media (prefers-reduced-motion: reduce) { .csArt,.csFlick,.csFlick2,.emblemFx { animation: none; } }
       `}</style>
     </div>

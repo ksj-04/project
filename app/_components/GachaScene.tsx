@@ -213,7 +213,7 @@ export default function GachaScene(props: GachaSceneProps) {
           </div>
 
           {/* 상단바(우상단) */}
-          <div className="pointer-events-auto absolute right-[1.5%] top-[1%] flex flex-wrap items-center justify-end" style={{ gap: "0.8cqw", maxWidth: "46cqw" }}>
+          <div className="pointer-events-auto absolute z-20 flex flex-wrap items-center justify-end" style={{ right: "calc((100cqw - 100vw) / 2 + 1.2cqw)", top: "calc((56.25cqw - 100dvh) / 2 + 1cqw)", gap: "0.8cqw", maxWidth: "46cqw" }}>
             <FrameStat src="/ui/chip-gold.webp"   value={gold}            size="3.6cqw" panel={{ left: 43, right: 4, top: 24, bottom: 24 }} fontSize="1.25cqw" color="#ffe8ad" maxChars={6} glow="rgba(255,196,80,0.55)" />
             <FrameStat src="/ui/chip-ticket.webp" value={tickets}         size="3.6cqw" panel={{ left: 46, right: 6, top: 26, bottom: 26 }} fontSize="1.25cqw" color="#d6efff" maxChars={4} glow="rgba(90,190,255,0.55)" />
             {selectorTickets > 0 && <FrameStat src="/ui/chip-star.webp" value={selectorTickets} size="3.6cqw" panel={{ left: 46, right: 6, top: 26, bottom: 26 }} fontSize="1.25cqw" color="#f1d4ff" maxChars={4} glow="rgba(200,110,255,0.55)" />}
