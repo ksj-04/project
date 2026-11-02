@@ -8,3 +8,7 @@ export const SITE_URL = (
     ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
     : "http://localhost:3000")
 ).replace(/\/$/, "");
+
+// 운영자 정보 — 푸터·안내 페이지에서 사용
+export const OWNER_NAME = "김성진";
+export const OWNER_EMAIL = "kimsj23690@gmail.com";

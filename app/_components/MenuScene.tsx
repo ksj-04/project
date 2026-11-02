@@ -6,6 +6,8 @@ import { useEffect, useRef } from "react";
 // 화면을 덮는 '비율 고정 스테이지'로 띄우고, 타이틀 아래 동적 배지만 1:1 정렬로 올린다.
 // 생동감: 자동 드리프트 + 마우스 패럴럭스 + 숨쉬기 줌 + 불티 + 안개 + 화톳불 깜빡임.
 const EMOJI = "'Segoe UI Emoji','Noto Color Emoji','Apple Color Emoji',sans-serif";
+const STAGE_SCALE = 0.8;
+const STAGE_MASK = "linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(to bottom, transparent, #000 7%, #000 93%, transparent)";
 
 export default function MenuScene({ heroIcon, heroName, stageIcon, stageName }: { heroIcon?: string; heroName?: string; stageIcon?: string; stageName?: string }) {
   const parallaxRef = useRef<HTMLDivElement>(null);
@@ -88,9 +90,11 @@ export default function MenuScene({ heroIcon, heroName, stageIcon, stageName }: 
 
   return (
     <div className="pointer-events-none fixed inset-0 z-0 flex items-center justify-center overflow-hidden bg-black">
-      {/* 비율 고정 스테이지(= 아트). 화면을 '덮도록'(cover) 크게 잡고 부모가 클립 → 레터박스 없음.
+      {/* 전체화면 블러 배경 — 축소된 스테이지 바깥을 채움 */}
+      <div className="absolute inset-0 scale-110 bg-cover bg-center blur-2xl brightness-[0.45]" style={{ backgroundImage: "url(/menu-bg.png)" }} />
+      {/* 비율 고정 스테이지(= 아트). cover 크기의 80%로 줄여 제목·배지가 덜 커 보이게, 가장자리는 마스크로 블러 배경에 녹임.
           비율이 고정이라 내부 오버레이(cqw)가 아트와 항상 1:1 정렬됨 */}
-      <div className="relative aspect-[16/9] shrink-0 [container-type:size]" style={{ width: "max(100vw, calc(100dvh * 16 / 9))" }}>
+      <div className="relative aspect-[16/9] shrink-0 [container-type:size]" style={{ width: `calc(max(100vw, 100dvh * 16 / 9) * ${STAGE_SCALE})`, maskImage: STAGE_MASK, WebkitMaskImage: STAGE_MASK, maskComposite: "intersect", WebkitMaskComposite: "source-in" }}>
         {/* 아트 + 오버레이 (패럴럭스 래퍼 > 숨쉬기 줌) */}
         <div ref={parallaxRef} className="absolute inset-0 will-change-transform">
           <div className="menuArt absolute inset-0">

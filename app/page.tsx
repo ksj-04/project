@@ -101,7 +101,10 @@ export default function Home() {
 
       {/* 상단 바 */}
       <div className="relative z-30 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2">
-        <h1 className={`text-2xl font-black sm:text-3xl [text-shadow:_0_2px_6px_rgba(0,0,0,0.9)] ${screen === "menu" ? "invisible" : ""}`}><span className="text-sky-400">팬</span>더스</h1>
+        <h1 className={screen === "menu" ? "invisible" : ""}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/ui/logo-pandus.webp" alt="팬더스" draggable={false} className="h-14 w-auto select-none sm:h-16" />
+        </h1>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           <FrameStat src="/ui/chip-gold.webp"   value={save.gold}    size="46px" panel={{ left: 43, right: 4, top: 24, bottom: 24 }} fontSize="15px" color="#ffe8ad" maxChars={6} glow="rgba(255,196,80,0.55)" />
           <FrameStat src="/ui/chip-ticket.webp" value={save.tickets} size="46px" panel={{ left: 46, right: 6, top: 26, bottom: 26 }} fontSize="15px" color="#d6efff" maxChars={4} glow="rgba(90,190,255,0.55)" />

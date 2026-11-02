@@ -2,12 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { login, register, type SessionUser } from "@/lib/game/auth3d";
+import SiteFooter from "./SiteFooter";
 
 // 로그인/회원가입 둘 다 "아트 + 완전 투명 컨트롤".
 //  · 로그인  = /login-ice.webp        (로그인 탭 활성 / 아이디·비번 2칸 / 로그인 버튼)
 //  · 회원가입 = /login-ice-signup.webp (회원가입 타이틀 / 4칸 / 회원가입 버튼 / 돌아가기)
 const LOGIN_ART = "/login-ice.webp";
-const SIGNUP_ART = "/login-ice-signup.webp";
+// 좌우 확장판(1684×572) — 원본 1024px 양옆에 가장자리 330px를 반사·블러해 붙임. 가운데는 원본과 동일
+const LOGIN_WIDE = "/login-ice-wide.webp";
+const SIGNUP_WIDE = "/login-ice-signup-wide.webp";
+const WIDE_W = `${(1684 / 1024) * 100}%`;
+const WIDE_LEFT = `${(-330 / 1024) * 100}%`;
+const STAGE_MASK = "linear-gradient(to bottom, #000 88%, transparent)";
 
 export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => void }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
@@ -76,20 +82,20 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => 
   const SU_BTN = { left: "35%", top: "77%", width: "30%", height: "7.5%" };
   const SU_BACK = { left: "40%", top: "84.5%", width: "20%", height: "4%" };
 
-  const art = mode === "login" ? LOGIN_ART : SIGNUP_ART;
-  const inputCls = "absolute bg-transparent px-[1.1cqw] text-[1.5cqw] font-bold leading-none text-cyan-50 caret-cyan-300 outline-none [text-shadow:0_1px_2px_rgba(0,8,16,0.85)] placeholder:font-normal placeholder:text-slate-400/75";
+    const inputCls = "absolute bg-transparent px-[1.1cqw] text-[1.5cqw] font-bold leading-none text-cyan-50 caret-cyan-300 outline-none [text-shadow:0_1px_2px_rgba(0,8,16,0.85)] placeholder:font-normal placeholder:text-slate-400/75";
   // 회원가입 입력 — 한글이 라인박스 위에 떠서 위로 보이므로 pt로 눌러 틀 수직 중앙 정렬
   const suInputCls = "absolute bg-transparent px-[1.9cqw] pt-[1cqw] text-[1.5cqw] font-bold leading-none text-cyan-50 caret-cyan-300 outline-none [text-shadow:0_1px_2px_rgba(0,8,16,0.85)] placeholder:font-normal placeholder:text-slate-400/75";
 
   return (
-    <main className="relative flex min-h-[100dvh] w-full items-center justify-center overflow-hidden bg-[#05070d] text-white">
+    <main className="relative flex min-h-[100dvh] w-full flex-col items-center overflow-x-hidden bg-[#05070d] text-white">
       {/* 전체화면 블러 배경(레터박스 가로 선 제거) */}
-      <img src={LOGIN_ART} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-110 select-none object-cover blur-2xl brightness-[0.5]" draggable={false} />
+      <img src={LOGIN_ART} alt="" aria-hidden className="fixed inset-0 h-full w-full scale-110 select-none object-cover blur-2xl brightness-[0.5]" draggable={false} />
 
-      {/* 선명한 아트 스테이지 + 투명 컨트롤 */}
-      <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
-        <div className="relative aspect-[1024/572] shrink-0 [container-type:size]" style={{ width: "min(100vw, calc(100dvh * 1024 / 572))" }}>
-          <img src={art} alt="팬더스 — 로그라이크 생존" className="h-full w-full select-none" draggable={false} />
+      {/* 아트 스테이지(원본 1024 영역 = 컨트롤 좌표 기준) + 투명 컨트롤.
+          제목·로그인 창은 확대하지 않고, 좌우 확장 아트가 스테이지 밖으로 뻗어 화면 가로를 채움 */}
+      <div className="relative z-[1] flex w-full shrink-0 justify-center overflow-hidden">
+        <div className="relative aspect-[1024/572] shrink-0 [container-type:size]" style={{ width: "min(100vw, calc(80dvh * 1024 / 572))" }}>
+          <img src={mode === "login" ? LOGIN_WIDE : SIGNUP_WIDE} alt="팬더스 — 로그라이크 생존" className="absolute top-0 h-full max-w-none select-none" style={{ width: WIDE_W, left: WIDE_LEFT, maskImage: STAGE_MASK, WebkitMaskImage: STAGE_MASK }} draggable={false} />
 
           <form onSubmit={submit}>
             {mode === "login" ? (
@@ -114,12 +120,14 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => 
         </div>
       </div>
 
+      <SiteFooter plain className="relative z-[1] -mt-[4dvh] mb-4 px-4" />
+
       {/* 눈 */}
-      <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-10 h-full w-full" />
+      <canvas ref={canvasRef} className="pointer-events-none fixed inset-0 z-10 h-full w-full" />
 
       {/* 에러 토스트 */}
       {error && (
-        <div className="absolute left-1/2 top-6 z-20 -translate-x-1/2 rounded-xl border border-rose-500/50 bg-rose-950/90 px-4 py-2 text-center text-sm font-black text-rose-200 shadow-lg backdrop-blur">
+        <div className="fixed left-1/2 top-6 z-20 -translate-x-1/2 rounded-xl border border-rose-500/50 bg-rose-950/90 px-4 py-2 text-center text-sm font-black text-rose-200 shadow-lg backdrop-blur">
           {error}
         </div>
       )}
