@@ -66,6 +66,11 @@ export default function CardReveal({ results, getChar, milestonesHit, onClose, s
   }, [shown, single, results.length]);
 
   const endVideo = () => setShown(true);
+  const skipVideo = () => {
+    const v = videoRef.current;
+    if (v) { try { v.pause(); } catch {} }
+    setShown(true);
+  };
 
   return (
     <div
@@ -73,6 +78,15 @@ export default function CardReveal({ results, getChar, milestonesHit, onClose, s
       style={{ background: "radial-gradient(circle at 50% 46%, rgba(6,6,14,0.45), rgba(0,0,0,0.9) 85%)", backdropFilter: "blur(2px)" }}
       onClick={done ? onClose : undefined}
     >
+      {/* 영상 건너뛰기 */}
+      {!shown && (
+        <button
+          onClick={(e) => { e.stopPropagation(); skipVideo(); }}
+          className="absolute right-[4%] top-[5%] z-[80] inline-flex items-center gap-1.5 rounded-full border border-white/40 bg-black/55 px-4 py-2 text-sm font-black text-white/90 backdrop-blur-sm transition hover:bg-black/80 hover:text-white active:scale-95"
+        >
+          건너뛰기 ⏭
+        </button>
+      )}
       <div className="relative w-full [container-type:size]" style={{ maxWidth: `min(94vw, calc(90dvh * ${single ? ONE_ASPECT : TEN_ASPECT}))`, aspectRatio: single ? ONE_ASPECT : TEN_ASPECT }}>
         {/* 애니메이션 영상 → 끝나면 카드 이미지 */}
         <video

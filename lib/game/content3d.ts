@@ -84,7 +84,7 @@ export const PULL_COST_TEN = 90;      // 10장 = 90 골드
 // 등급별 뽑기 확률
 export const GACHA_RATES: Record<Grade, number> = { common: 0.70, epic: 0.22, legendary: 0.075, mythic: 0.005 };
 // 누적 뽑기 횟수 보상(지정 선택권) 마일스톤
-export const PULL_MILESTONES = [300, 500, 1000, 1500, 2000];
+export const PULL_MILESTONES = [300, 500, 1000, 1500, 2500];
 
 export function rollGachaGrade(): Grade {
   const r = Math.random();

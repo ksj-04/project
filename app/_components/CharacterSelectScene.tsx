@@ -11,6 +11,7 @@ import type { SaveData } from "@/lib/game/save3d";
 // 우측 상세 패널(실시간 3D 프리뷰 `key={preview}`로 선택 시 즉시 교체).
 type GradeUI = { label: string; ring: string; text: string; plate: string; glow: string };
 
+
 export type CharacterSelectSceneProps = {
   save: SaveData;
   user: { displayName: string; isAdmin: boolean } | null;
@@ -84,12 +85,12 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
                 const sel = preview === c.id;
                 return (
                   <button key={c.id} onClick={() => onPreview(c.id)} className={`group relative block outline-none ${sel ? "z-10" : "z-0"}`}>
-                    {/* 엠블럼 카드+명판(이미지, 168x260) + 선택 시 불 프레임(카드 나무틀에 정렬) */}
+                    {/* 엠블럼 카드+명판(이미지, 224x290) + 선택 시 불 프레임(돌 프레임에 정렬) */}
                     <span className="relative block w-full transition-transform duration-150 group-hover:-translate-y-[0.3cqw]">
                       <img src={charEmblem(c.id)} alt={c.name} draggable={false}
                         className={`relative block h-auto w-full select-none ${!u ? "opacity-55 grayscale" : ""}`}
                         style={{ filter: sel ? "brightness(1.08)" : "drop-shadow(0 0.3cqw 0.5cqw rgba(0,0,0,0.6))" }} />
-                      {sel && <img key={c.id} src="/ui/emblem-fx.webp" alt="" aria-hidden draggable={false} className="emblemFx pointer-events-none absolute max-w-none select-none" style={{ left: "-12%", top: "-4%", width: "124.6%", height: "auto" }} />}
+                      {sel && <img key={c.id} src="/ui/emblem-fx.webp" alt="" aria-hidden draggable={false} className="emblemFx pointer-events-none absolute max-w-none select-none" style={{ left: "0%", top: "2%", width: "100%", height: "88%" }} />}
                       {!u && <span className="pointer-events-none absolute drop-shadow" style={{ right: "10%", top: "56%", fontSize: "1.7cqw" }}>🔒</span>}
                       {save.selected === c.id && <span className="pointer-events-none absolute rounded-full bg-emerald-500 font-black text-black" style={{ left: "8%", top: "11%", fontSize: "0.9cqw", padding: "0 0.4cqw" }}>✓</span>}
                     </span>
@@ -211,6 +212,7 @@ function FrameTextBtn({ src, disabled, onClick, overlay }: { src: string; disabl
   return (
     <button onClick={onClick} disabled={disabled}
       className="relative block w-full transition-all hover:brightness-110 active:translate-y-[0.1cqw] disabled:cursor-not-allowed disabled:brightness-90 disabled:saturate-[0.85]">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={src} alt="" draggable={false} className="block h-auto w-full select-none" />
       {overlay != null && (
         <span className="pointer-events-none absolute inset-0 flex items-center justify-center">

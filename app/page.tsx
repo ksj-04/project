@@ -147,40 +147,15 @@ export default function Home() {
         />
       )}
 
-      {/* 스테이지 선택 */}
+      {/* 스테이지 선택 — 아치 캐러셀 */}
       {screen === "stages" && (
-        <div className="relative z-10 mt-8 w-full max-w-4xl">
-          <h2 className="mb-1 text-center text-2xl font-black">스테이지 선택</h2>
-          <p className="mb-4 text-center text-xs text-slate-400">맵마다 지형·난이도가 다릅니다. 뒤쪽 스테이지일수록 몹·보스가 강해집니다.</p>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {STAGES.map((s, i) => {
-              const selected = stage.id === s.id;
-              const unlocked = i === 0 || save.clearedStages.includes(STAGES[i - 1].id);
-              const cleared = save.clearedStages.includes(s.id);
-              return (
-                <button key={s.id} disabled={!unlocked} onClick={() => { if (unlocked) setStage(s); }}
-                  className={`relative flex flex-col items-center gap-2 rounded-2xl bg-slate-900/80 p-4 text-center ring-2 transition-all ${!unlocked ? "cursor-not-allowed opacity-60 ring-white/5" : selected ? "ring-emerald-400 hover:-translate-y-0.5" : "ring-white/10 hover:-translate-y-0.5"}`}>
-                  <StageIcon stage={s} locked={!unlocked} />
-                  <span className="text-sm font-black text-white">{s.name}</span>
-                  <span className="text-[11px] leading-4 text-slate-400">{s.desc}</span>
-                  <span className="mt-1 flex gap-0.5 text-xs">{"🔥".repeat(s.difficulty)}<span className="text-slate-600">{"·".repeat(4 - s.difficulty)}</span></span>
-                  {cleared && <span className="absolute left-2 top-2 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-black text-black">클리어 ★</span>}
-                  {selected && unlocked && <span className="absolute right-2 top-2 rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-black text-white">선택됨 ✓</span>}
-                  {!unlocked && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 rounded-2xl bg-black/60">
-                      <span className="text-3xl">🔒</span>
-                      <span className="px-2 text-[10px] font-bold text-slate-300">이전 스테이지를<br />클리어하세요</span>
-                    </div>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-          <div className="mt-6 flex justify-center gap-3">
-            <BigBtn onClick={() => { setRunKey((n) => n + 1); setScreen("game"); }} className="from-fuchsia-500 to-sky-500">이 스테이지로 시작 ▶</BigBtn>
-            <BigBtn onClick={() => setScreen("menu")} className="from-slate-600 to-slate-500">← 뒤로</BigBtn>
-          </div>
-        </div>
+        <StageSelect
+          stage={stage}
+          clearedStages={save.clearedStages}
+          onSelect={setStage}
+          onStart={() => { setRunKey((n) => n + 1); setScreen("game"); }}
+          onBack={() => setScreen("menu")}
+        />
       )}
 
       {/* 소환(뽑기) — 풀스크린 몰입형 씬 */}
@@ -211,22 +186,236 @@ export default function Home() {
         />
       )}
 
-      {screen !== "menu" && screen !== "gacha" && screen !== "select" && <SiteFooter className="mt-auto pt-10" />}
+      {screen !== "menu" && screen !== "gacha" && screen !== "select" && screen !== "stages" && <SiteFooter className="mt-auto pt-10" />}
     </main>
   );
 }
 
-// 스테이지 아이콘 — public/stages/<id>.webp가 있으면 이미지, 없으면 이모지로 폴백.
-function StageIcon({ stage, locked }: { stage: StageData; locked: boolean }) {
+// 이미지가 있으면 그 이미지를, 로드 실패(파일 없음)하면 CSS 폴백(children)을 렌더.
+// → 유저가 아트를 넣기 전에도 레이아웃이 그대로 동작하고, 아트를 넣으면 자동 교체.
+function TryImg({ src, alt, className = "", children }: { src: string; alt: string; className?: string; children: React.ReactNode }) {
   const [failed, setFailed] = useState(false);
-  if (failed) return <span className={`text-5xl ${locked ? "grayscale" : ""}`}>{stage.icon}</span>;
+  useEffect(() => { setFailed(false); }, [src]);
+  if (failed) return <>{children}</>;
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={`/stages/${stage.id}.webp`} alt={stage.name} draggable={false} onError={() => setFailed(true)}
-    className={`h-16 w-16 object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] ${locked ? "grayscale" : ""}`} />;
+  return <img src={src} alt={alt} draggable={false} onError={() => setFailed(true)} className={className} />;
 }
 
-function BigBtn({ children, onClick, className = "" }: { children: React.ReactNode; onClick: () => void; className?: string }) {
-  return <button onClick={onClick} className={`w-64 rounded-full bg-gradient-to-r px-8 py-3.5 text-lg font-black text-white shadow-lg transition-all hover:brightness-110 active:scale-95 ${className}`}>{children}</button>;
+// 아치 아트 — public/stages/<id>.png. 없으면 돌 명판 스타일의 CSS 폴백.
+// dim: 잠긴 스테이지는 흑백·저명도로 처리해 자연스럽게 비활성 표현.
+function ArchCard({ stage, dim = false }: { stage: StageData; dim?: boolean }) {
+  return (
+    <TryImg src={`/stages/${stage.id}.png`} alt={stage.name}
+      className={`h-full w-auto max-w-full select-none object-contain drop-shadow-[0_10px_30px_rgba(0,0,0,0.7)] ${dim ? "brightness-[0.45] grayscale-[0.6]" : ""}`}>
+      <div className="flex h-full w-[min(72vw,360px)] flex-col items-center justify-end rounded-[14%_14%_8%_8%/10%_10%_6%_6%] border-4 border-stone-600/70 bg-gradient-to-b from-stone-800/60 to-stone-950/90 p-5 text-center shadow-[0_10px_30px_rgba(0,0,0,0.7)]">
+        <span className="text-[22vh] leading-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)]">{stage.icon}</span>
+        <div className="mt-auto w-full rounded-lg border border-stone-600/70 bg-stone-900/80 px-3 py-2">
+          <div className="text-xl font-black text-amber-300 [text-shadow:_0_2px_4px_rgba(0,0,0,0.9)]">{stage.name}</div>
+          <div className="mt-0.5 text-[11px] font-bold leading-4 text-stone-300">{stage.desc}</div>
+          <div className="mt-1 text-sm tracking-widest">{"🔥".repeat(stage.difficulty)}</div>
+        </div>
+      </div>
+    </TryImg>
+  );
+}
+
+// 고퀄 자물쇠 아이콘 — 금속 고리 + 골드 바디 + 열쇠구멍 + 하이라이트 (벡터, 모든 해상도 선명).
+function LockIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 64 64" className={className} fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden>
+      <defs>
+        <linearGradient id="lkBody" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#ffe9a8" />
+          <stop offset="0.45" stopColor="#f2b64e" />
+          <stop offset="1" stopColor="#9c540f" />
+        </linearGradient>
+        <linearGradient id="lkShackle" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#eef3fb" />
+          <stop offset="0.55" stopColor="#b7c1d2" />
+          <stop offset="1" stopColor="#7c8899" />
+        </linearGradient>
+      </defs>
+      {/* 고리 */}
+      <path d="M20 30 V22 a12 12 0 0 1 24 0 V30" stroke="#2b3240" strokeWidth="9" strokeLinecap="round" />
+      <path d="M20 30 V22 a12 12 0 0 1 24 0 V30" stroke="url(#lkShackle)" strokeWidth="6" strokeLinecap="round" />
+      {/* 바디 */}
+      <rect x="13" y="29" width="38" height="29" rx="7" fill="url(#lkBody)" stroke="#5a3410" strokeWidth="2.5" />
+      {/* 하이라이트 */}
+      <rect x="18" y="33" width="7" height="20" rx="3.5" fill="#ffffff" opacity="0.28" />
+      {/* 열쇠구멍 */}
+      <circle cx="32" cy="41" r="4.5" fill="#4a2a0c" />
+      <path d="M30 41 h4 l-1.2 10 h-1.6 z" fill="#4a2a0c" />
+    </svg>
+  );
+}
+
+// 스테이지 번호 보석 — 커팅/하이라이트가 있는 에메랄드 젬 (벡터, 선명).
+function StageNumGem({ n }: { n: number }) {
+  return (
+    <span className="relative flex h-11 w-11 items-center justify-center sm:h-12 sm:w-12">
+      <svg viewBox="0 0 48 48" className="absolute inset-0 h-full w-full drop-shadow-[0_2px_7px_rgba(16,185,129,0.65)]" aria-hidden>
+        <defs>
+          <linearGradient id="gemFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#9bffdd" />
+            <stop offset="0.5" stopColor="#26c98d" />
+            <stop offset="1" stopColor="#0a6b45" />
+          </linearGradient>
+        </defs>
+        <path d="M24 1.5 L46.5 24 L24 46.5 L1.5 24 Z" fill="url(#gemFill)" stroke="#e4fff5" strokeWidth="2" strokeLinejoin="round" />
+        {/* 커팅 패싯 하이라이트/섀도 */}
+        <path d="M24 1.5 L35 13 L24 24 L13 13 Z" fill="#ffffff" opacity="0.26" />
+        <path d="M1.5 24 L13 13 L24 24 L13 35 Z" fill="#ffffff" opacity="0.10" />
+        <path d="M46.5 24 L35 13 L24 24 L35 35 Z" fill="#00140b" opacity="0.16" />
+        <path d="M24 46.5 L35 35 L24 24 L13 35 Z" fill="#00140b" opacity="0.24" />
+      </svg>
+      <span className="relative text-base font-black text-white [text-shadow:_0_1px_2px_rgba(0,0,0,0.9)] sm:text-lg">{n}</span>
+    </span>
+  );
+}
+
+// 클리어 / 선택됨 배지 — 이미지 우선, 없으면 CSS 알약.
+function StageBadge({ kind }: { kind: "cleared" | "selected" }) {
+  const cleared = kind === "cleared";
+  const src = cleared ? "/ui/badge-cleared.png" : "/ui/badge-selected.png";
+  const label = cleared ? "클리어 ★" : "선택됨 ✓";
+  return (
+    <TryImg src={src} alt={label} className="h-7 w-auto select-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.7)] sm:h-8">
+      <span className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-black shadow-[0_3px_6px_rgba(0,0,0,0.6)] ${cleared
+        ? "border-amber-300/70 bg-gradient-to-b from-amber-400 to-amber-600 text-stone-900"
+        : "border-emerald-300/70 bg-gradient-to-b from-emerald-400 to-emerald-600 text-white"}`}>{label}</span>
+    </TryImg>
+  );
+}
+
+// 좌/우 이동 화살표 — 이미지 우선(/ui/arrow-prev|next.webp), 없으면 불꽃 쉐브론.
+function NavArrow({ dir, onClick }: { dir: "prev" | "next"; onClick: () => void }) {
+  const prev = dir === "prev";
+  return (
+    <button onClick={onClick} aria-label={prev ? "이전 스테이지" : "다음 스테이지"}
+      className="group fixed top-1/2 z-40 -translate-y-1/2 transition-transform duration-150 hover:scale-110 active:scale-95"
+      style={prev ? { left: "clamp(6px,2.5vw,52px)" } : { right: "clamp(6px,2.5vw,52px)" }}>
+      <TryImg src={prev ? "/ui/arrow-prev.png" : "/ui/arrow-next.png"} alt=""
+        className="h-14 w-auto select-none drop-shadow-[0_0_12px_rgba(255,120,30,0.7)] sm:h-20">
+        <span className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-orange-500/60 bg-black/50 text-3xl font-black text-orange-400 shadow-[0_0_14px_rgba(255,120,30,0.55)] sm:h-16 sm:w-16 sm:text-4xl">
+          {prev ? "‹" : "›"}
+        </span>
+      </TryImg>
+    </button>
+  );
+}
+
+// 스테이지 선택 캐러셀 — 중앙 아치가 크게, 좌우 아치가 흐릿하게 엿보이는 구조.
+function StageSelect({ stage, clearedStages, onSelect, onStart, onBack }: {
+  stage: StageData; clearedStages: string[];
+  onSelect: (s: StageData) => void; onStart: () => void; onBack: () => void;
+}) {
+  const n = STAGES.length;
+  const [view, setView] = useState(() => Math.max(0, STAGES.findIndex((s) => s.id === stage.id)));
+  const isUnlocked = (i: number) => i === 0 || clearedStages.includes(STAGES[i - 1].id);
+  const go = (i: number) => {
+    const next = ((i % n) + n) % n;
+    setView(next);
+    if (isUnlocked(next)) onSelect(STAGES[next]);
+  };
+
+  const cur = STAGES[view];
+  const unlocked = isUnlocked(view);
+  const cleared = clearedStages.includes(cur.id);
+  const selected = unlocked && stage.id === cur.id;
+
+  return (
+    <section className="relative z-10 flex w-full max-w-6xl flex-1 flex-col items-center pb-4 pt-2">
+      {/* 배경 — 판타지 풍경 이미지 + 가독성용 어두운 오버레이 */}
+      <div className="pointer-events-none fixed inset-0 z-0">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/ui/stage-select-bg.jpg" alt="" draggable={false} className="h-full w-full object-cover" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/45 to-black/75" />
+      </div>
+
+      {/* 타이틀 */}
+      <div className="relative z-10 flex flex-col items-center">
+        {/* 타이틀 — 장식 배너 이미지 */}
+        <TryImg src="/ui/title-stages.png" alt="스테이지 선택" className="h-16 w-auto max-w-[90vw] select-none object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] sm:h-20">
+          <h2 className="text-center text-3xl font-black tracking-wide text-amber-300 [text-shadow:_0_2px_0_#5a3a10,_0_4px_10px_rgba(0,0,0,0.8)] sm:text-4xl">스테이지 선택</h2>
+        </TryImg>
+        {/* 설명 — HTML 텍스트(선명), 타이틀 바로 밑 */}
+        <p className="-mt-1 max-w-2xl px-4 text-center text-sm font-bold text-slate-200/90 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)] sm:text-base">
+          땅마다 지정 난이도가 다릅니다. 뒤쪽 스테이지일수록 몹·보스가 강해집니다.
+        </p>
+      </div>
+
+      {/* 캐러셀 */}
+      <div className="relative z-10 flex w-full flex-1 items-center justify-center">
+        <NavArrow dir="prev" onClick={() => go(view - 1)} />
+        <NavArrow dir="next" onClick={() => go(view + 1)} />
+
+        {/* 좌측 미리보기 아치 */}
+        <button onClick={() => go(view - 1)} aria-hidden tabIndex={-1}
+          className="absolute left-[2%] top-1/2 hidden h-[34vh] max-h-[360px] -translate-y-1/2 opacity-45 blur-[0.5px] transition hover:opacity-70 xl:block">
+          <ArchCard stage={STAGES[(view - 1 + n) % n]} />
+        </button>
+        {/* 우측 미리보기 아치 */}
+        <button onClick={() => go(view + 1)} aria-hidden tabIndex={-1}
+          className="absolute right-[2%] top-1/2 hidden h-[34vh] max-h-[360px] -translate-y-1/2 opacity-45 blur-[0.5px] transition hover:opacity-70 xl:block">
+          <ArchCard stage={STAGES[(view + 1) % n]} />
+        </button>
+
+        {/* 중앙 아치 */}
+        <div className="relative z-20 flex h-[58vh] max-h-[560px] min-h-[320px] items-center justify-center">
+          {/* 상단 배지 + 번호 */}
+          <div className="absolute -top-1 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 sm:gap-3">
+            {cleared ? <StageBadge kind="cleared" /> : <span className="w-16" />}
+            <StageNumGem n={view + 1} />
+            {selected ? <StageBadge kind="selected" /> : <span className="w-16" />}
+          </div>
+
+          <ArchCard stage={cur} dim={!unlocked} />
+
+          {/* 잠금 오버레이 — 하드 박스 대신 부드러운 비네트 + 고퀄 자물쇠 */}
+          {!unlocked && (
+            <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-3"
+              style={{ background: "radial-gradient(ellipse 58% 42% at 50% 46%, rgba(2,4,10,0.6) 0%, rgba(2,4,10,0.25) 55%, transparent 78%)" }}>
+              <LockIcon className="h-16 w-16 drop-shadow-[0_6px_14px_rgba(0,0,0,0.85)] sm:h-20 sm:w-20" />
+              <span className="text-center text-sm font-black text-amber-100/95 [text-shadow:_0_2px_5px_rgba(0,0,0,0.95)] sm:text-base">이전 스테이지를<br />클리어하세요</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 시작 / 뒤로 버튼 */}
+      <div className="relative z-10 mt-2 flex items-center justify-center gap-4">
+        <button onClick={() => { if (unlocked) onStart(); }} disabled={!unlocked} aria-label="이 스테이지로 시작"
+          className="group relative transition-transform duration-150 hover:scale-[1.03] active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:scale-100">
+          <TryImg src="/ui/btn-stage-start.png" alt="이 스테이지로 시작" className="h-14 w-auto select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] sm:h-16">
+            <span className="inline-flex items-center gap-2 rounded-full border border-fuchsia-300/60 bg-gradient-to-r from-fuchsia-500 via-purple-500 to-sky-500 px-8 py-3.5 text-lg font-black text-white shadow-[0_6px_18px_rgba(168,85,247,0.5)]">이 스테이지로 시작 ▶</span>
+          </TryImg>
+        </button>
+        <button onClick={onBack} aria-label="뒤로"
+          className="group relative transition-transform duration-150 hover:scale-[1.03] active:scale-95">
+          <TryImg src="/ui/btn-stage-back.png" alt="뒤로" className="h-14 w-auto select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] sm:h-16">
+            <span className="inline-flex items-center gap-2 rounded-full border border-stone-500/60 bg-gradient-to-b from-stone-600 to-stone-800 px-8 py-3.5 text-lg font-black text-stone-100 shadow-[0_6px_18px_rgba(0,0,0,0.5)]">← 뒤로</span>
+          </TryImg>
+        </button>
+      </div>
+
+      {/* 하단 스테이지 선택 점 */}
+      <div className="relative z-10 mt-4 flex items-center justify-center gap-2">
+        {STAGES.map((s, i) => {
+          const on = i === view;
+          const open = isUnlocked(i);
+          return (
+            <button key={s.id} onClick={() => go(i)} aria-label={`${i + 1}. ${s.name}`}
+              className="relative flex flex-col items-center">
+              {on && <span className="absolute -top-4 text-sm leading-none">🔥</span>}
+              <span className={`h-3 w-3 rounded-full border transition-all ${on
+                ? "scale-125 border-amber-200 bg-amber-400 shadow-[0_0_8px_rgba(255,180,60,0.8)]"
+                : open ? "border-slate-400 bg-slate-500 hover:bg-slate-300" : "border-slate-700 bg-slate-800"}`} />
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
 }
 // 메뉴 버튼 — 18.png에서 추출·업스케일한 고퀄 보석 타일 이미지(라벨 포함). 호버 시 부양+글로우.
 function MenuButton({ img, label, onClick, glowColor }: { img: string; label: string; onClick: () => void; glowColor: string }) {
