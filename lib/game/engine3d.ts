@@ -945,6 +945,7 @@ export class Engine3D {
       this.buildGrasslandLandmarks();     // 유적·정령석·폭포·제단·빛나는 식물
       void this.buildGrasslandScatter();  // 나무/바위/꽃/풀/버섯 InstancedMesh(비동기 로드)
       void this.buildGrasslandGroundCover(); // 고급 잔디 + 물가 식생 + 들꽃(클럼프 밀도·LOD·색/크기 변화)
+      void this.buildGrasslandHeroProps(); // 업로드한 고디테일 GLB 랜드마크(유적/분수대/마차/큰나무 등, 텍스처 보존)
     } else {
       this.spawnProps(false); // 우선 도형 프롭(즉시 표시·폴백)
       this.envStandardize(this.envGroup); // 환경은 리얼 PBR(툰X)
@@ -1085,23 +1086,18 @@ export class Engine3D {
     const TAU = Math.PI * 2;
     const stone = new THREE.MeshStandardMaterial({ color: 0x9a968e, roughness: 0.95, metalness: 0, flatShading: true });
     const darkStone = new THREE.MeshStandardMaterial({ color: 0x6f6b63, roughness: 0.95, metalness: 0, flatShading: true });
-    const mossStone = new THREE.MeshStandardMaterial({ color: 0x7e8a5f, roughness: 0.95, metalness: 0, flatShading: true });
     const crystalMat = new THREE.MeshStandardMaterial({ color: 0x7fd3ff, emissive: 0x2f8fe0, emissiveIntensity: 1.7, roughness: 0.25, metalness: 0.2, flatShading: true });
     const runeMat = new THREE.MeshStandardMaterial({ color: 0x5fe6d8, emissive: 0x27c8b6, emissiveIntensity: 1.5, roughness: 0.5, metalness: 0, transparent: true, opacity: 0.9 });
     const glowMat = new THREE.MeshStandardMaterial({ color: 0x9ff0e0, emissive: 0x3fe0c0, emissiveIntensity: 1.6, roughness: 0.4, flatShading: true });
     const stemMat = new THREE.MeshStandardMaterial({ color: 0x3f7d45, roughness: 0.9, flatShading: true });
-    for (const mm of [stone, darkStone, mossStone, crystalMat, runeMat, glowMat, stemMat]) this.noOutline(mm);
+    for (const mm of [stone, darkStone, crystalMat, runeMat, glowMat, stemMat]) this.noOutline(mm);
 
     // 반복 프리미티브는 geometry 1개를 공유(재사용)하고 변환만 모아 InstancedMesh로 생성(각 1 draw call)
     const IDQ = new THREE.Quaternion();
     const glowStemGeo = new THREE.CylinderGeometry(0.03, 0.05, 1, 5); // 유닛 높이 → scale.y로 길이 조절
     const glowBulbGeo = new THREE.IcosahedronGeometry(1, 0);
-    const spiritBaseGeo = new THREE.DodecahedronGeometry(1, 0);
-    const spiritConeGeo = new THREE.ConeGeometry(1, 1, 5);
     const glowStemM: THREE.Matrix4[] = [];
     const glowBulbM: THREE.Matrix4[] = [];
-    const spiritBaseM: THREE.Matrix4[] = [];
-    const spiritConeM: THREE.Matrix4[] = [];
 
     // 빛나는 식물(약한 발광) 무리 — 변환만 수집(끝에서 InstancedMesh로 묶음)
     const addGlowPlants = (cx: number, cz: number, count: number, rad: number) => {
@@ -1114,50 +1110,7 @@ export class Engine3D {
         glowBulbM.push(new THREE.Matrix4().compose(new THREE.Vector3(x, gy + sh, z), IDQ, new THREE.Vector3(br, br, br)));
       }
     };
-    // 푸른 정령석 1기 — 길쭉한 결정 다발 + 발광 + 주변 빛나는 식물 (변환만 수집)
-    const addSpiritStone = (x: number, z: number) => {
-      const gy = this.terrainHeight(x, z);
-      const groupM = new THREE.Matrix4().compose(new THREE.Vector3(x, gy, z), new THREE.Quaternion().setFromAxisAngle(UP, rng() * TAU), new THREE.Vector3(1, 1, 1));
-      spiritBaseM.push(groupM.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(0, 0.2, 0), IDQ, new THREE.Vector3(0.96, 0.4, 0.96)))); // 0.8 × (1.2,0.5,1.2)
-      const n = 3 + Math.floor(rng() * 3);
-      for (let i = 0; i < n; i++) {
-        const h = 1.4 + rng() * 2.0, cr = 0.22 + rng() * 0.14;
-        const local = new THREE.Matrix4().compose(
-          new THREE.Vector3((rng() - 0.5) * 0.9, 0.3 + h / 2, (rng() - 0.5) * 0.9),
-          new THREE.Quaternion().setFromEuler(new THREE.Euler((rng() - 0.5) * 0.3, rng() * TAU, (rng() - 0.5) * 0.3)),
-          new THREE.Vector3(cr, h, cr),
-        );
-        spiritConeM.push(groupM.clone().multiply(local));
-      }
-      this.colliders.push({ x, z, r: 1.1, top: gy + 2, climb: false }); // 단단한 바위 → 수평 차단
-      addGlowPlants(x, z, 3, 2.2);
-    };
-
-    // ---------- 고대 석조 유적 (주요 탐험 지역) ----------
-    const capGeo = new THREE.BoxGeometry(1.5, 0.45, 1.5);   // 상단돌 공유 geometry
-    const rubbleGeo = new THREE.BoxGeometry(1, 0.5, 1);     // 잔해 공유 geometry(유닛 → scale로 변형)
-    {
-      const { x: rx, z: rz, r: rr } = GR_RUINS;
-      const pillars = 9;
-      for (let i = 0; i < pillars; i++) {
-        const ang = (i / pillars) * TAU + (rng() - 0.5) * 0.3, rad = rr * 0.52 + rng() * rr * 0.28;
-        const px = rx + Math.cos(ang) * rad, pz = rz + Math.sin(ang) * rad, gy = this.terrainHeight(px, pz);
-        const broken = rng() < 0.45, ph = broken ? 1.4 + rng() * 1.8 : 3.6 + rng() * 2.6;
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.68, ph, 8), rng() < 0.5 ? stone : mossStone);
-        col.position.set(px, gy + ph / 2, pz); col.rotation.z = (rng() - 0.5) * 0.08; col.castShadow = true; col.receiveShadow = true; this.envGroup.add(col);
-        if (!broken && rng() < 0.6) { const cap = new THREE.Mesh(capGeo, darkStone); cap.position.set(px, gy + ph + 0.22, pz); this.envGroup.add(cap); } // 상단 장식돌: 기둥 위 작은 요소 → 그림자 생략
-        this.colliders.push({ x: px, z: pz, r: 0.85, top: gy + ph, climb: false });
-      }
-      const gyc = this.terrainHeight(rx, rz);
-      const plat = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.6, 0.5, 12), mossStone); plat.position.set(rx, gyc + 0.25, rz); plat.receiveShadow = true; this.envGroup.add(plat);
-      this.colliders.push({ x: rx, z: rz, r: 4.2, top: gyc + 0.5, climb: true }); // 올라설 수 있는 단
-      for (let i = 0; i < 6; i++) {
-        const ang = rng() * TAU, rad = 2 + rng() * (rr - 6), x = rx + Math.cos(ang) * rad, z = rz + Math.sin(ang) * rad, gy = this.terrainHeight(x, z);
-        const b = new THREE.Mesh(rubbleGeo, rng() < 0.5 ? stone : mossStone);
-        b.position.set(x, gy + 0.25, z); b.scale.set(0.8 + rng(), 1, 0.8 + rng()); b.rotation.set((rng() - 0.5) * 0.4, rng() * TAU, (rng() - 0.5) * 0.4); this.envGroup.add(b); // 낮은 잔해: 그림자 생략
-      }
-      addGlowPlants(rx, rz, 8, rr * 0.7);
-    }
+    // (삭제됨) 절차적 고대 석조 유적 + 푸른 정령석 — 업로드한 GLB(유적/비석)로 대체.
 
     // ---------- 마법의 제단 (최종 보스 전투 공간: 중앙 개방) ----------
     {
@@ -1194,21 +1147,7 @@ export class Engine3D {
       addGlowPlants(rockX, rockZ, 5, 3);
     }
 
-    // ---------- 푸른 정령석 (개울 주변 + 숲) ----------
-    for (let i = 0; i < 3; i++) {
-      const zz = -ARENA * 0.6 + rng() * ARENA * 1.2, side = rng() < 0.5 ? -1 : 1;
-      const x = this.grStreamX(zz) + side * (7 + rng() * 6), z = zz;
-      if (Math.hypot(x, z) > ARENA - 10 || this.inWater(x, z)) continue;
-      addSpiritStone(x, z);
-    }
-    for (let i = 0; i < 4; i++) {
-      const ang = rng() * TAU, rad = 70 + rng() * 55, x = Math.cos(ang) * rad, z = Math.sin(ang) * rad;
-      if (Math.hypot(x, z) > ARENA - 10) continue;
-      if ((x - GR_RUINS.x) ** 2 + (z - GR_RUINS.z) ** 2 < 400 || (x - GR_ALTAR.x) ** 2 + (z - GR_ALTAR.z) ** 2 < 400) continue;
-      addSpiritStone(x, z);
-    }
-
-    // ---------- 수집한 반복 프리미티브 → InstancedMesh(각 1 draw call, geometry 공유) ----------
+    // ---------- 수집한 반복 프리미티브(빛나는 식물) → InstancedMesh(각 1 draw call, geometry 공유) ----------
     const buildInst = (geo: THREE.BufferGeometry, mat: THREE.Material, mats: THREE.Matrix4[], shadow: boolean) => {
       if (!mats.length) { geo.dispose(); return; }
       const inst = new THREE.InstancedMesh(geo, mat, mats.length);
@@ -1217,8 +1156,6 @@ export class Engine3D {
       inst.castShadow = shadow; inst.receiveShadow = false; inst.frustumCulled = false;
       this.envGroup.add(inst);
     };
-    buildInst(spiritBaseGeo, darkStone, spiritBaseM, true);    // 받침돌은 그림자 유지
-    buildInst(spiritConeGeo, crystalMat, spiritConeM, false);  // 발광 결정: 블룸 → 그림자 생략
     buildInst(glowStemGeo, stemMat, glowStemM, false);
     buildInst(glowBulbGeo, glowMat, glowBulbM, false);         // 약한 발광 구슬
   }
@@ -1275,6 +1212,65 @@ export class Engine3D {
     merged.translate(-(bb.max.x + bb.min.x) / 2, -bb.min.y, -(bb.max.z + bb.min.z) / 2); // 수평 중심·바닥 원점
     merged.scale(1 / h, 1 / h, 1 / h); // 유닛 높이
     return merged;
+  }
+
+  // 업로드한 고디테일 GLB로 1스테이지 구성 — 저폴리/절차 나무·유적은 제거하고 GLB 위주로 배치.
+  // 텍스처 보존(loadEnvModel) + noOutline(검은 툰 아웃라인 제거 → 부드럽게) + 지면에 살짝 묻어 접지 + 결정론적 자연 배치.
+  private async buildGrasslandHeroProps() {
+    const rng = this.makeRng(0x4b1dc0de);
+    const loaded = new Map<string, THREE.Group | null>();
+    const get = async (name: string) => { if (!loaded.has(name)) loaded.set(name, await loadEnvModel(name)); return loaded.get(name) ?? null; };
+    // 클론에 toon 아웃라인 제거 + 그림자 설정(디테일 GLB가 거칠어 보이는 주원인 = 검은 아웃라인)
+    const finish = (g: THREE.Object3D) => g.traverse((o) => {
+      const m = o as THREE.Mesh; if (!m.isMesh) return;
+      m.castShadow = true; m.receiveShadow = true;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mm of mats) if (mm) mm.userData.outlineParameters = { visible: false };
+    });
+    // GLB 1개 배치 — 유닛 높이 → h, 지형에 살짝 묻어(sink) 자연 접지, 선택적 충돌체
+    const place = async (name: string, x: number, z: number, h: number, o?: { r?: number; climb?: boolean; sink?: number }) => {
+      const tpl = await get(name); if (!tpl || this.destroyed || this.themeIndex !== 0) return;
+      const g = tpl.clone(true);
+      g.scale.multiplyScalar(h);
+      const gy = this.terrainHeight(x, z);
+      g.position.set(x, gy - (o?.sink ?? 0.2), z); // 살짝 묻어 바닥과 자연스럽게 붙게
+      g.rotation.y = rng() * Math.PI * 2;
+      finish(g); this.envGroup.add(g);
+      const r = o?.r ?? 0;
+      if (r > 0) this.colliders.push({ x, z, r, top: gy + h * (o?.climb ? 0.5 : 2), climb: !!o?.climb });
+    };
+
+    // ── 랜드마크(단일) ──
+    await place("유적", -82, 18, 8.0, { r: 5.0, climb: true });
+    await place("분수대", -22, -8, 3.6, { r: 2.6 });
+    await place("낡은 마차", 30, 40, 2.9, { r: 2.2 });
+    await place("버려진 캠핑장", 40, 47, 2.6, { r: 3.0 });
+    for (const [bx, bz] of [[-73, 27], [-89, 12], [-78, 7], [-70, 15], [-86, 24], [-66, 10]] as [number, number][]) await place("비석", bx, bz, 1.9 + rng() * 0.6, { r: 0.8 });
+    // 바위 자연 산포(올라서기) — 밀도↑
+    if (await get("바위")) { let n = 0, t = 0; while (n < 14 && t < 600) { t++; const a = rng() * Math.PI * 2, rr = Math.sqrt(rng()) * (ARENA - 10); const x = Math.cos(a) * rr, z = Math.sin(a) * rr; if (rr < 18 || this.grBlocked(x, z) || this.inWater(x, z)) continue; await place("바위", x, z, 2.6 + rng() * 2.4, { r: 2.2, climb: true }); n++; } }
+    // 이끼 패치 자연 산포(장식)
+    if (await get("이끼")) { let n = 0, t = 0; while (n < 20 && t < 800) { t++; const a = rng() * Math.PI * 2, rr = Math.sqrt(rng()) * (ARENA - 6); const x = Math.cos(a) * rr, z = Math.sin(a) * rr; if (this.grBlocked(x, z) || this.inWater(x, z)) continue; await place("이끼", x, z, 0.35 + rng() * 0.4, { sink: 0.05 }); n++; } }
+
+    // ── GLB 나무 자연 군집(외곽 숲 밀집 / 중앙 개방 / 길·개울 회피) ──
+    const treeSpecs: { name: string; count: number; h: [number, number] }[] = [
+      { name: "큰나무", count: 26, h: [9, 14] },
+      { name: "긴 나무", count: 26, h: [11, 16] },
+      { name: "죽은 나무", count: 16, h: [7, 10] },
+    ];
+    for (const ts of treeSpecs) {
+      if (this.destroyed || this.themeIndex !== 0) return;
+      if (!(await get(ts.name))) continue;
+      let n = 0, tries = 0;
+      while (n < ts.count && tries < ts.count * 40) {
+        tries++;
+        const a = rng() * Math.PI * 2, rr = Math.sqrt(rng()) * (ARENA - 8);
+        const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
+        if (rr < 22 || this.grBlocked(x, z) || this.inWater(x, z)) continue;         // 중앙 개방 + 길/개울 회피
+        if (rng() > 0.35 + 0.65 * this.smoothstep(22, 110, rr)) continue;            // 외곽일수록 밀집(중간 거리도 채움)
+        await place(ts.name, x, z, ts.h[0] + rng() * (ts.h[1] - ts.h[0]), { r: 1.4 });
+        n++;
+      }
+    }
   }
 
   // 초원 환경 오브젝트 배치 — 에셋별 InstancedMesh 1개(=draw call 1), 시드 기반 결정론적 배치.
@@ -1356,6 +1352,7 @@ export class Engine3D {
     const geoCache = new Map<string, THREE.BufferGeometry | null>();
 
     for (const sp of specs) {
+      if (sp.kind === "tree") continue; // 나무는 업로드한 GLB(큰나무/긴나무/죽은나무)로 대체 — 저폴리/절차 나무 미사용
       let cached = geoCache.get(sp.asset);
       if (cached === undefined) {
         cached = sp.asset.startsWith("proc:")           // 절차적 나무(파일 없는 종류는 Three.js로 생성)

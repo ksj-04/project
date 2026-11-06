@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 export interface LoadedCharModel {
@@ -268,6 +269,7 @@ export async function loadEnvModel(name: string): Promise<THREE.Group | null> {
   const url = `/models/env/${encodeURIComponent(name)}.glb`;
   if (!(await exists(url))) return null;
   const gltfL = new GLTFLoader();
+  gltfL.setMeshoptDecoder(MeshoptDecoder); // meshopt(EXT_meshopt_compression) 압축 GLB 디코드 — three 내장 디코더(외부 파일 불필요)
   const gltf = await new Promise<GLTF>((res, rej) => gltfL.load(url, res, undefined, rej)).catch(() => null);
   if (!gltf) return null;
   const root = gltf.scene;
