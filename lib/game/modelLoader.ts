@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 export interface LoadedCharModel {
   group: THREE.Group;
@@ -307,6 +308,59 @@ export async function loadInstanceTemplate(name: string): Promise<{ geometry: TH
   let geo: THREE.BufferGeometry | null = null;
   gltf.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !geo) geo = (m.geometry as THREE.BufferGeometry).clone(); });
   return geo ? { geometry: geo } : null;
+}
+
+// 멀티메시 로우폴리 GLB(나무/바위/꽃/버섯 등)를 InstancedMesh용 단일 지오메트리로 병합.
+// - 각 서브메시의 머티리얼 색을 버텍스 컬러로 베이크(버텍스 컬러가 이미 있으면 머티리얼 색을 곱함) → 단일 vertexColors 머티리얼로 렌더 가능.
+// - 월드 변환 적용 후 position/normal/color 만 남겨 병합(속성 불일치 방지).
+// - 바닥(minY)·수평 중심을 원점에 맞추고 높이를 1단위로 정규화 → 호출부에서 scale=원하는 월드 높이로 배치.
+export async function loadMergedTemplate(name: string): Promise<{ geometry: THREE.BufferGeometry } | null> {
+  if (typeof window === "undefined" || !name) return null;
+  const url = `/models/env/${encodeURIComponent(name)}.glb`;
+  if (!(await exists(url))) return null;
+  const gltfL = new GLTFLoader();
+  const gltf = await new Promise<GLTF>((res, rej) => gltfL.load(url, res, undefined, rej)).catch(() => null);
+  if (!gltf) return null;
+  const parts: THREE.BufferGeometry[] = [];
+  gltf.scene.updateWorldMatrix(true, true);
+  gltf.scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !m.geometry) return;
+    const src = m.geometry as THREE.BufferGeometry;
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (!g.getAttribute("normal")) g.computeVertexNormals();
+    const pos = g.getAttribute("position");
+    const nrm = g.getAttribute("normal");
+    const n = pos.count;
+    const srcCol = g.getAttribute("color");
+    const mat = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial | undefined;
+    const mc = mat && (mat as THREE.MeshStandardMaterial).color ? (mat as THREE.MeshStandardMaterial).color : new THREE.Color(0xffffff);
+    const colors = new Float32Array(n * 3);
+    if (srcCol) {
+      for (let i = 0; i < n; i++) { colors[i * 3] = srcCol.getX(i) * mc.r; colors[i * 3 + 1] = srcCol.getY(i) * mc.g; colors[i * 3 + 2] = srcCol.getZ(i) * mc.b; }
+    } else {
+      for (let i = 0; i < n; i++) { colors[i * 3] = mc.r; colors[i * 3 + 1] = mc.g; colors[i * 3 + 2] = mc.b; }
+    }
+    const clean = new THREE.BufferGeometry();
+    clean.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3).copy(pos as THREE.BufferAttribute));
+    clean.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(nrm.count * 3), 3).copy(nrm as THREE.BufferAttribute));
+    clean.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    clean.applyMatrix4(m.matrixWorld); // 월드 변환(위치/스케일/회전) 반영
+    parts.push(clean);
+  });
+  if (!parts.length) return null;
+  const merged = parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
+  if (!merged) return null;
+  // 정규화: 수평 중심·바닥을 원점으로, 높이 1단위
+  merged.computeBoundingBox();
+  const bb = merged.boundingBox!;
+  const size = new THREE.Vector3(); bb.getSize(size);
+  const cx = (bb.min.x + bb.max.x) / 2, cz = (bb.min.z + bb.max.z) / 2;
+  merged.translate(-cx, -bb.min.y, -cz);
+  const h = size.y > 1e-4 ? size.y : 1;
+  merged.scale(1 / h, 1 / h, 1 / h);
+  merged.computeBoundingSphere();
+  return { geometry: merged };
 }
 
 // 몬스터별 무기 프롭 부착 스펙(손 본 로컬 기준). 값은 /mondev 스크린샷으로 튜닝.

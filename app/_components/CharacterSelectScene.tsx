@@ -11,6 +11,14 @@ import type { SaveData } from "@/lib/game/save3d";
 // 우측 상세 패널(실시간 3D 프리뷰 `key={preview}`로 선택 시 즉시 교체).
 type GradeUI = { label: string; ring: string; text: string; plate: string; glow: string };
 
+// 등급별 배지 이미지(유저 제공 에셋)
+const CP_GRADE: Record<string, string> = {
+  common: "/ui/cp-grade-common.png",
+  epic: "/ui/cp-grade-epic.png",
+  legendary: "/ui/cp-grade-legend.png",
+  mythic: "/ui/cp-grade-mythic.png",
+};
+
 
 export type CharacterSelectSceneProps = {
   save: SaveData;
@@ -105,62 +113,67 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
             <FrameButton src="/ui/btn-back.webp" size="4.2cqw" onClick={onBack} title="뒤로" glow="rgba(255,120,40,0.6)" />
           </div>
 
-          {/* ══ 우측 상세 패널 ══ */}
-          <div className="pointer-events-auto absolute right-[2%] top-[11.5%] flex flex-col rounded-[1.6cqw]" style={{ width: "30cqw", padding: "0.9cqw", gap: "0.45cqw", background: "linear-gradient(180deg,rgba(26,20,34,0.94),rgba(9,7,15,0.96))", border: "0.18cqw solid rgba(212,175,95,0.5)", boxShadow: "0 0.6cqw 1.6cqw rgba(0,0,0,0.7), inset 0 0.12cqw 0.3cqw rgba(255,220,150,0.22)" }}>
-            {/* 헤더 */}
-            <div className="flex items-center justify-between">
-              <span className={`rounded-[0.5cqw] font-black ring-1 ${g.text} ${g.ring}`} style={{ fontSize: "1.1cqw", padding: "0.2cqw 0.7cqw" }}>{g.label}</span>
-              {owned
-                ? <span className="font-black text-emerald-300" style={{ fontSize: "1.1cqw" }}>Lv.{lv}/{CHAR_MAX_LEVEL}{isSel ? " · 사용 중" : ""}</span>
-                : <span className="font-black text-slate-400" style={{ fontSize: "1.1cqw" }}>미보유</span>}
-            </div>
-            {/* 프리뷰(룬 단상) */}
-            <div className={`relative overflow-hidden rounded-[1.2cqw] ring-1 ring-white/15 ${g.glow}`} style={{ height: "10.5cqw", background: "radial-gradient(circle at 50% 28%, rgba(60,70,100,0.5), rgba(5,7,15,0.92))" }}>
-              <CharacterPreview key={pc.id} ability={pc.ability} color={pc.color} className="absolute inset-0 h-full w-full" />
-              {/* 룬 단상 글로우 */}
-              <div className="pointer-events-none absolute bottom-[6%] left-1/2 h-[14%] w-[62%] -translate-x-1/2 rounded-[50%]" style={{ background: "radial-gradient(ellipse,rgba(120,180,255,0.5),transparent 65%)", filter: "blur(0.4cqw)" }} />
-              <span className={`absolute right-[0.6cqw] top-[0.6cqw] rounded-[0.5cqw] font-black ring-1 ${g.text} ${g.ring}`} style={{ fontSize: "0.95cqw", padding: "0.1cqw 0.5cqw", background: "rgba(0,0,0,0.5)" }}>{g.label}</span>
-            </div>
-            {/* 이름 */}
-            <div className="text-center">
-              <div className="font-black text-white" style={{ fontSize: "1.7cqw", textShadow: "0 0.1cqw 0.3cqw rgba(0,0,0,0.9)" }}>{pc.name}</div>
-              <div className="text-amber-200/80" style={{ fontSize: "1cqw" }}>{pc.desc}</div>
-            </div>
-            {/* 스탯 */}
-            <div className="flex flex-col" style={{ gap: "0.45cqw" }}>
-              <Stat icon="❤️" label="체력" value={pc.stats.maxHp} pct={pc.stats.maxHp / 180} color="#f43f5e" />
-              <Stat icon="👟" label="이동" value={pc.stats.moveSpeed} pct={pc.stats.moveSpeed / 12} color="#10b981" />
-              <Stat icon="⚔️" label="공격" value={`x${pc.stats.damageMult}`} pct={pc.stats.damageMult / 1.5} color="#f59e0b" />
-              <Stat icon="⚡" label="연사" value={`x${pc.stats.fireRateMult}`} pct={pc.stats.fireRateMult / 1.5} color="#38bdf8" />
-            </div>
-            {/* 고유 능력 */}
-            <div className="rounded-[0.8cqw] ring-1 ring-white/10" style={{ background: "rgba(0,0,0,0.4)", padding: "0.7cqw 0.9cqw" }}>
-              <div className="font-black uppercase tracking-widest text-fuchsia-300" style={{ fontSize: "0.85cqw" }}>고유 능력</div>
-              <div className="font-black text-white" style={{ fontSize: "1.2cqw" }}>{pc.abilityName}</div>
-              <div className="leading-tight text-slate-300" style={{ fontSize: "0.95cqw", marginTop: "0.2cqw" }}>{pc.desc}</div>
-            </div>
-            {/* 자본(골드) */}
-            <div>
-              <div className="mb-[0.3cqw] flex justify-between font-bold" style={{ fontSize: "0.9cqw" }}><span className="text-amber-200">💰 자본</span><span className="text-amber-100">{save.gold.toLocaleString()}</span></div>
-              <div className="overflow-hidden rounded-full border border-black/50 bg-black/55" style={{ height: "1cqw" }}>
-                <div className="h-full bg-gradient-to-r from-amber-300 to-amber-600" style={{ width: `${Math.min(100, Math.max(8, (save.gold / 50000) * 100))}%`, boxShadow: "0 0 0.6cqw rgba(255,190,80,0.7)" }} />
+          {/* ══ 우측 상세 패널 (아이스 프레임, 세로형) — 이미지 68 ══ */}
+          <div className="pointer-events-auto absolute top-[6.5%]" style={{ right: "calc((100cqw - 100vw) / 2 + 0.3cqw)", width: "39cqw", aspectRatio: "521 / 669" }}>
+            {/* 안쪽 배경 — 프레임 홀로우(L12.7 R86.8 T15.5 B87.1)에 맞춰 채움 */}
+            <div className="absolute rounded-[1.6cqw]" style={{ left: "11.5%", right: "11.5%", top: "13.5%", bottom: "11%", background: "linear-gradient(180deg,#0e2250,#081632 55%,#040c1e)" }} />
+
+            {/* 콘텐츠 — 홀로우 안쪽 */}
+            <div className="absolute flex flex-col" style={{ left: "15.5%", right: "15.5%", top: "17.5%", bottom: "15%", gap: "0.25cqw" }}>
+              {/* 헤더: 등급 배지 + Lv/사용중 */}
+              <div className="flex items-center justify-between" style={{ height: "2.7cqw" }}>
+                <img src={CP_GRADE[pc.grade]} alt={g.label} draggable={false} className="h-full w-auto select-none" style={{ filter: "drop-shadow(0 0.15cqw 0.3cqw rgba(0,0,0,0.6))" }} />
+                <span className="font-black" style={{ fontSize: "1cqw", color: owned ? "#bfe0ff" : "#8aa0bd", textShadow: "0 0.1cqw 0.25cqw rgba(0,0,0,0.9)" }}>
+                  {owned ? <>Lv.{lv}/{CHAR_MAX_LEVEL}<span className="text-sky-300/70"> · </span>{isSel ? <span className="text-emerald-300">사용 중</span> : "보유"}</> : "미보유"}
+                </span>
+              </div>
+              {/* 프리뷰 (캐릭터 크게) */}
+              <div className="relative overflow-hidden rounded-[1cqw] ring-1 ring-sky-300/25" style={{ height: "13cqw", background: "radial-gradient(circle at 50% 42%, rgba(40,90,170,0.55), rgba(6,16,40,0.95))" }}>
+                <CharacterPreview key={pc.id} ability={pc.ability} color={pc.color} className="absolute inset-0 h-full w-full" />
+                <div className="pointer-events-none absolute bottom-[5%] left-1/2 h-[12%] w-[66%] -translate-x-1/2 rounded-[50%]" style={{ background: "radial-gradient(ellipse,rgba(120,180,255,0.55),transparent 65%)", filter: "blur(0.4cqw)" }} />
+              </div>
+              {/* 이름 */}
+              <div className="text-center">
+                <div className="font-black text-white" style={{ fontSize: "1.6cqw", lineHeight: 1.1, textShadow: "0 0.1cqw 0.3cqw rgba(0,0,0,0.9)" }}>{pc.name}</div>
+                <div className="text-sky-200/80" style={{ fontSize: "0.88cqw" }}>{pc.desc}</div>
+              </div>
+              {/* 스탯 */}
+              <div className="flex flex-col" style={{ gap: "0.3cqw" }}>
+                <Stat icon="❤️" label="체력" value={pc.stats.maxHp} pct={pc.stats.maxHp / 180} color="#f43f5e" />
+                <Stat icon="👟" label="이동" value={pc.stats.moveSpeed} pct={pc.stats.moveSpeed / 12} color="#10b981" />
+                <Stat icon="⚔️" label="공격" value={`x${pc.stats.damageMult}`} pct={pc.stats.damageMult / 1.5} color="#f59e0b" />
+                <Stat icon="⚡" label="연사" value={`x${pc.stats.fireRateMult}`} pct={pc.stats.fireRateMult / 1.5} color="#38bdf8" />
+              </div>
+              {/* 고유 능력 */}
+              <div className="rounded-[0.6cqw] ring-1 ring-sky-300/15" style={{ background: "rgba(4,12,30,0.6)", padding: "0.4cqw 0.7cqw" }}>
+                <div className="font-black tracking-widest text-sky-300" style={{ fontSize: "0.72cqw" }}>고유 능력</div>
+                <div className="font-black text-white" style={{ fontSize: "1cqw" }}>{pc.abilityName}</div>
+                <div className="leading-tight text-slate-300" style={{ fontSize: "0.8cqw" }}>{pc.desc}</div>
+              </div>
+              {/* 자본(골드) */}
+              <div>
+                <div className="mb-[0.2cqw] flex justify-between font-bold" style={{ fontSize: "0.85cqw" }}><span className="text-amber-200">💰 자본</span><span className="text-amber-100">{save.gold.toLocaleString()}</span></div>
+                <div className="overflow-hidden rounded-full border border-black/50 bg-black/55" style={{ height: "0.7cqw" }}>
+                  <div className="h-full bg-gradient-to-r from-amber-300 to-amber-600" style={{ width: `${Math.min(100, Math.max(8, (save.gold / 50000) * 100))}%`, boxShadow: "0 0 0.6cqw rgba(255,190,80,0.7)" }} />
+                </div>
+              </div>
+              {/* 액션 — 아이스 버튼 2개 */}
+              <div className="mt-auto flex w-[72%] flex-col items-center self-center" style={{ gap: "0.3cqw" }}>
+                {owned ? (
+                  <>
+                    <CpBtn src="/ui/cp-select.png" disabled={isSel} onClick={() => onSelect(pc.id)} overlay={isSel ? <>선택됨 <span className="text-sky-200">✓</span></> : "이 영웅 선택"} />
+                    <CpBtn src="/ui/cp-upgrade.png" disabled={maxed || !canUpgrade} onClick={() => onUpgrade(pc.id)} overlay={maxed ? <>최대 강화 <span className="text-amber-200">★</span></> : `강화 (🧩${upCopies} · 🪙${upGold.toLocaleString()})`} small />
+                  </>
+                ) : save.selectorTickets > 0 ? (
+                  <CpBtn src="/ui/cp-select.png" onClick={() => onClaim(pc.id)} overlay="⭐ 지정 선택권 해금" />
+                ) : (
+                  <div className="w-full rounded-[0.9cqw] border border-sky-300/20 bg-slate-900/70 text-center font-black text-slate-300" style={{ fontSize: "0.9cqw", padding: "0.6cqw" }}>🔒 뽑기로 사본 {need}개 모으면 해금</div>
+                )}
               </div>
             </div>
-            {/* 액션(버튼 프레임) */}
-            {owned ? (
-              <div className="mx-auto flex flex-col" style={{ width: "82%", gap: "0.4cqw" }}>
-                {isSel
-                  ? <FrameTextBtn src="/ui/btn-select.webp" disabled onClick={() => {}} />
-                  : <FrameTextBtn src="/ui/btn-select.webp" onClick={() => onSelect(pc.id)} overlay="이 영웅 선택" />}
-                {maxed
-                  ? <FrameTextBtn src="/ui/btn-upgrade.webp" disabled onClick={() => {}} />
-                  : <FrameTextBtn src="/ui/btn-upgrade.webp" disabled={!canUpgrade} onClick={() => onUpgrade(pc.id)} overlay={`강화 (🧩${upCopies} · 🪙${upGold.toLocaleString()})`} />}
-              </div>
-            ) : save.selectorTickets > 0 ? (
-              <PanelBtn tone="fuchsia" onClick={() => onClaim(pc.id)}>⭐ 지정 선택권으로 해금</PanelBtn>
-            ) : (
-              <div className="rounded-[0.9cqw] border border-black/50 bg-slate-800/80 text-center font-black text-slate-300" style={{ fontSize: "1cqw", padding: "0.8cqw" }}>🔒 뽑기로 사본 {need}개 모으면 해금</div>
-            )}
+
+            {/* 프레임 오버레이 */}
+            <img src="/ui/cp-frame.png" alt="" aria-hidden draggable={false} className="pointer-events-none absolute inset-0 h-full w-full select-none" />
           </div>
         </div>
       </div>
@@ -193,32 +206,17 @@ function Stat({ icon, label, value, pct, color }: { icon: string; label: string;
   );
 }
 
-const PANEL_TONES: Record<string, string> = {
-  green: "linear-gradient(180deg,#34d399,#15803d)", sel: "linear-gradient(180deg,#1f6b4a,#0f3d2a)",
-  gold: "linear-gradient(180deg,#fbbf24,#b45309)", fuchsia: "linear-gradient(180deg,#e879f9,#a21caf)",
-};
-function PanelBtn({ tone, disabled, onClick, children }: { tone: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+// 선택/강화 버튼 — 아이스 배너(cp-select/cp-upgrade) + 동적 텍스트 오버레이
+function CpBtn({ src, overlay, disabled, onClick, small }: { src: string; overlay: React.ReactNode; disabled?: boolean; onClick: () => void; small?: boolean }) {
   return (
     <button onClick={onClick} disabled={disabled}
-      className="w-full rounded-[0.9cqw] border-2 border-black/50 font-black text-white transition-all hover:brightness-110 active:translate-y-[0.1cqw] disabled:cursor-not-allowed disabled:opacity-70"
-      style={{ fontSize: "1.25cqw", padding: "0.7cqw", background: PANEL_TONES[tone] ?? PANEL_TONES.green, boxShadow: "0 0.3cqw 0 rgba(0,0,0,0.5)", textShadow: "0 0.1cqw 0.2cqw rgba(0,0,0,0.6)" }}>
-      {children}
-    </button>
-  );
-}
-
-// 버튼 프레임 이미지(글자 박힘) + 선택적 동적 텍스트 오버레이(+마스크로 박힌 글자 가림)
-function FrameTextBtn({ src, disabled, onClick, overlay }: { src: string; disabled?: boolean; onClick: () => void; overlay?: React.ReactNode }) {
-  return (
-    <button onClick={onClick} disabled={disabled}
-      className="relative block w-full transition-all hover:brightness-110 active:translate-y-[0.1cqw] disabled:cursor-not-allowed disabled:brightness-90 disabled:saturate-[0.85]">
+      className="relative block w-full transition-all hover:brightness-110 active:translate-y-[0.1cqw] disabled:cursor-not-allowed disabled:brightness-[0.82] disabled:saturate-[0.9]">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={src} alt="" draggable={false} className="block h-auto w-full select-none" />
-      {overlay != null && (
-        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <span className="rounded-[0.6cqw] font-black text-white" style={{ fontSize: "1.2cqw", padding: "0.2cqw 1.3cqw", background: "linear-gradient(180deg,rgba(0,0,0,0.72),rgba(0,0,0,0.56))", textShadow: "0 0.1cqw 0.2cqw rgba(0,0,0,0.9)" }}>{overlay}</span>
-        </span>
-      )}
+      <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-center font-black text-white"
+        style={{ fontSize: small ? "1.0cqw" : "1.2cqw", textShadow: "0 0.12cqw 0.3cqw rgba(0,0,0,0.95), 0 0 0.6cqw rgba(0,0,0,0.5)" }}>
+        {overlay}
+      </span>
     </button>
   );
 }

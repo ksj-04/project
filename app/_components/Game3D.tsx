@@ -122,8 +122,14 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
     ctx.clearRect(0, 0, S, S);
     ctx.save();
     ctx.beginPath(); ctx.arc(c, c, R, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(10,14,24,0.72)"; ctx.fill();
+    const bg = ctx.createRadialGradient(c, c, R * 0.08, c, c, R);
+    bg.addColorStop(0, "rgba(22,34,60,0.82)"); bg.addColorStop(1, "rgba(5,9,18,0.92)");
+    ctx.fillStyle = bg; ctx.fill();
     ctx.clip(); // 원 밖으로 안 넘치게
+    // 거리 링 + 십자선(금색 레이더 그리드)
+    ctx.strokeStyle = "rgba(212,175,55,0.18)"; ctx.lineWidth = 1;
+    for (const rr of [0.34, 0.68]) { ctx.beginPath(); ctx.arc(c, c, R * rr, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(c, c - R); ctx.lineTo(c, c + R); ctx.moveTo(c - R, c); ctx.lineTo(c + R, c); ctx.stroke();
     // 좌표 변환: 월드 → 플레이어 상대 → 시점 회전 → 화면
     const toScreen = (wx: number, wz: number) => {
       const rx = wx - px, rz = wz - pz;
@@ -140,8 +146,8 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
       ctx.beginPath(); ctx.arc(mx, my, r, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
-    // 테두리 원
-    ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 2;
+    // 테두리 원(금장)
+    ctx.strokeStyle = "rgba(212,175,55,0.55)"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(c, c, R, 0, Math.PI * 2); ctx.stroke();
     // 플레이어(항상 중앙, 위쪽을 향함)
     ctx.fillStyle = "#4ea8ff";
@@ -156,33 +162,77 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
 
   const hpPct = hud ? Math.max(0, (hud.hp / hud.maxHp) * 100) : 100;
   const xpPct = hud ? (hud.xp / hud.xpToNext) * 100 : 0;
+  const staPct = hud ? Math.round(hud.stamina * 100) : 0;
   const isLegendChoice = choices.length > 0 && choices.every((c) => c.rarity === "legendary");
+  // 미니맵 나침반 글자 위치(베젤)
+  const compass: { d: string; s: React.CSSProperties }[] = [
+    { d: "N", s: { top: 4, left: "50%", transform: "translateX(-50%)" } },
+    { d: "E", s: { right: 4, top: "50%", transform: "translateY(-50%)" } },
+    { d: "S", s: { bottom: 4, left: "50%", transform: "translateX(-50%)" } },
+    { d: "W", s: { left: 4, top: "50%", transform: "translateY(-50%)" } },
+  ];
 
   return (
     <div className="relative h-[100dvh] w-full overflow-hidden bg-[#0b1020] select-none">
       <div ref={hostRef} className="absolute inset-0 h-full w-full" />
 
-      {/* 미니맵 (철제 레이더 테두리) */}
-      <div className="pointer-events-none absolute right-3 top-3 z-10 rounded-full bg-gradient-to-b from-slate-400 to-slate-700 p-[3px] shadow-[0_0_0_2px_rgba(0,0,0,0.7),0_4px_10px_rgba(0,0,0,0.5)]">
-        <div className="rounded-full bg-gradient-to-b from-slate-700 to-slate-900 p-[3px]">
-          <canvas ref={miniRef} width={150} height={150} className="block rounded-full ring-1 ring-black/60" />
+      {/* ===== 우측 상단 클러스터: 미니맵 · 스테이지/채널 · 전황 ===== */}
+      <div className="pointer-events-none absolute right-2 top-2 z-10 flex w-[124px] flex-col items-end gap-1.5 sm:right-3 sm:top-3 sm:w-[156px]">
+        {/* 원형 미니맵(금장 레이더) */}
+        <div className="relative">
+          <div className="rounded-full bg-gradient-to-b from-amber-300 via-amber-500 to-amber-700 p-[2px] shadow-[0_0_0_2px_rgba(0,0,0,0.75),0_6px_16px_rgba(0,0,0,0.55)]">
+            <div className="rounded-full bg-gradient-to-b from-[#16233f] to-[#060b14] p-[3px]">
+              <div className="rounded-full p-[1px] ring-1 ring-inset ring-amber-300/40">
+                <canvas ref={miniRef} width={150} height={150} className="block h-[118px] w-[118px] rounded-full sm:h-[150px] sm:w-[150px]" />
+              </div>
+            </div>
+          </div>
+          {compass.map((c) => (
+            <span key={c.d} className="pointer-events-none absolute text-[9px] font-black text-amber-100/90 [text-shadow:_0_1px_2px_#000]" style={c.s}>{c.d}</span>
+          ))}
         </div>
-        <span className="absolute left-1/2 top-[6px] -translate-x-1/2 text-[9px] font-black text-white/80">N</span>
-      </div>
-      {hud && (
-        <div className="pointer-events-none absolute right-3 top-[176px] z-10 flex w-[162px] flex-wrap justify-center gap-x-2 gap-y-0.5 rounded-lg border border-black/60 bg-black/50 px-2 py-1 text-[9px] font-bold text-slate-200 backdrop-blur">
-          <span className="text-rose-300">♥생명력</span>
-          <span className="text-amber-300">■상자</span>
-          <span className="text-red-400">●자석</span>
-        </div>
-      )}
 
-      {/* 좌상단 메뉴 버튼 (터치/클릭용) */}
-      {phase === "playing" && (
-        <button onClick={() => engineRef.current?.togglePause()} className="absolute left-3 top-3 z-20 rounded-lg bg-black/50 px-3 py-1.5 text-xs font-bold text-slate-200 backdrop-blur hover:bg-black/70">
-          ⏸ 메뉴 (ESC)
-        </button>
-      )}
+        {hud && (
+          <>
+            {/* 스테이지 & 채널 */}
+            <Frame className="w-full px-2 py-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <div className="min-w-0">
+                  <div className="text-[8px] font-bold uppercase tracking-[0.2em] text-amber-300/70">STAGE</div>
+                  <div className="truncate text-[12px] font-black text-amber-100 [text-shadow:_0_1px_1px_#000]">{hud.chapter}. {hud.mapName}</div>
+                </div>
+                {/* 채널(장식용 서버 채널 표시) */}
+                <div className="shrink-0 rounded border border-amber-500/40 bg-[#0b1424]/80 px-1.5 py-0.5 text-center leading-none">
+                  <div className="text-[7px] font-bold tracking-wider text-amber-300/70">CH</div>
+                  <div className="text-[11px] font-black text-teal-200">01</div>
+                </div>
+              </div>
+            </Frame>
+
+            {/* 전황: 처치 · 골드 · 열쇠 · 시간 */}
+            <div className="grid w-full grid-cols-2 gap-1">
+              <MiniStat icon="☠" value={hud.kills} tone="text-rose-200" />
+              <MiniStat icon="🪙" value={hud.gold} tone="text-amber-200" />
+              <MiniStat icon="🔑" value={hud.keys} tone="text-yellow-200" />
+              <MiniStat icon="⏱" value={fmtTime(hud.time)} tone="text-slate-100" />
+            </div>
+
+            {/* 보스 타이머 */}
+            {hud.bossIn != null && (
+              <Frame className={`w-full px-2 py-1 text-center ${hud.bossIn <= 30 ? "animate-pulse" : ""}`}>
+                <span className={`text-[11px] font-black tracking-wide ${hud.bossIn <= 30 ? "text-red-300" : "text-amber-200"}`}>👹 BOSS {fmtTime(hud.bossIn)}</span>
+              </Frame>
+            )}
+
+            {/* 범례 */}
+            <div className="flex w-full flex-wrap justify-center gap-x-2 gap-y-0.5 rounded-md border border-amber-600/30 bg-[#0b1424]/70 px-1.5 py-1 text-[9px] font-bold backdrop-blur">
+              <span className="text-rose-300">♥생명력</span>
+              <span className="text-amber-300">■상자</span>
+              <span className="text-red-400">●자석</span>
+            </div>
+          </>
+        )}
+      </div>
 
       {/* 전설 전환 / 진화 알림 배너 */}
       {notice && (
@@ -208,77 +258,66 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
         </div>
       )}
 
-      {/* HUD */}
+      {/* ===== 좌측 상단: 플레이어 유닛 프레임 ===== */}
       {hud && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col gap-2.5 p-3 sm:p-4">
-          <div className="flex flex-wrap items-center gap-2 pl-28 text-white">
-            <HudChip tone="from-fuchsia-700 to-fuchsia-500">CH.{hud.chapter}</HudChip>
-            <HudChip tone="from-slate-800 to-slate-700">⏱ {fmtTime(hud.time)}</HudChip>
-            <HudChip tone="from-emerald-800 to-emerald-600">🗺 {hud.mapName}</HudChip>
-            <HudChip tone="from-rose-800 to-rose-600">☠ {hud.kills}</HudChip>
-            <HudChip tone="from-amber-700 to-amber-500">🪙 {hud.gold}</HudChip>
-            <HudChip tone="from-yellow-700 to-yellow-500">🔑 {hud.keys}</HudChip>
-            {hud.bossIn != null && (
-              <HudChip tone={hud.bossIn <= 30 ? "from-red-700 to-red-500 animate-pulse" : "from-purple-800 to-purple-600"}>👹 보스 {fmtTime(hud.bossIn)}</HudChip>
-            )}
-          </div>
-
-          <div className="flex max-w-xl flex-col gap-2">
-            {/* 체력바 */}
-            <div className="relative h-7 w-full overflow-hidden rounded-lg border-2 border-black/70 bg-slate-950/80 shadow-[0_2px_0_rgba(0,0,0,0.6)] ring-1 ring-white/10">
-              <div className="h-full bg-gradient-to-b from-rose-400 via-red-500 to-red-700 transition-[width] duration-200" style={{ width: `${hpPct}%` }} />
-              <span className="absolute inset-0 flex items-center justify-center text-sm font-black text-white [text-shadow:_0_1px_2px_rgba(0,0,0,0.9)]">❤ {hud.hp} / {hud.maxHp}</span>
-            </div>
-            {/* 경험치바 */}
-            <div className="flex items-center gap-2">
-              <span className="rounded-md border-2 border-black/70 bg-gradient-to-b from-sky-400 to-sky-600 px-2 py-0.5 text-sm font-black text-white shadow-[0_2px_0_rgba(0,0,0,0.5)]">Lv.{hud.level}</span>
-              <div className="h-4 flex-1 overflow-hidden rounded-lg border-2 border-black/70 bg-slate-950/80 shadow-[0_2px_0_rgba(0,0,0,0.6)]">
-                <div className="h-full bg-gradient-to-b from-cyan-200 via-sky-400 to-sky-600 transition-[width] duration-150" style={{ width: `${xpPct}%` }} />
+        <div className="pointer-events-none absolute left-2 top-2 z-10 w-[232px] sm:left-3 sm:top-3 sm:w-[310px]">
+          <Frame className="px-2.5 py-2 sm:px-3 sm:py-2.5">
+            <div className="flex items-center gap-2.5">
+              {/* 레벨 메달리온 */}
+              <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600 shadow-[0_0_0_2px_rgba(0,0,0,0.6),inset_0_2px_3px_rgba(255,255,255,0.65)] sm:h-14 sm:w-14">
+                <div className="flex h-[34px] w-[34px] flex-col items-center justify-center rounded-full bg-gradient-to-b from-[#16233f] to-[#060b14] leading-none sm:h-[44px] sm:w-[44px]">
+                  <span className="text-[7px] font-bold tracking-widest text-amber-300/80">LV</span>
+                  <span className="text-sm font-black text-white sm:text-lg">{hud.level}</span>
+                </div>
+              </div>
+              {/* 바 묶음 */}
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-[11px] font-black tracking-wide text-amber-100 [text-shadow:_0_1px_1px_#000] sm:text-xs">🗺 {hud.mapName}</span>
+                  {phase === "playing" && (
+                    <button onClick={() => engineRef.current?.togglePause()} className="pointer-events-auto shrink-0 rounded border border-amber-500/50 bg-[#0b1424]/80 px-1.5 py-0.5 text-[9px] font-black text-amber-200 backdrop-blur hover:bg-[#182b4d]">
+                      ⏸ ESC
+                    </button>
+                  )}
+                </div>
+                {/* 체력바(붉은색) */}
+                <StatBar pct={hpPct} grad="from-rose-400 via-red-500 to-red-700" h="h-[18px]"><span>❤ {hud.hp} / {hud.maxHp}</span></StatBar>
+                {/* 경험치바(청록색) */}
+                <StatBar pct={xpPct} grad="from-teal-300 via-teal-400 to-cyan-500" h="h-2.5" />
+                {/* 스태미나 */}
+                <StatBar pct={staPct} grad="from-emerald-400 to-lime-300" h="h-2"><span className="text-[8px] tracking-wider">⚡ 질주</span></StatBar>
               </div>
             </div>
-            {/* 궁극기 게이지 (차원 붕괴 등) */}
+            {/* 궁극기 게이지(차원 붕괴 등) */}
             {hud.ult && (() => {
-              const ready = hud.ult.charge >= hud.ult.max;
-              const pct = Math.min(100, (hud.ult.charge / hud.ult.max) * 100);
+              const ready = hud.ult!.charge >= hud.ult!.max;
+              const pct = Math.min(100, (hud.ult!.charge / hud.ult!.max) * 100);
               return (
-                <div className="flex items-center gap-2">
-                  <span className={`rounded-md border-2 border-black/70 bg-gradient-to-b px-2 py-0.5 text-[11px] font-black text-white shadow-[0_2px_0_rgba(0,0,0,0.5)] ${ready ? "from-fuchsia-400 to-purple-600 animate-pulse" : "from-violet-500 to-purple-800"}`}>🗡 {hud.ult.name}</span>
-                  <div className="relative h-4 flex-1 overflow-hidden rounded-lg border-2 border-black/70 bg-slate-950/80 shadow-[0_2px_0_rgba(0,0,0,0.6)]">
-                    <div className={`h-full bg-gradient-to-b transition-[width] duration-150 ${ready ? "from-fuchsia-300 via-fuchsia-400 to-purple-600" : "from-violet-300 via-violet-400 to-purple-700"}`} style={{ width: `${pct}%` }} />
-                    <span className="absolute inset-0 flex items-center justify-center text-[10px] font-black text-white [text-shadow:_0_1px_2px_rgba(0,0,0,0.9)]">{ready ? "READY! 자동 발동" : `${hud.ult.charge} / ${hud.ult.max}`}</span>
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <span className={`shrink-0 rounded border border-black/60 px-1.5 py-0.5 text-[9px] font-black text-white ${ready ? "bg-gradient-to-b from-fuchsia-400 to-purple-600 animate-pulse" : "bg-gradient-to-b from-violet-600 to-purple-800"}`}>🗡 {hud.ult!.name}</span>
+                  <div className="flex-1">
+                    <StatBar pct={pct} grad={ready ? "from-fuchsia-300 to-purple-600" : "from-violet-400 to-purple-700"} h="h-3">
+                      <span className="text-[8px]">{ready ? "READY! 자동 발동" : `${hud.ult!.charge} / ${hud.ult!.max}`}</span>
+                    </StatBar>
                   </div>
                 </div>
               );
             })()}
-          </div>
+          </Frame>
         </div>
       )}
 
-      {/* 보스 / 중간보스 체력바 — 우측 상단 (미니맵 아래) */}
-      {(hud?.boss || hud?.mini) && (
-        <div className="pointer-events-none absolute right-3 top-[214px] z-10 flex w-56 flex-col gap-2">
-          {hud.boss && (
-            <div className="rounded-xl border-2 border-black/70 bg-black/55 p-1.5 shadow-[0_3px_0_rgba(0,0,0,0.5)] backdrop-blur">
-              <div className="mb-0.5 truncate text-right text-[11px] font-black tracking-wide text-rose-300">👹 {hud.boss.name}</div>
-              <div className="h-4 w-full overflow-hidden rounded-md border border-black/60 bg-black/70">
-                <div className="h-full bg-gradient-to-b from-rose-400 to-rose-700 transition-[width] duration-150" style={{ width: `${Math.max(0, (hud.boss.hp / hud.boss.max) * 100)}%` }} />
-              </div>
-            </div>
-          )}
-          {hud.mini && (
-            <div className="rounded-xl border-2 border-black/70 bg-black/55 p-1.5 shadow-[0_3px_0_rgba(0,0,0,0.5)] backdrop-blur">
-              <div className="mb-0.5 truncate text-right text-[11px] font-black tracking-wide text-amber-300">⭐ {hud.mini.name}</div>
-              <div className="h-3 w-full overflow-hidden rounded-md border border-black/60 bg-black/70">
-                <div className="h-full bg-gradient-to-b from-amber-300 to-amber-600 transition-[width] duration-150" style={{ width: `${Math.max(0, (hud.mini.hp / hud.mini.max) * 100)}%` }} />
-              </div>
-            </div>
-          )}
+      {/* 보스 / 중간보스 체력바 — 상단 중앙(고급 금장 바) */}
+      {hud && (hud.boss || hud.mini) && (
+        <div className="pointer-events-none absolute left-1/2 top-[70px] z-10 flex w-[min(90vw,560px)] -translate-x-1/2 flex-col gap-1.5 sm:top-[84px]">
+          {hud.boss && <BossBar name={hud.boss.name} hp={hud.boss.hp} max={hud.boss.max} big />}
+          {hud.mini && <BossBar name={hud.mini.name} hp={hud.mini.hp} max={hud.mini.max} />}
         </div>
       )}
 
       {/* 조작 안내 */}
       {hud && phase === "playing" && hud.time < 8 && (
-        <div className="pointer-events-none absolute bottom-20 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/60 px-4 py-2 text-xs font-bold text-white backdrop-blur sm:text-sm">
+        <div className="pointer-events-none absolute bottom-8 left-1/2 z-10 -translate-x-1/2 rounded-full border border-amber-500/40 bg-[#0b1424]/80 px-4 py-2 text-xs font-bold text-amber-100 backdrop-blur sm:text-sm">
           WASD 이동 · Shift 질주 · Space 점프 · 마우스 시점 · 휠 줌 · ESC 메뉴
         </div>
       )}
@@ -294,16 +333,6 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
       {hud?.chestKind && phase === "playing" && (
         <div className={`pointer-events-none absolute bottom-28 left-1/2 z-10 -translate-x-1/2 rounded-full px-5 py-2.5 text-base font-black text-white shadow-lg backdrop-blur ${hud.chestKind === "gold" ? "bg-amber-500/85" : "bg-slate-400/80"}`}>
           {hud.keys > 0 ? `🔑 ${hud.chestKind === "gold" ? "골드" : "은색"} 상자 — 다가가면 자동으로 열려요` : "🔑 열쇠가 필요합니다 (중간보스 처치)"}
-        </div>
-      )}
-
-      {/* 스태미나 게이지 */}
-      {hud && phase === "playing" && (
-        <div className="pointer-events-none absolute bottom-5 left-1/2 z-10 w-56 -translate-x-1/2">
-          <div className="mb-1 text-center text-[10px] font-black tracking-widest text-emerald-200/80">⚡ STAMINA (Shift 질주)</div>
-          <div className="h-3 w-full overflow-hidden rounded-full bg-black/50 ring-1 ring-white/15">
-            <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-lime-300 transition-[width] duration-75" style={{ width: `${Math.round(hud.stamina * 100)}%` }} />
-          </div>
         </div>
       )}
 
@@ -435,11 +464,61 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
   );
 }
 
-function HudChip({ children, tone }: { children: React.ReactNode; tone: string }) {
+// ===== 판타지 MMORPG HUD 공용 디자인 컴포넌트 =====
+// 다크 네이비 패널 + 금색 장식 테두리(모서리 금장 스터드)
+function Frame({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  const corners = ["-left-[3px] -top-[3px]", "-right-[3px] -top-[3px]", "-left-[3px] -bottom-[3px]", "-right-[3px] -bottom-[3px]"];
   return (
-    <span className={`rounded-lg border-2 border-black/70 bg-gradient-to-b ${tone} px-2.5 py-1 text-sm font-black text-white shadow-[0_2px_0_rgba(0,0,0,0.5)] [text-shadow:_0_1px_1px_rgba(0,0,0,0.8)]`}>
+    <div className={`relative rounded-lg border-2 border-amber-600/70 bg-gradient-to-b from-[#13203c]/92 to-[#080e1c]/94 shadow-[0_6px_20px_rgba(0,0,0,0.55)] backdrop-blur-sm ${className}`}>
+      <span className="pointer-events-none absolute inset-0 rounded-[6px] ring-1 ring-inset ring-amber-300/25" />
+      {corners.map((p) => (
+        <span key={p} className={`pointer-events-none absolute h-[7px] w-[7px] rotate-45 border border-amber-200/80 bg-amber-400 shadow-[0_0_4px_rgba(251,191,36,0.8)] ${p}`} />
+      ))}
       {children}
-    </span>
+    </div>
+  );
+}
+
+// 공용 스탯 바(체력/경험치/스태미나/궁극기) — 그라데이션 채움 + 상단 하이라이트 + 중앙 수치
+function StatBar({ pct, grad, h = "h-4", children }: { pct: number; grad: string; h?: string; children?: React.ReactNode }) {
+  return (
+    <div className={`relative w-full overflow-hidden rounded-md border border-black/70 bg-[#05080f]/85 ring-1 ring-inset ring-amber-300/10 ${h}`}>
+      <div className={`h-full bg-gradient-to-b ${grad} transition-[width] duration-200`} style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+      <span className="pointer-events-none absolute inset-x-0 top-0 h-1/2 rounded-t-md bg-white/20" />
+      {children != null && (
+        <span className="absolute inset-0 flex items-center justify-center text-[10px] font-black text-white [text-shadow:_0_1px_2px_rgba(0,0,0,0.95)]">{children}</span>
+      )}
+    </div>
+  );
+}
+
+// 전황 미니 스탯(처치/골드/열쇠/시간)
+function MiniStat({ icon, value, tone = "text-white" }: { icon: string; value: React.ReactNode; tone?: string }) {
+  return (
+    <div className="flex items-center justify-center gap-1 rounded-md border border-amber-600/40 bg-[#0b1424]/85 px-1 py-1 leading-none backdrop-blur">
+      <span className="text-[11px]">{icon}</span>
+      <span className={`text-[12px] font-black [text-shadow:_0_1px_1px_#000] ${tone}`}>{value}</span>
+    </div>
+  );
+}
+
+// 보스/중간보스 체력바 — 금장 프레임 + 눈금 + 붉은(보스)/금색(미니) 채움
+function BossBar({ name, hp, max, big = false }: { name: string; hp: number; max: number; big?: boolean }) {
+  const pct = Math.max(0, (hp / max) * 100);
+  return (
+    <Frame className={`px-3 ${big ? "py-1.5" : "py-1"}`}>
+      <div className={`mb-0.5 text-center font-black tracking-wider ${big ? "text-[13px] text-rose-200" : "text-[11px] text-amber-200"}`}>
+        {big ? "👹 " : "⭐ "}{name}
+      </div>
+      <div className={`relative w-full overflow-hidden rounded border border-black/70 bg-[#05080f]/85 ${big ? "h-4" : "h-3"}`}>
+        <div className={`h-full bg-gradient-to-b ${big ? "from-rose-400 via-red-500 to-red-800" : "from-amber-300 to-amber-600"} transition-[width] duration-150`} style={{ width: `${pct}%` }} />
+        <span className="pointer-events-none absolute inset-0 top-0 h-1/2 bg-white/15" />
+        <div className="pointer-events-none absolute inset-y-0 left-0 flex w-full justify-evenly">
+          {[0, 1, 2, 3].map((i) => <span key={i} className="w-px bg-black/35" />)}
+        </div>
+        {big && <span className="absolute inset-0 flex items-center justify-center text-[10px] font-black text-white [text-shadow:_0_1px_2px_#000]">{Math.ceil(hp)} / {max}</span>}
+      </div>
+    </Frame>
   );
 }
 

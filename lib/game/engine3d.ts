@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { OutlineEffect } from "three/examples/jsm/effects/OutlineEffect.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { Pass } from "three/examples/jsm/postprocessing/Pass.js";
@@ -7,7 +7,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { clone as skeletonClone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { buildCharacterModel } from "./charModel";
-import { loadCharacterModel, loadEnemyTemplate, loadEnvModel, loadTerrainModel, loadInstanceTemplate, type LoadedCharModel, type EnemyTemplate } from "./modelLoader";
+import { loadCharacterModel, loadEnemyTemplate, loadEnvModel, loadTerrainModel, loadInstanceTemplate, loadMergedTemplate, type LoadedCharModel, type EnemyTemplate } from "./modelLoader";
 
 // 툰 외곽선(OutlineEffect)으로 씬을 렌더해 컴포저 버퍼에 쓰는 커스텀 패스.
 // 이후 UnrealBloomPass가 발광을 합성한다.
@@ -94,6 +94,9 @@ interface MapTheme { name: string; sky: number; fog: number; ground: number; acc
 
 const UP = new THREE.Vector3(0, 1, 0);
 const ARENA = 145; // 훨씬 넓은 맵 (gen_maps.py ARENA와 동일해야 함)
+// 초원 랜드마크 예약 구역 — 유적(주요 탐험지)·제단(보스 전투 공간). 스캐터가 이 구역엔 큰 프롭을 두지 않음.
+const GR_RUINS = { x: -58, z: 56, r: 26 };
+const GR_ALTAR = { x: 72, z: -64, r: 20 };
 const REAPER_MODEL_HEIGHT = 2.4;   // 유닛 키 리깅 사신을 절차적 사신(~2.4 유닛) 높이로 스케일
 const BOSS_MODEL_HEIGHT = 3.3;     // 유닛 키 보스 모델 높이 배수(기존 절차적 보스 크기와 동일)
 const MONSTER_SCALE = 1.3;         // 일반 몬스터 전역 크기 배수(실사 모델이 날씬해 보이는 것 보정 — 더 큼직하게)
@@ -122,7 +125,7 @@ const ONEPUNCH_TRAIT_MAX_RARE = 6;  // 원펀맨: 희귀/에픽 특성 최대 �
 const LEVELABLE_TRAITS = new Set(["damage", "attack_speed", "multishot", "move_speed", "max_hp", "pickup", "knockback", "jump"]);
 
 const THEMES: MapTheme[] = [
-  { name: "초원", sky: 0x7fb0dc, fog: 0x86b7d8, ground: 0x3c6b3a, accent: 0x7cf3a0, prop: "tree", propColor: 0x2f6b36, tAmp: 1.0, tFreq: 1.0,
+  { name: "초원", sky: 0x8fd0ff, fog: 0xcfe9f2, ground: 0xbcd9a0, accent: 0x7cf3a0, prop: "tree", propColor: 0x2f6b36, tAmp: 1.0, tFreq: 1.0,
     feats: [{ x: -30, z: 24, r: 16, h: 12 }, { x: 32, z: -16, r: 14, h: 13 }, { x: 20, z: 42, r: 16, h: 11 }, { x: -52, z: -44, r: 20, h: 14 }],
     water: [] },
   { name: "사막", sky: 0xdcc184, fog: 0xd0b478, ground: 0xa88f4e, accent: 0xffd36b, prop: "cactus", propColor: 0x4e7d3a, tAmp: 0.8, tFreq: 0.7,
@@ -191,6 +194,8 @@ export class Engine3D {
   private host: HTMLElement;
   private cb: Engine3DCallbacks;
   private renderer: THREE.WebGLRenderer;
+  private statsEl: HTMLDivElement | null = null; // 개발용 FPS·draw call 오버레이(F3 토글)
+  private fpsSmooth = 0;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private raf = 0; private lastT = 0; private mode: Mode = "playing"; private time = 0;
@@ -224,7 +229,7 @@ export class Engine3D {
   private opRedOv: HTMLElement | null = null;
   private meteors: { mesh: THREE.Mesh; x: number; z: number; y: number; vy: number }[] = [];
   private demo = false; private demoDir = 0; private demoTurnCd = 0;
-  private sun!: THREE.DirectionalLight; private hemi!: THREE.HemisphereLight;
+  private sun!: THREE.DirectionalLight; private hemi!: THREE.HemisphereLight; private ambient!: THREE.AmbientLight;
   private patches: { mesh: THREE.Mesh; x: number; z: number; r: number; life: number; maxLife: number; dmg: number; slow: number; tick: number }[] = [];
   private keyCount = 0;
   private chests: Chest[] = []; private chestKindNearby: "silver" | "gold" | null = null;
@@ -296,6 +301,15 @@ export class Engine3D {
   private envCache = new Map<string, THREE.Group>(); private propGroup?: THREE.Group; private envToken = 0;
   private terrainMesh?: THREE.Object3D; private terrainToken = 0;
   private grassToken = 0;
+  // 초원(테마0) 전용: Height Map 기반 지형 + 흙길/개울 커브. heightmap이 있으면 terrainHeight가 이를 샘플.
+  private heightmap: Float32Array | null = null; // (hmN+1)^2 그리드 높이값
+  private hmN = 256;                              // 그리드 분할 수
+  private hmHalf = 0;                             // 그리드가 덮는 월드 반경(= SIZE/2)
+  private scatterToken = 0;                       // 초원 인스턴스 프롭 비동기 로드 가드
+  private grWater?: THREE.Mesh; private grWaterBase?: Float32Array; private grSparkle?: THREE.Points; private waterT = 0; // 개울 물결/반짝임 애니메이션
+  private grWaterUniforms?: { uTime: { value: number } }; // 개울 물 셰이더(onBeforeCompile) 시간 유니폼
+  private grWindUniforms?: { uTime: { value: number } };  // 잔디 바람 셰이더 시간 유니폼(전 잔디 레이어 공유)
+  private grMist?: THREE.Points; private grMistSpeed?: Float32Array; private grMistY0 = 0; private grMistH = 0; // 폭포 물방울 파티클
   // 지형물 충돌체 (큰 프롭). climb=위에 올라설 수 있음, 아니면 수평 차단만
   private colliders: { x: number; z: number; r: number; top: number; climb: boolean }[] = [];
 
@@ -327,7 +341,12 @@ export class Engine3D {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(host.clientWidth, host.clientHeight);
-    this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap; // 부드러운 그림자
+    this.renderer.info.autoReset = false; // 프레임당 draw call 집계(멀티패스 합산) — 개발용 계측 오버레이에서 사용
+    // 색 관리: sRGB 출력 + Neutral 톤매핑(하이라이트만 압축, 색상/채도 왜곡 최소). 최종 합성은 OutputPass가 적용(이중 적용 없음)
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
     host.appendChild(this.renderer.domElement);
     // 검은 외곽선(툰 느낌) 효과
     this.outline = new OutlineEffect(this.renderer, { defaultThickness: 0.0042, defaultColor: [0, 0, 0], defaultAlpha: 0.9 });
@@ -342,6 +361,8 @@ export class Engine3D {
 
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x3a3630, 1.0);
     this.scene.add(this.hemi);
+    this.ambient = new THREE.AmbientLight(0xffffff, 0); // 기본 꺼짐 — 테마별로 그림자 완화용으로만 켜짐(중복 조명 방지)
+    this.scene.add(this.ambient);
     const sun = new THREE.DirectionalLight(0xffffff, 1.5);
     sun.position.set(60, 100, 45); sun.castShadow = true;
     sun.shadow.camera.left = -70; sun.shadow.camera.right = 70; sun.shadow.camera.top = 70; sun.shadow.camera.bottom = -70;
@@ -473,6 +494,8 @@ export class Engine3D {
 
   // ----- 지형/환경 -----
   private terrainHeight(x: number, z: number): number {
+    // 초원(테마0): Height Map 기반 — 시각 메시와 물리(이동/충돌/몬스터)가 동일 소스를 공유
+    if (this.themeIndex === 0 && this.heightmap) return this.sampleHeightmap(x, z);
     const t = this.theme, f = t.tFreq;
     // 울퉁불퉁한 베이스 노이즈 (전체적으로 가파르게)
     let h = (Math.sin(x * 0.07 * f) * 3.4 + Math.cos(z * 0.062 * f) * 3.4 + Math.sin((x + z) * 0.045 * f) * 2.8 + Math.sin(x * 0.15) * 1.3 + Math.cos(z * 0.16) * 1.3) * t.tAmp;
@@ -484,8 +507,114 @@ export class Engine3D {
     return h;
   }
   private inWater(x: number, z: number): boolean {
+    if (this.themeIndex === 0 && this.heightmap) return this.grStreamDist(x, z) < 4.2; // 초원: 개울
     for (const w of this.theme.water) { const dx = x - w.x, dz = z - w.z; if (dx * dx + dz * dz < w.r * w.r) return true; }
     return false;
+  }
+
+  // ===== 초원(테마0) Height Map 지형 =====
+  // 개울 중심선 X(z) — 완만하게 사행(蛇行)하는 남북 물줄기(원점 시작 지점과 겹치지 않도록 동쪽으로 오프셋)
+  private grStreamX(z: number): number { return 42 + 24 * Math.sin(z * 0.016) + 10 * Math.sin(z * 0.052 + 0.7); }
+  private grStreamDist(x: number, z: number): number { return Math.abs(x - this.grStreamX(z)); }
+  // 흙길 중심선 Z(x) — 동서로 가로지르는 길
+  private grPathZ(x: number): number { return -26 + 22 * Math.sin(x * 0.014) + 8 * Math.cos(x * 0.045); }
+  private grPathDist(x: number, z: number): number { return Math.abs(z - this.grPathZ(x)); }
+  // 프롭 배치 금지 영역(개울/흙길 위) — 나무·바위가 물/길을 막지 않도록
+  private grBlocked(x: number, z: number): boolean { return this.grStreamDist(x, z) < 6 || this.grPathDist(x, z) < 3.4; }
+  // 시드 기반 난수(mulberry32) — 새로고침해도 배치가 바뀌지 않도록 결정론적 배치에 사용
+  private makeRng(seed: number): () => number {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  // 경사도(높이맵 기울기 크기) — 잔디/식생이 급경사(바위)에 붙지 않도록 판정
+  private grSlope(x: number, z: number): number {
+    const d = 1.2;
+    const hx = this.terrainHeight(x + d, z) - this.terrainHeight(x - d, z);
+    const hz = this.terrainHeight(x, z + d) - this.terrainHeight(x, z - d);
+    return Math.hypot(hx, hz) / (2 * d);
+  }
+  private smoothstep(e0: number, e1: number, v: number): number { const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
+  // --- 결정론적 값 노이즈(반복 패턴 없는 자연 기복용) ---
+  private hash2(ix: number, iz: number): number {
+    let h = (ix * 374761393 + iz * 668265263) | 0;
+    h = (h ^ (h >> 13)) * 1274126177 | 0;
+    h = h ^ (h >> 16);
+    return (h >>> 0) / 4294967295;
+  }
+  private valueNoise(x: number, z: number): number {
+    const ix = Math.floor(x), iz = Math.floor(z);
+    const fx = x - ix, fz = z - iz;
+    const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+    const a = this.hash2(ix, iz), b = this.hash2(ix + 1, iz);
+    const c = this.hash2(ix, iz + 1), d = this.hash2(ix + 1, iz + 1);
+    return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+  }
+  private fbm(x: number, z: number, oct: number): number {
+    let sum = 0, amp = 0.5, freq = 1, norm = 0;
+    for (let i = 0; i < oct; i++) { sum += amp * this.valueNoise(x * freq, z * freq); norm += amp; amp *= 0.5; freq *= 2; }
+    return sum / norm; // 0..1
+  }
+  // 개울 카브를 뺀 자연 지형 높이 — 넓은 초원 + 자연 언덕/계곡 + 외곽 고지대(좌표/크기/시작점 유지)
+  private grBaseHeight(x: number, z: number): number {
+    const r = Math.hypot(x, z);
+    // 1) 넓은 롤링 힐/계곡 — 저주파 FBM(반복 없는 자연 기복)
+    let h = (this.fbm(x * 0.012 + 11.3, z * 0.012 - 5.7, 4) - 0.5) * 20;   // ≈ -10..+10
+    // 2) 중간 디테일(완만한 굴곡)
+    h += (this.fbm(x * 0.045 - 3.1, z * 0.045 + 8.9, 3) - 0.5) * 5;
+    // 3) 시작 지점(원점) 주변은 완만하게 — 전투 공간 확보(시작 좌표 유지)
+    const spawnFlat = this.smoothstep(0, 30, r);
+    h *= 0.4 + 0.6 * spawnFlat;
+    // 4) 외곽 완만한 고지대 — 맵을 분지(bowl)처럼 감싸는 둔덕
+    const rim = this.smoothstep(90, ARENA, r);
+    h += rim * rim * 15;
+    // 5) 맵 끝 급벽(아레나 벽과 동일 낙차 유지)
+    if (r > ARENA) h -= (r - ARENA) * (r - ARENA) * 0.14;
+    return h;
+  }
+  // 초원 최종 지형 높이 — 자연 지형에 개울 트렌치를 '등고선 상대'로 침식(물이 늘 둑 아래 고임)
+  private grHeightRaw(x: number, z: number): number {
+    const h = this.grBaseHeight(x, z);
+    const sd = this.grStreamDist(x, z), streamW = 10;
+    if (sd < streamW) {
+      const t = this.smoothstep(0, 1, (streamW - sd) / streamW);
+      return h - 2.4 * t; // STREAM_DEPTH=2.4, 주변 지형 등고선을 따라 파임 → 자연 연결
+    }
+    return h;
+  }
+  // 개울 수면 높이 — 중심선의 자연 지형 기준(채널 바닥 +0.8)으로 지형을 따라가 '붕 뜸' 방지
+  private grWaterY(z: number): number {
+    return this.grBaseHeight(this.grStreamX(z), z) - 2.4 + 0.8; // -STREAM_DEPTH + WATER_DEPTH
+  }
+  // Height Map 그리드 생성((hmN+1)^2). SIZE(지형 평면) 전체를 덮음.
+  private buildHeightmap() {
+    const SIZE = ARENA * 2 + 60; this.hmHalf = SIZE / 2;
+    const N = this.hmN, span = SIZE;
+    const grid = new Float32Array((N + 1) * (N + 1));
+    for (let j = 0; j <= N; j++) {
+      const z = -this.hmHalf + (j / N) * span;
+      for (let i = 0; i <= N; i++) {
+        const x = -this.hmHalf + (i / N) * span;
+        grid[j * (N + 1) + i] = this.grHeightRaw(x, z);
+      }
+    }
+    this.heightmap = grid;
+  }
+  // 바이리니어 샘플 — 임의 (x,z)의 연속 높이(물리/배치 공용)
+  private sampleHeightmap(x: number, z: number): number {
+    const N = this.hmN, span = this.hmHalf * 2;
+    const fx = THREE.MathUtils.clamp((x + this.hmHalf) / span, 0, 1) * N;
+    const fz = THREE.MathUtils.clamp((z + this.hmHalf) / span, 0, 1) * N;
+    const i0 = Math.floor(fx), j0 = Math.floor(fz);
+    const i1 = Math.min(i0 + 1, N), j1 = Math.min(j0 + 1, N);
+    const tx = fx - i0, tz = fz - j0;
+    const g = this.heightmap!, W = N + 1;
+    const h00 = g[j0 * W + i0], h10 = g[j0 * W + i1], h01 = g[j1 * W + i0], h11 = g[j1 * W + i1];
+    return (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz;
   }
   // 테마별 스타일라이즈드 바닥 텍스처 (캔버스 절차 생성 — 다운로드 불필요)
   private makeGroundTexture(): THREE.Texture {
@@ -514,6 +643,103 @@ export class Engine3D {
     const tex = new THREE.CanvasTexture(cv);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(ARENA / 3, ARENA / 3); tex.anisotropy = 4;
     return tex;
+  }
+  // 초원 전용 PBR 지면 텍스처 세트 — 알베도(잔디/이끼/흙/자갈 혼합) + 노멀(미세 입체) + 러프니스(젖은 이끼↔마른 자갈).
+  // Vertex Color가 매크로 색(존/바이옴)을 담당하므로 알베도는 밝기·미세 색만 변조(존 색을 덮지 않음). 고정 시드 → 새로고침해도 동일.
+  private makeGrasslandTextureSet(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.Texture } {
+    const S = 512;
+    const rnd = this.makeRng(0x7e44a1c3);
+    // --- 높이 필드(노멀/러프니스의 원천) ---
+    const hcv = document.createElement("canvas"); hcv.width = hcv.height = S;
+    const hx = hcv.getContext("2d")!;
+    hx.fillStyle = "#808080"; hx.fillRect(0, 0, S, S);
+    for (let i = 0; i < 90; i++) { // 뭉친 풀 클럼프(부드러운 둔덕/골)
+      const x = rnd() * S, y = rnd() * S, r = 14 + rnd() * 48, v = rnd() < 0.5 ? 195 : 65;
+      const g = hx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(${v},${v},${v},0.5)`); g.addColorStop(1, "rgba(128,128,128,0)");
+      hx.fillStyle = g; hx.beginPath(); hx.arc(x, y, r, 0, Math.PI * 2); hx.fill();
+    }
+    hx.lineWidth = 1.2; hx.lineCap = "round"; // 잔디 결(방향성 스트로크)
+    for (let i = 0; i < 2400; i++) {
+      const x = rnd() * S, y = rnd() * S, a = -Math.PI / 2 + (rnd() - 0.5) * 0.7, len = 3 + rnd() * 7, v = rnd() < 0.5 ? 175 : 85;
+      hx.strokeStyle = `rgba(${v},${v},${v},0.5)`; hx.beginPath(); hx.moveTo(x, y); hx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); hx.stroke();
+    }
+    const hdata = hx.getImageData(0, 0, S, S).data;
+    const hAt = (x: number, y: number) => hdata[(((y + S) % S) * S + ((x + S) % S)) * 4] / 255; // 타일 경계 wrap 샘플
+    // --- 노멀 맵(Sobel) ---
+    const ncv = document.createElement("canvas"); ncv.width = ncv.height = S;
+    const nx = ncv.getContext("2d")!; const nimg = nx.createImageData(S, S); const nd = nimg.data;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const dX = (hAt(x + 1, y) - hAt(x - 1, y)) * 2.6, dY = (hAt(x, y + 1) - hAt(x, y - 1)) * 2.6;
+      let nxv = -dX, nyv = -dY; const nzv = 1, il = 1 / Math.hypot(nxv, nyv, nzv); nxv *= il; nyv *= il;
+      const o = (y * S + x) * 4;
+      nd[o] = (nxv * 0.5 + 0.5) * 255; nd[o + 1] = (nyv * 0.5 + 0.5) * 255; nd[o + 2] = nzv * il * 255; nd[o + 3] = 255;
+    }
+    nx.putImageData(nimg, 0, 0);
+    // --- 알베도(잔디/이끼/흙/자갈 혼합 — 밝기·미세 색만) ---
+    const acv = document.createElement("canvas"); acv.width = acv.height = S;
+    const ax = acv.getContext("2d")!;
+    ax.fillStyle = "#9fb07a"; ax.fillRect(0, 0, S, S); // 중립 잔디 베이스
+    const blob = (fill: string, n: number, rmin: number, rmax: number, amin: number, amax: number) => {
+      for (let i = 0; i < n; i++) { const x = rnd() * S, y = rnd() * S, r = rmin + rnd() * (rmax - rmin); ax.globalAlpha = amin + rnd() * (amax - amin); ax.fillStyle = fill; ax.beginPath(); ax.arc(x, y, r, 0, Math.PI * 2); ax.fill(); }
+    };
+    blob("#7f9960", 34, 18, 60, 0.12, 0.22); // 짙은 잔디
+    blob("#b9c98a", 30, 16, 52, 0.12, 0.22); // 밝은 초원
+    blob("#5f7f58", 18, 14, 40, 0.14, 0.24); // 이끼(청록 녹)
+    blob("#9c7b4e", 14, 10, 34, 0.10, 0.20); // 흙 얼룩
+    ax.globalAlpha = 1;
+    for (let i = 0; i < 2200; i++) { const x = rnd() * S, y = rnd() * S, r = 0.5 + rnd() * 1.8; ax.globalAlpha = 0.15 + rnd() * 0.4; ax.fillStyle = rnd() < 0.5 ? "#8f9a74" : "#b5b79a"; ax.beginPath(); ax.arc(x, y, r, 0, Math.PI * 2); ax.fill(); } // 자갈 스페클
+    ax.globalAlpha = 1; ax.lineWidth = 1; ax.lineCap = "round";
+    for (let i = 0; i < 1800; i++) { const x = rnd() * S, y = rnd() * S, a = -Math.PI / 2 + (rnd() - 0.5) * 0.7, len = 3 + rnd() * 6; ax.strokeStyle = rnd() < 0.5 ? "rgba(70,90,50,0.25)" : "rgba(200,215,160,0.25)"; ax.beginPath(); ax.moveTo(x, y); ax.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); ax.stroke(); } // 잔디 결
+    ax.globalAlpha = 1;
+    // --- 러프니스(둔덕=약간 매끈 / 골·이끼=거침) ---
+    const rcv = document.createElement("canvas"); rcv.width = rcv.height = S;
+    const rx = rcv.getContext("2d")!; const rimg = rx.createImageData(S, S); const rdt = rimg.data;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const o = (y * S + x) * 4, v = THREE.MathUtils.clamp(0.9 - (hAt(x, y) - 0.5) * 0.25, 0.72, 1.0) * 255;
+      rdt[o] = v; rdt[o + 1] = v; rdt[o + 2] = v; rdt[o + 3] = 255;
+    }
+    rx.putImageData(rimg, 0, 0);
+    // --- 래핑/반복 + 이방성 ---
+    const aniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const mk = (cv: HTMLCanvasElement, srgb: boolean) => {
+      const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(ARENA / 7, ARENA / 7); t.anisotropy = aniso;
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t;
+    };
+    return { map: mk(acv, true), normal: mk(ncv, false), rough: mk(rcv, false) };
+  }
+  // 잔디 바람 애니메이션 — GPU 버텍스에서 끝단만 월드 방향으로 흔들림(밑동 고정). CPU 비용 없음(유니폼 1개).
+  // position.y(유닛 높이 0~1) 제곱을 마스크로 써 꼭대기일수록 더 휘고, 월드 좌표 위상으로 '이동하는 돌풍' 표현.
+  private applyGrassWind(mat: THREE.Material, amp: number) {
+    const u = this.grWindUniforms!;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = u.uTime;
+      shader.vertexShader = "uniform float uTime;\n" + shader.vertexShader.replace(
+        "#include <project_vertex>",
+        `vec4 mvPosition = vec4(transformed, 1.0);
+        #ifdef USE_BATCHING
+          mvPosition = batchingMatrix * mvPosition;
+        #endif
+        #ifdef USE_INSTANCING
+          mvPosition = instanceMatrix * mvPosition;
+        #endif
+        // 카메라 거리 LOD — 멀수록 해시 기반으로 일부 인스턴스를 컬링(원거리 저밀도, GPU·CPU 비용 0)
+        float camDist = distance(cameraPosition.xz, mvPosition.xz);
+        float cullFrac = smoothstep(55.0, 130.0, camDist) * 0.72;
+        float hsh = fract(sin(dot(floor(mvPosition.xz * 1.3), vec2(12.9898, 78.233))) * 43758.5453);
+        bool culled = hsh < cullFrac;
+        float wMask = clamp(position.y, 0.0, 1.0); wMask *= wMask;
+        float wph = uTime * 1.5 + mvPosition.x * 0.18 + mvPosition.z * 0.15;
+        float gust = sin(wph) + 0.4 * sin(wph * 2.3 + 1.0);
+        mvPosition.x += gust * wMask * ${amp.toFixed(3)};
+        mvPosition.z += gust * wMask * ${(amp * 0.55).toFixed(3)};
+        mvPosition = modelViewMatrix * mvPosition;
+        gl_Position = projectionMatrix * mvPosition;
+        if (culled) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`,
+      );
+    };
+    mat.customProgramCacheKey = () => "grasswind_" + amp.toFixed(3); // 커스텀 셰이더 프로그램 공유 방지
+    mat.needsUpdate = true;
   }
   // 그라데이션 하늘돔 + 빛나는 태양 (스타일라이즈드)
   private buildSky() {
@@ -573,9 +799,12 @@ export class Engine3D {
     // 기존 환경 정리
     this.envGroup.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry?.dispose(); const mm = m.material; if (Array.isArray(mm)) mm.forEach((x) => x.dispose()); else mm?.dispose(); } });
     this.envGroup.clear();
+    this.grWater = undefined; this.grWaterBase = undefined; this.grWaterUniforms = undefined; this.grWindUniforms = undefined; this.grSparkle = undefined; this.grMist = undefined; this.grMistSpeed = undefined; // 이전 개울/폭포 참조 해제(dispose된 메시 애니메이션 방지)
+    // 초원(테마0): Height Map 선생성(지형 메시 버텍스가 이 높이를 사용) / 그 외 테마는 절차적 공식 유지
+    if (this.themeIndex === 0) this.buildHeightmap(); else this.heightmap = null;
     this.scene.background = new THREE.Color(this.theme.fog);
     // 테마별 안개(near/far) — 늪·용암은 짙게, 사막·초원은 멀리까지
-    const fogND: [number, number][] = [[130, 360], [155, 400], [95, 280], [60, 210], [50, 185], [75, 235], [85, 255], [120, 340]];
+    const fogND: [number, number][] = [[112, 325], [155, 400], [95, 280], [60, 210], [50, 185], [75, 235], [85, 255], [120, 340]];
     const [fn, ff] = fogND[this.themeIndex] ?? [110, 300];
     this.scene.fog = new THREE.Fog(this.theme.fog, fn, ff);
     this.buildSky();
@@ -583,6 +812,20 @@ export class Engine3D {
     this.hemi.color.setHex(this.theme.sky); this.hemi.groundColor.setHex(this.theme.ground); this.hemi.intensity = 0.95;
     this.sun.color.setHex(this.themeIndex === 3 ? 0xffb080 : this.themeIndex === 2 ? 0xeaf4ff : 0xfff3df);
     this.sun.intensity = this.themeIndex === 3 ? 1.2 : 1.55;
+    // 초원: 밝고 화려한 한낮 숲 — 따뜻한 햇빛(Directional) + 하늘/풀 반사광(Hemisphere) + 전역 보강광(Ambient, 그림자 완화)
+    if (this.themeIndex === 0) {
+      // 햇빛(Directional): 따뜻한 금빛·강하게 + 비스듬한 방향 → 밝은 초원 하이라이트와 숲 그늘의 대비
+      this.sun.color.setHex(0xffeccb); this.sun.intensity = 2.2;
+      this.sun.position.set(72, 96, 52); this.sun.target.position.set(0, 0, 0); this.sun.target.updateMatrixWorld();
+      this.sun.shadow.radius = 3.5; // PCFSoft 페넘브라 확대 → 부드러운 그림자(검은 덩어리 방지)
+      // 하늘(파랑)·지면(올리브) 반사광: 지면 반사광을 올리브로 탈채도 → 형광 녹색 억제, 그늘을 채워 검은 음영 방지
+      this.hemi.color.setHex(0xbfe0ff); this.hemi.groundColor.setHex(0x8f8a5f); this.hemi.intensity = 1.1;
+      // 전역 보강광 — 과하지 않게(숲 그늘은 어둡게 유지해 대비 확보, AO가 오목부를 추가로 음영)
+      this.ambient.color.setHex(0xbccadf); this.ambient.intensity = 0.42;
+    } else {
+      this.ambient.intensity = 0; // 다른 테마는 기존 조명 그대로 유지(보강광 미사용)
+      this.sun.position.set(60, 100, 45); this.sun.shadow.radius = 1; // 초원에서 바꾼 햇빛 방향/그림자 반경 원복(교차 영향 방지)
+    }
     // 지형 (넓게)
     const SIZE = ARENA * 2 + 60;
     const geo = new THREE.PlaneGeometry(SIZE, SIZE, 240, 240);
@@ -594,14 +837,78 @@ export class Engine3D {
     const low = gcol.clone().multiplyScalar(0.62);
     const high = gcol.clone().lerp(new THREE.Color(this.theme.accent), 0.14);
     const colors = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) {
-      const t = THREE.MathUtils.clamp((pos.getZ(i) + 7) / 26, 0, 1);
-      const c = low.clone().lerp(high, t);
-      colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+    if (this.themeIndex === 0) {
+      // 초원: 밝고 화려한 높이대별 풀색 + 경사 노출암 + 흙길/개울 둑 (Low Poly, 경사는 노멀로 판정)
+      const nrm = geo.attributes.normal;
+      const deepGrass = new THREE.Color(0x4c8a55); // 계곡 깊은 초록(차분·서늘한 톤)
+      const meadow = new THREE.Color(0x82b25c);    // 저지대 초원(네온 → 자연 채도)
+      const highland = new THREE.Color(0xbcc06a);  // 고지대 올리브·연두
+      const peak = new THREE.Color(0xdcd49a);      // 정상/외곽 따뜻한 밀빛 풀
+      const rock = new THREE.Color(0x978a79);      // 급경사 노출 바위/흙
+      const dirt = new THREE.Color(0xad7d47);      // 흙길
+      const sand = new THREE.Color(0xd8c489);      // 개울 둑 모래
+      const warmTint = new THREE.Color(0xb4a257);  // 건조한 올리브(따뜻한 넓은 패치)
+      const coolTint = new THREE.Color(0x3f9068);  // 촉촉한 청록(서늘한 넓은 패치)
+      const c = new THREE.Color(), dirtTmp = new THREE.Color();
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), z = -pos.getY(i), y = pos.getZ(i);
+        // 높이대 그라데이션: 계곡 → 초원 → 고지대 → 정상
+        const hN = THREE.MathUtils.clamp((y + 6) / 30, 0, 1);
+        if (hN < 0.35) c.copy(deepGrass).lerp(meadow, hN / 0.35);
+        else if (hN < 0.7) c.copy(meadow).lerp(highland, (hN - 0.35) / 0.35);
+        else c.copy(highland).lerp(peak, (hN - 0.7) / 0.3);
+        // 경사 노출암: 가파를수록 바위/흙색 (노멀 z = 평평함, 1-z = 경사)
+        const slope = THREE.MathUtils.clamp(1 - nrm.getZ(i), 0, 1);
+        c.lerp(rock, this.smoothstep(0.16, 0.5, slope));
+        // 위치 기반 흙 패치 — 평지에 간헐적 흙빛을 섞어 단조로운 녹색 방지
+        const patch = this.fbm(x * 0.03 + 50, z * 0.03 + 20, 2);
+        c.lerp(dirt, this.smoothstep(0.6, 0.82, patch) * (1 - slope) * 0.45);
+        // 대규모 바이옴 변주(저주파·수십 m 스케일) — 넓은 구역을 건조한 올리브↔촉촉한 청록으로 갈라 '전체가 같은 초록' 단조로움 해소
+        const warmth = this.fbm(x * 0.012 + 11, z * 0.012 - 7, 3);
+        if (warmth > 0.5) c.lerp(warmTint, this.smoothstep(0.5, 0.86, warmth) * 0.24 * (1 - slope));
+        else c.lerp(coolTint, this.smoothstep(0.5, 0.18, warmth) * 0.18 * (1 - slope));
+        // 미세 색 변주(면 단조로움 방지)
+        c.multiplyScalar(0.95 + this.valueNoise(x * 0.35, z * 0.35) * 0.1);
+        // 과채도(네온 녹색) 완화 — 휘도 쪽으로 소량 수렴(할당 없이 in-place)
+        const lum = c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+        c.r += (lum - c.r) * 0.09; c.g += (lum - c.g) * 0.09; c.b += (lum - c.b) * 0.09;
+        // 흙길: 폭을 노이즈로 변조(직선·일정폭 탈피) + 톱니형 경계로 잔디와 자연 연결
+        const pd = this.grPathDist(x, z);
+        const pw = 2.4 + (this.valueNoise(x * 0.11 + 7, z * 0.11 - 4) - 0.5) * 2.6; // 중심 흙폭 1.1~3.7 변동
+        const edge = pw + 2.3;
+        if (pd < edge) {
+          const e = this.smoothstep(edge, pw * 0.6, pd);
+          const ragged = Math.min(0.95, e * (0.55 + 0.6 * this.valueNoise(x * 0.5 + 9, z * 0.5 - 4))); // 가장자리 톱니
+          const dv = 0.82 + this.valueNoise(x * 0.3, z * 0.3) * 0.34;  // 흙 밝기 디테일
+          dirtTmp.copy(dirt).multiplyScalar(dv);
+          c.lerp(dirtTmp, ragged);
+        }
+        // 개울 둑(모래)
+        const sd = this.grStreamDist(x, z);
+        if (sd < 9) c.lerp(sand, this.smoothstep(9, 3.0, sd) * 0.8);
+        // 베이크드 AO — 주변보다 낮은 골/주름을 어둡게(오목부 음영) → 자연광 입체감
+        const hn = (this.terrainHeight(x + 2.2, z) + this.terrainHeight(x - 2.2, z) + this.terrainHeight(x, z + 2.2) + this.terrainHeight(x, z - 2.2)) * 0.25;
+        c.multiplyScalar(1 - THREE.MathUtils.clamp((hn - y) * 0.10, 0, 0.26));
+        colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+      }
+    } else {
+      for (let i = 0; i < pos.count; i++) {
+        const t = THREE.MathUtils.clamp((pos.getZ(i) + 7) / 26, 0, 1);
+        const c = low.clone().lerp(high, t);
+        colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+      }
     }
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-    const terrainMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, vertexColors: true });
-    terrainMat.map = this.makeGroundTexture(); // 스타일라이즈드 바닥결
+    let terrainMat: THREE.MeshStandardMaterial;
+    if (this.themeIndex === 0) {
+      // 초원: 스무스 셰이딩(블록감 해소) + 알베도/노멀/러프니스 PBR 세트. Vertex Color=매크로 색, 텍스처=마이크로 디테일·미세 입체
+      const set = this.makeGrasslandTextureSet();
+      terrainMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, flatShading: false, metalness: 0, roughness: 1, map: set.map, normalMap: set.normal, roughnessMap: set.rough });
+      terrainMat.normalScale.set(0.7, 0.7);
+    } else {
+      terrainMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, vertexColors: true });
+      terrainMat.map = this.makeGroundTexture(); // 스타일라이즈드 바닥결
+    }
     this.noOutline(terrainMat);
     const terrain = new THREE.Mesh(geo, terrainMat);
     terrain.rotation.x = -Math.PI / 2; terrain.receiveShadow = true; this.envGroup.add(terrain);
@@ -626,14 +933,685 @@ export class Engine3D {
     const merlonMat = new THREE.MeshStandardMaterial({ color: this.theme.accent, emissive: this.theme.accent, emissiveIntensity: 0.35, flatShading: true });
     const merlonGeo = new THREE.BoxGeometry(3.2, 3.4, 1.8);
     const topY = WALL_Y + WALL_H / 2 - 1;
-    for (let i = 0; i < 80; i++) { const a = (i / 80) * Math.PI * 2, x = Math.cos(a) * (ARENA + 2), z = Math.sin(a) * (ARENA + 2); const m = new THREE.Mesh(merlonGeo, merlonMat); m.position.set(x, topY, z); m.rotation.y = -a; m.castShadow = true; this.envGroup.add(m); }
+    // 성가퀴는 섀도우 카메라 범위(±70) 밖(반경 ARENA+2)이라 그림자가 생기지 않음 → castShadow 생략(섀도우 draw 80회/프레임 절감, 시각 변화 없음)
+    for (let i = 0; i < 80; i++) { const a = (i / 80) * Math.PI * 2, x = Math.cos(a) * (ARENA + 2), z = Math.sin(a) * (ARENA + 2); const m = new THREE.Mesh(merlonGeo, merlonMat); m.position.set(x, topY, z); m.rotation.y = -a; this.envGroup.add(m); }
     // 프롭/장식 — 별도 그룹(propGroup)에 담아 CC0 3D 에셋 로드 시 교체
     this.propGroup = new THREE.Group(); this.envGroup.add(this.propGroup);
-    this.spawnProps(false); // 우선 도형 프롭(즉시 표시·폴백)
-    this.envStandardize(this.envGroup); // 환경은 리얼 PBR(툰X)
-    this.ensureEnvModels(); // CC0 자연 3D 에셋 로드 → 교체
-    this.ensureTerrainModel(); // Blender 고퀄 지형 GLB 로드 → 절차적 지형 교체
-    this.ensureGroundCover(); // 테마별 초밀도 지면 커버(InstancedMesh)
+    if (this.themeIndex === 0) {
+      // 초원: Height Map 지형(= 폴백 GLB 미사용) + 개울 메시 + InstancedMesh 프롭
+      this.colliders = [];
+      this.envStandardize(this.envGroup); // 지형/벽 리얼 PBR(먼저) — 물/다리/랜드마크는 이후에 만들어 광택·발광 유지
+      this.buildGrasslandStream();        // 개울(물결·반짝임) + 나무다리
+      this.buildGrasslandLandmarks();     // 유적·정령석·폭포·제단·빛나는 식물
+      void this.buildGrasslandScatter();  // 나무/바위/꽃/풀/버섯 InstancedMesh(비동기 로드)
+      void this.buildGrasslandGroundCover(); // 고급 잔디 + 물가 식생 + 들꽃(클럼프 밀도·LOD·색/크기 변화)
+    } else {
+      this.spawnProps(false); // 우선 도형 프롭(즉시 표시·폴백)
+      this.envStandardize(this.envGroup); // 환경은 리얼 PBR(툰X)
+      this.ensureEnvModels(); // CC0 자연 3D 에셋 로드 → 교체
+      this.ensureTerrainModel(); // Blender 고퀄 지형 GLB 로드 → 절차적 지형 교체
+      this.ensureGroundCover(); // 테마별 초밀도 지면 커버(InstancedMesh)
+    }
+  }
+  // 초원 개울 — 중심선을 따라 리본 메시(수면은 지형 등고선을 따름). 물결 애니메이션 + 반짝임(물방울 빛) + 나무다리.
+  private buildGrasslandStream() {
+    const half = 3.8;              // 물폭 절반
+    const z0 = -ARENA, z1 = ARENA, steps = 120;
+    const positions: number[] = [];
+    const shore: number[] = [];   // 0=중앙(깊음) ~ 1=둑(얕음)
+    const indices: number[] = [];
+    for (let s = 0; s <= steps; s++) {
+      const z = z0 + (z1 - z0) * (s / steps);
+      const cx = this.grStreamX(z);
+      const y = this.grWaterY(z); // 지형 등고선을 따르는 수면(붕 뜸 방지)
+      positions.push(cx - half, y, z); shore.push(1); // 왼쪽 둑(얕음)
+      positions.push(cx, y, z);        shore.push(0); // 중앙(깊음)
+      positions.push(cx + half, y, z); shore.push(1); // 오른쪽 둑(얕음)
+    }
+    for (let s = 0; s < steps; s++) {
+      const a = s * 3, b = (s + 1) * 3;
+      indices.push(a, b, a + 1, a + 1, b, b + 1);         // 왼쪽 쿼드
+      indices.push(a + 1, b + 1, a + 2, a + 2, b + 1, b + 2); // 오른쪽 쿼드
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute("aShore", new THREE.Float32BufferAttribute(shore, 1));
+    g.setIndex(indices); g.computeVertexNormals();
+    // 맑고 광택 있는 물 — GPU 파동/노멀 흔들림 + 얕음(둑)·깊음(중앙) 색·투명도 차이(onBeforeCompile)
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 1.0, roughness: 0.1, metalness: 0.2, emissive: 0x12405a, emissiveIntensity: 0.18, side: THREE.DoubleSide });
+    mat.depthWrite = false; // 투명 — 얕은 물 아래 바닥이 비침
+    this.noOutline(mat);
+    const uniforms = { uTime: { value: 0 } };
+    this.grWaterUniforms = uniforms;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = uniforms.uTime;
+      shader.vertexShader = "uniform float uTime;\nattribute float aShore;\nvarying float vShore;\n" + shader.vertexShader
+        .replace("#include <begin_vertex>", `#include <begin_vertex>
+          vShore = aShore;
+          float t = uTime;
+          transformed.y += sin(transformed.z * 0.28 + t * 1.5) * 0.06 + sin(transformed.x * 0.5 + transformed.z * 0.2 + t * 2.4) * 0.035; // 약한 파동(흐름 방향 이동)`)
+        .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>
+          float dzz = cos(position.z * 0.28 + uTime * 1.5) * 0.0168 + cos(position.x * 0.5 + position.z * 0.2 + uTime * 2.4) * 0.007;
+          float dxx = cos(position.x * 0.5 + position.z * 0.2 + uTime * 2.4) * 0.0175;
+          objectNormal = normalize(vec3(-dxx, 1.0, -dzz)); // 파동 기울기로 노멀 흔들기 → 반짝임 이동`);
+      shader.fragmentShader = "varying float vShore;\n" + shader.fragmentShader
+        .replace("#include <color_fragment>", `#include <color_fragment>
+          vec3 deepCol = vec3(0.07, 0.30, 0.50);    // 깊은 물(진한 청색)
+          vec3 shallowCol = vec3(0.40, 0.80, 0.86); // 얕은 물(맑은 청록)
+          diffuseColor.rgb *= mix(deepCol, shallowCol, vShore);
+          diffuseColor.a *= mix(0.88, 0.5, vShore);  // 중앙 불투명 / 가장자리 투명`);
+    };
+    mat.customProgramCacheKey = () => "grwater"; // 커스텀 물 셰이더 프로그램 공유 방지
+    const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true; this.envGroup.add(mesh);
+    this.grWater = mesh;
+    // 수면 반짝임(물방울/윤슬) — 작은 발광 점들(블룸으로 반짝). 시드로 고정 배치.
+    const rng = this.makeRng(0x9a73c1d5);
+    const sp: number[] = [];
+    for (let i = 0; i < 520; i++) {
+      const z = z0 + rng() * (z1 - z0);
+      const x = this.grStreamX(z) + (rng() - 0.5) * 2 * half * 0.9;
+      if (Math.hypot(x, z) > ARENA - 3) continue;
+      sp.push(x, this.grWaterY(z) + 0.06, z);
+    }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute("position", new THREE.Float32BufferAttribute(sp, 3));
+    const sm = new THREE.PointsMaterial({ color: 0xdff6ff, size: 0.32, sizeAttenuation: true, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+    this.noOutline(sm);
+    const pts = new THREE.Points(sg, sm); pts.frustumCulled = false; this.envGroup.add(pts);
+    this.grSparkle = pts;
+    this.buildGrasslandBridge(); // 개울을 가로지르는 나무다리(건널 수 있게 충돌 포함)
+  }
+  // 개울 물결(잔잔한 상하 파동) + 반짝임 명멸 — 매 프레임 갱신
+  private updateGrasslandWater(dt: number) {
+    this.waterT += dt;
+    if (this.grWaterUniforms) this.grWaterUniforms.uTime.value = this.waterT; // 물 파동/반짝임은 GPU 셰이더에서 처리(CPU 정점 루프 제거)
+    if (this.grWindUniforms) this.grWindUniforms.uTime.value = this.waterT;   // 잔디 바람(GPU) 시간 갱신
+    if (this.grSparkle) (this.grSparkle.material as THREE.PointsMaterial).opacity = 0.35 + (Math.sin(this.waterT * 3.1) * 0.5 + 0.5) * 0.4;
+    // 폭포 물방울 파티클 — 위로 피어오르다 꼭대기에서 바닥으로 재순환
+    const mist = this.grMist, sp = this.grMistSpeed;
+    if (mist && sp) {
+      const pos = mist.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        let y = pos.getY(i) + sp[i] * dt;
+        if (y > this.grMistY0 + this.grMistH) y = this.grMistY0;
+        pos.setY(i, y);
+      }
+      pos.needsUpdate = true;
+    }
+  }
+  // 개울을 가로지르는 작은 나무다리 — 흙길이 개울과 만나는 지점에 배치. 데크 위를 걸을 수 있도록 climb 충돌체 등록.
+  private buildGrasslandBridge() {
+    // 흙길(E-W)과 개울(N-S)이 교차하는 지점 탐색
+    let bx = 0, best = 1e9;
+    for (let x = -120; x <= 130; x += 1) { const z = this.grPathZ(x); const d = Math.abs(this.grStreamX(z) - x); if (d < best) { best = d; bx = x; } }
+    const bz = this.grPathZ(bx);
+    const cx = this.grStreamX(bz), cz = bz;             // 다리 중심(개울 중심선 위)
+    // 흙길 접선 방향(다리 길이축)
+    let dx = 2, dz = this.grPathZ(bx + 1) - this.grPathZ(bx - 1);
+    const dl = Math.hypot(dx, dz); dx /= dl; dz /= dl;
+    const span = 24, hw = span / 2;                     // 양쪽 둑까지 넉넉히
+    const endLx = cx - dx * hw, endLz = cz - dz * hw, endRx = cx + dx * hw, endRz = cz + dz * hw;
+    const bankY = Math.max(this.grBaseHeight(endLx, endLz), this.grBaseHeight(endRx, endRz));
+    const deckY = bankY + 0.25;                         // 둑보다 살짝 높게(물 위)
+    const yaw = Math.atan2(-dz, dx);                    // local +X 를 흙길 방향으로
+    const group = new THREE.Group(); group.position.set(cx, deckY, cz); group.rotation.y = yaw;
+    const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a30, roughness: 0.85, metalness: 0, flatShading: true });
+    const darkWood = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9, metalness: 0, flatShading: true });
+    this.noOutline(wood); this.noOutline(darkWood);
+    // 널빤지 데크
+    const planks = 13, pw = span / planks;
+    for (let i = 0; i < planks; i++) {
+      const pl = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.9, 0.16, 4.2), i % 2 ? darkWood : wood);
+      pl.position.set(-hw + pw * (i + 0.5), 0, 0); pl.castShadow = true; pl.receiveShadow = true; group.add(pl);
+    }
+    // 세로 보강목 2개
+    for (const zz of [-1.7, 1.7]) { const beam = new THREE.Mesh(new THREE.BoxGeometry(span, 0.2, 0.3), darkWood); beam.position.set(0, -0.12, zz); beam.castShadow = true; group.add(beam); }
+    // 난간(기둥 + 가로대)
+    for (const zz of [-2.0, 2.0]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(span, 0.14, 0.14), wood); rail.position.set(0, 0.95, zz); rail.castShadow = true; group.add(rail);
+      for (let i = 0; i <= 5; i++) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.1, 0.2), wood); post.position.set(-hw + (span / 5) * i, 0.5, zz); post.castShadow = true; group.add(post); }
+    }
+    this.envGroup.add(group);
+    // 데크 위를 걸을 수 있도록 climb 충돌체를 길이축을 따라 연속 배치
+    for (let off = -hw + 2; off <= hw - 2; off += 2) {
+      this.colliders.push({ x: cx + dx * off, z: cz + dz * off, r: 2.6, top: deckY, climb: true });
+    }
+  }
+
+  // 정령의 숲 랜드마크 — 고대 석조 유적 / 마법의 제단(보스 공간) / 작은 폭포 / 푸른 정령석 / 빛나는 식물.
+  // 기존 지형·개울은 삭제·교체하지 않고 그 위에 추가. 큰 오브젝트는 충돌체 등록, 전투/이동 공간은 비움.
+  private buildGrasslandLandmarks() {
+    const rng = this.makeRng(0x1a2d3e4f);
+    const TAU = Math.PI * 2;
+    const stone = new THREE.MeshStandardMaterial({ color: 0x9a968e, roughness: 0.95, metalness: 0, flatShading: true });
+    const darkStone = new THREE.MeshStandardMaterial({ color: 0x6f6b63, roughness: 0.95, metalness: 0, flatShading: true });
+    const mossStone = new THREE.MeshStandardMaterial({ color: 0x7e8a5f, roughness: 0.95, metalness: 0, flatShading: true });
+    const crystalMat = new THREE.MeshStandardMaterial({ color: 0x7fd3ff, emissive: 0x2f8fe0, emissiveIntensity: 1.7, roughness: 0.25, metalness: 0.2, flatShading: true });
+    const runeMat = new THREE.MeshStandardMaterial({ color: 0x5fe6d8, emissive: 0x27c8b6, emissiveIntensity: 1.5, roughness: 0.5, metalness: 0, transparent: true, opacity: 0.9 });
+    const glowMat = new THREE.MeshStandardMaterial({ color: 0x9ff0e0, emissive: 0x3fe0c0, emissiveIntensity: 1.6, roughness: 0.4, flatShading: true });
+    const stemMat = new THREE.MeshStandardMaterial({ color: 0x3f7d45, roughness: 0.9, flatShading: true });
+    for (const mm of [stone, darkStone, mossStone, crystalMat, runeMat, glowMat, stemMat]) this.noOutline(mm);
+
+    // 반복 프리미티브는 geometry 1개를 공유(재사용)하고 변환만 모아 InstancedMesh로 생성(각 1 draw call)
+    const IDQ = new THREE.Quaternion();
+    const glowStemGeo = new THREE.CylinderGeometry(0.03, 0.05, 1, 5); // 유닛 높이 → scale.y로 길이 조절
+    const glowBulbGeo = new THREE.IcosahedronGeometry(1, 0);
+    const spiritBaseGeo = new THREE.DodecahedronGeometry(1, 0);
+    const spiritConeGeo = new THREE.ConeGeometry(1, 1, 5);
+    const glowStemM: THREE.Matrix4[] = [];
+    const glowBulbM: THREE.Matrix4[] = [];
+    const spiritBaseM: THREE.Matrix4[] = [];
+    const spiritConeM: THREE.Matrix4[] = [];
+
+    // 빛나는 식물(약한 발광) 무리 — 변환만 수집(끝에서 InstancedMesh로 묶음)
+    const addGlowPlants = (cx: number, cz: number, count: number, rad: number) => {
+      for (let i = 0; i < count; i++) {
+        const ang = rng() * TAU, rr = rng() * rad;
+        const x = cx + Math.cos(ang) * rr, z = cz + Math.sin(ang) * rr;
+        if (this.inWater(x, z)) continue;
+        const gy = this.terrainHeight(x, z), sh = 0.4 + rng() * 0.5, br = 0.12 + rng() * 0.08;
+        glowStemM.push(new THREE.Matrix4().compose(new THREE.Vector3(x, gy + sh / 2, z), IDQ, new THREE.Vector3(1, sh, 1)));
+        glowBulbM.push(new THREE.Matrix4().compose(new THREE.Vector3(x, gy + sh, z), IDQ, new THREE.Vector3(br, br, br)));
+      }
+    };
+    // 푸른 정령석 1기 — 길쭉한 결정 다발 + 발광 + 주변 빛나는 식물 (변환만 수집)
+    const addSpiritStone = (x: number, z: number) => {
+      const gy = this.terrainHeight(x, z);
+      const groupM = new THREE.Matrix4().compose(new THREE.Vector3(x, gy, z), new THREE.Quaternion().setFromAxisAngle(UP, rng() * TAU), new THREE.Vector3(1, 1, 1));
+      spiritBaseM.push(groupM.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(0, 0.2, 0), IDQ, new THREE.Vector3(0.96, 0.4, 0.96)))); // 0.8 × (1.2,0.5,1.2)
+      const n = 3 + Math.floor(rng() * 3);
+      for (let i = 0; i < n; i++) {
+        const h = 1.4 + rng() * 2.0, cr = 0.22 + rng() * 0.14;
+        const local = new THREE.Matrix4().compose(
+          new THREE.Vector3((rng() - 0.5) * 0.9, 0.3 + h / 2, (rng() - 0.5) * 0.9),
+          new THREE.Quaternion().setFromEuler(new THREE.Euler((rng() - 0.5) * 0.3, rng() * TAU, (rng() - 0.5) * 0.3)),
+          new THREE.Vector3(cr, h, cr),
+        );
+        spiritConeM.push(groupM.clone().multiply(local));
+      }
+      this.colliders.push({ x, z, r: 1.1, top: gy + 2, climb: false }); // 단단한 바위 → 수평 차단
+      addGlowPlants(x, z, 3, 2.2);
+    };
+
+    // ---------- 고대 석조 유적 (주요 탐험 지역) ----------
+    const capGeo = new THREE.BoxGeometry(1.5, 0.45, 1.5);   // 상단돌 공유 geometry
+    const rubbleGeo = new THREE.BoxGeometry(1, 0.5, 1);     // 잔해 공유 geometry(유닛 → scale로 변형)
+    {
+      const { x: rx, z: rz, r: rr } = GR_RUINS;
+      const pillars = 9;
+      for (let i = 0; i < pillars; i++) {
+        const ang = (i / pillars) * TAU + (rng() - 0.5) * 0.3, rad = rr * 0.52 + rng() * rr * 0.28;
+        const px = rx + Math.cos(ang) * rad, pz = rz + Math.sin(ang) * rad, gy = this.terrainHeight(px, pz);
+        const broken = rng() < 0.45, ph = broken ? 1.4 + rng() * 1.8 : 3.6 + rng() * 2.6;
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.68, ph, 8), rng() < 0.5 ? stone : mossStone);
+        col.position.set(px, gy + ph / 2, pz); col.rotation.z = (rng() - 0.5) * 0.08; col.castShadow = true; col.receiveShadow = true; this.envGroup.add(col);
+        if (!broken && rng() < 0.6) { const cap = new THREE.Mesh(capGeo, darkStone); cap.position.set(px, gy + ph + 0.22, pz); this.envGroup.add(cap); } // 상단 장식돌: 기둥 위 작은 요소 → 그림자 생략
+        this.colliders.push({ x: px, z: pz, r: 0.85, top: gy + ph, climb: false });
+      }
+      const gyc = this.terrainHeight(rx, rz);
+      const plat = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.6, 0.5, 12), mossStone); plat.position.set(rx, gyc + 0.25, rz); plat.receiveShadow = true; this.envGroup.add(plat);
+      this.colliders.push({ x: rx, z: rz, r: 4.2, top: gyc + 0.5, climb: true }); // 올라설 수 있는 단
+      for (let i = 0; i < 6; i++) {
+        const ang = rng() * TAU, rad = 2 + rng() * (rr - 6), x = rx + Math.cos(ang) * rad, z = rz + Math.sin(ang) * rad, gy = this.terrainHeight(x, z);
+        const b = new THREE.Mesh(rubbleGeo, rng() < 0.5 ? stone : mossStone);
+        b.position.set(x, gy + 0.25, z); b.scale.set(0.8 + rng(), 1, 0.8 + rng()); b.rotation.set((rng() - 0.5) * 0.4, rng() * TAU, (rng() - 0.5) * 0.4); this.envGroup.add(b); // 낮은 잔해: 그림자 생략
+      }
+      addGlowPlants(rx, rz, 8, rr * 0.7);
+    }
+
+    // ---------- 마법의 제단 (최종 보스 전투 공간: 중앙 개방) ----------
+    {
+      const { x: ax, z: az } = GR_ALTAR, gy = this.terrainHeight(ax, az);
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(5, 40), runeMat); disc.rotation.x = -Math.PI / 2; disc.position.set(ax, gy + 0.06, az); this.envGroup.add(disc);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(5.2, 0.18, 8, 44), crystalMat); ring.rotation.x = -Math.PI / 2; ring.position.set(ax, gy + 0.12, az); this.envGroup.add(ring);
+      const pil = 8, octGeo = new THREE.OctahedronGeometry(0.5, 0); // 결정 공유 geometry
+      for (let i = 0; i < pil; i++) {
+        const ang = (i / pil) * TAU, px = ax + Math.cos(ang) * 9, pz = az + Math.sin(ang) * 9, pgy = this.terrainHeight(px, pz), h = 3.2 + rng() * 0.8;
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.5, h, 6), stone); col.position.set(px, pgy + h / 2, pz); col.castShadow = true; this.envGroup.add(col);
+        const crys = new THREE.Mesh(octGeo, crystalMat); crys.position.set(px, pgy + h + 0.5, pz); this.envGroup.add(crys); // 발광 결정: 블룸으로 표현 → 그림자 생략
+        this.colliders.push({ x: px, z: pz, r: 0.7, top: pgy + h, climb: false });
+      }
+      addGlowPlants(ax, az, 6, 11);
+    }
+
+    // ---------- 작은 폭포 (개울과 연결 + 물방울 파티클) ----------
+    {
+      const zf = -40, sx = this.grStreamX(zf), side = -1, waterY = this.grWaterY(zf);
+      const rockX = sx + side * 5, rockZ = zf, rbY = this.grBaseHeight(rockX, rockZ);
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(3, 0), darkStone); rock.position.set(rockX, rbY + 0.8, rockZ); rock.scale.set(1.7, 1.4, 1.7); rock.rotation.y = rng() * TAU; rock.castShadow = true; rock.receiveShadow = true; this.envGroup.add(rock);
+      this.colliders.push({ x: rockX, z: rockZ, r: 2.6, top: rbY + 2.2, climb: true });
+      const topY = rbY + 3.6, fallX = sx + side * 2.2, fallH = topY - waterY;
+      const wfMat = new THREE.MeshStandardMaterial({ color: 0xafe6ff, transparent: true, opacity: 0.6, roughness: 0.1, metalness: 0.1, emissive: 0x2a6f8f, emissiveIntensity: 0.3, side: THREE.DoubleSide });
+      this.noOutline(wfMat);
+      const fall = new THREE.Mesh(new THREE.PlaneGeometry(3, fallH), wfMat); fall.rotation.y = Math.PI / 2; fall.position.set(fallX, (topY + waterY) / 2, zf); this.envGroup.add(fall);
+      const lip = new THREE.Mesh(new THREE.CircleGeometry(1.8, 16), wfMat); lip.rotation.x = -Math.PI / 2; lip.position.set(fallX, topY, zf); this.envGroup.add(lip);
+      const mc = 150, mp: number[] = [], spd: number[] = [];
+      for (let i = 0; i < mc; i++) { const a = rng() * TAU, rr = rng() * 2.4; mp.push(fallX + Math.cos(a) * rr, waterY + rng() * 2.4, zf + Math.sin(a) * rr); spd.push(0.5 + rng() * 1.4); }
+      const mg = new THREE.BufferGeometry(); mg.setAttribute("position", new THREE.Float32BufferAttribute(mp, 3));
+      const mm = new THREE.PointsMaterial({ color: 0xeafbff, size: 0.28, sizeAttenuation: true, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }); this.noOutline(mm);
+      const mist = new THREE.Points(mg, mm); mist.frustumCulled = false; this.envGroup.add(mist);
+      this.grMist = mist; this.grMistSpeed = Float32Array.from(spd); this.grMistY0 = waterY; this.grMistH = 2.4;
+      addGlowPlants(rockX, rockZ, 5, 3);
+    }
+
+    // ---------- 푸른 정령석 (개울 주변 + 숲) ----------
+    for (let i = 0; i < 3; i++) {
+      const zz = -ARENA * 0.6 + rng() * ARENA * 1.2, side = rng() < 0.5 ? -1 : 1;
+      const x = this.grStreamX(zz) + side * (7 + rng() * 6), z = zz;
+      if (Math.hypot(x, z) > ARENA - 10 || this.inWater(x, z)) continue;
+      addSpiritStone(x, z);
+    }
+    for (let i = 0; i < 4; i++) {
+      const ang = rng() * TAU, rad = 70 + rng() * 55, x = Math.cos(ang) * rad, z = Math.sin(ang) * rad;
+      if (Math.hypot(x, z) > ARENA - 10) continue;
+      if ((x - GR_RUINS.x) ** 2 + (z - GR_RUINS.z) ** 2 < 400 || (x - GR_ALTAR.x) ** 2 + (z - GR_ALTAR.z) ** 2 < 400) continue;
+      addSpiritStone(x, z);
+    }
+
+    // ---------- 수집한 반복 프리미티브 → InstancedMesh(각 1 draw call, geometry 공유) ----------
+    const buildInst = (geo: THREE.BufferGeometry, mat: THREE.Material, mats: THREE.Matrix4[], shadow: boolean) => {
+      if (!mats.length) { geo.dispose(); return; }
+      const inst = new THREE.InstancedMesh(geo, mat, mats.length);
+      for (let i = 0; i < mats.length; i++) inst.setMatrixAt(i, mats[i]);
+      inst.instanceMatrix.needsUpdate = true;
+      inst.castShadow = shadow; inst.receiveShadow = false; inst.frustumCulled = false;
+      this.envGroup.add(inst);
+    };
+    buildInst(spiritBaseGeo, darkStone, spiritBaseM, true);    // 받침돌은 그림자 유지
+    buildInst(spiritConeGeo, crystalMat, spiritConeM, false);  // 발광 결정: 블룸 → 그림자 생략
+    buildInst(glowStemGeo, stemMat, glowStemM, false);
+    buildInst(glowBulbGeo, glowMat, glowBulbM, false);         // 약한 발광 구슬
+  }
+
+  // 절차적 대형 나무 — 줄기(테이퍼 실린더) + 가지 + 여러 수관 클럼프(저폴리 다면체)를 1개 지오메트리로 병합.
+  // 정점색 베이크(줄기 갈색 / 수관 녹색·가을·발광색), 유닛 높이 정규화 → 스캐터의 InstancedMesh 템플릿으로 사용(draw call 1).
+  // 결정론적(고정 시드) — 새로고침해도 동일 형태. 인스턴스별 크기/회전/틴트로 반복감 완화.
+  private makeProceduralTree(kind: string): THREE.BufferGeometry | null {
+    const rng = this.makeRng(kind === "giant1" ? 0x70a1 : kind === "giant2" ? 0x70a2 : kind === "elder" ? 0x70a3 : 0x70a4);
+    const TAU = Math.PI * 2, UPV = new THREE.Vector3(0, 1, 0), C = new THREE.Color();
+    const parts: THREE.BufferGeometry[] = [];
+    const addPart = (geo: THREE.BufferGeometry, color: number, mx: THREE.Matrix4) => {
+      geo.applyMatrix4(mx);
+      const g = geo.index ? geo.toNonIndexed() : geo; // 인덱스 유무 통일 → mergeGeometries 실패(콘솔 에러) 방지
+      if (g !== geo) geo.dispose();
+      g.deleteAttribute("uv"); g.deleteAttribute("normal");
+      const n = g.attributes.position.count, arr = new Float32Array(n * 3); C.set(color);
+      for (let i = 0; i < n; i++) { arr[i * 3] = C.r; arr[i * 3 + 1] = C.g; arr[i * 3 + 2] = C.b; }
+      g.setAttribute("color", new THREE.BufferAttribute(arr, 3)); parts.push(g);
+    };
+    const cfg = kind === "giant1" ? { th: 6.0, tr: 0.62, branches: 5, clumps: 9, cr: [1.6, 2.6] as [number, number], spread: 3.0, trunk: 0x6a4a30, leaf: [0x3f7d38, 0x5a9a44] as [number, number] }
+      : kind === "giant2" ? { th: 5.2, tr: 0.70, branches: 6, clumps: 10, cr: [1.5, 2.4] as [number, number], spread: 3.4, trunk: 0x5e4328, leaf: [0x7a7f35, 0xb0923f] as [number, number] } // 가을빛
+      : kind === "elder" ? { th: 5.5, tr: 0.50, branches: 4, clumps: 8, cr: [1.3, 2.0] as [number, number], spread: 2.4, trunk: 0x4a5560, leaf: [0x2fd9b0, 0x8fe9d4] as [number, number] } // 판타지 발광 수관
+      : { th: 3.6, tr: 0.32, branches: 3, clumps: 6, cr: [1.0, 1.6] as [number, number], spread: 1.7, trunk: 0x6b4a2e, leaf: [0x4f8a3e, 0x6fae55] as [number, number] }; // 활엽수
+    const leafHex = () => C.set(cfg.leaf[0]).lerp(new THREE.Color(cfg.leaf[1]), rng()).getHex();
+    // 줄기(아래가 굵은 테이퍼)
+    addPart(new THREE.CylinderGeometry(cfg.tr * 0.5, cfg.tr, cfg.th, 7, 1), cfg.trunk, new THREE.Matrix4().makeTranslation(0, cfg.th / 2, 0));
+    // 가지 + 가지 끝 수관
+    for (let i = 0; i < cfg.branches; i++) {
+      const ang = (i / cfg.branches) * TAU + rng() * 0.6, tilt = 0.5 + rng() * 0.5;
+      const by = cfg.th * (0.55 + rng() * 0.35), bl = cfg.spread * (0.7 + rng() * 0.5);
+      const dir = new THREE.Vector3(Math.cos(ang) * Math.sin(tilt), Math.cos(tilt) + 0.35, Math.sin(ang) * Math.sin(tilt)).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(UPV, dir);
+      const mid = new THREE.Vector3(0, by, 0).addScaledVector(dir, bl / 2);
+      addPart(new THREE.CylinderGeometry(cfg.tr * 0.16, cfg.tr * 0.3, bl, 5), cfg.trunk, new THREE.Matrix4().compose(mid, q, new THREE.Vector3(1, 1, 1)));
+      const end = new THREE.Vector3(0, by, 0).addScaledVector(dir, bl);
+      const cr = cfg.cr[0] + rng() * (cfg.cr[1] - cfg.cr[0]);
+      addPart(new THREE.IcosahedronGeometry(cr, 0), leafHex(), new THREE.Matrix4().compose(end, new THREE.Quaternion().setFromAxisAngle(UPV, rng() * TAU), new THREE.Vector3(1, 0.85, 1)));
+    }
+    // 상단 크라운 클럼프(불규칙 군집 — 단일 구 지양)
+    const topY = cfg.th * 0.95, crownN = Math.max(0, cfg.clumps - cfg.branches);
+    for (let i = 0; i < crownN; i++) {
+      const a = rng() * TAU, rr = rng() * cfg.spread * 0.6;
+      const pos = new THREE.Vector3(Math.cos(a) * rr, topY + rng() * cfg.spread * 0.5, Math.sin(a) * rr);
+      const cr = cfg.cr[0] + rng() * (cfg.cr[1] - cfg.cr[0]);
+      addPart(new THREE.IcosahedronGeometry(cr, 0), leafHex(), new THREE.Matrix4().compose(pos, new THREE.Quaternion().setFromAxisAngle(UPV, rng() * TAU), new THREE.Vector3(1, 0.9, 1)));
+    }
+    const merged = mergeGeometries(parts, false);
+    for (const p of parts) p.dispose();
+    if (!merged) return this.fallbackGrasslandGeo("tree");
+    merged.computeVertexNormals();
+    merged.computeBoundingBox();
+    const bb = merged.boundingBox!, h = Math.max(0.001, bb.max.y - bb.min.y);
+    merged.translate(-(bb.max.x + bb.min.x) / 2, -bb.min.y, -(bb.max.z + bb.min.z) / 2); // 수평 중심·바닥 원점
+    merged.scale(1 / h, 1 / h, 1 / h); // 유닛 높이
+    return merged;
+  }
+
+  // 초원 환경 오브젝트 배치 — 에셋별 InstancedMesh 1개(=draw call 1), 시드 기반 결정론적 배치.
+  // 배치 규칙: 중앙 개방 / 외곽 숲 밀집(forest) / 개울가 식생(stream) / 유적 지역 공간 확보 / 이동로 비방해.
+  // 나무/그루터기/바위는 충돌체 등록(기존 이동/충돌 재사용). 꽃/버섯/정령식물은 장식(충돌 X).
+  private async buildGrasslandScatter() {
+    const token = ++this.scatterToken;
+    const rng = this.makeRng(0x5eed1a2b);        // 고정 시드 → 새로고침해도 동일 배치
+    // 유적·제단 예약 구역엔 큰 프롭을 두지 않아 탐험/보스 전투 공간 확보
+    const inReserved = (x: number, z: number) =>
+      (x - GR_RUINS.x) ** 2 + (z - GR_RUINS.z) ** 2 < GR_RUINS.r * GR_RUINS.r ||
+      (x - GR_ALTAR.x) ** 2 + (z - GR_ALTAR.z) ** 2 < GR_ALTAR.r * GR_ALTAR.r;
+    type Kind = "tree" | "stump" | "rock" | "rockbig" | "bush" | "deco";
+    type Mode = "forest" | "scatter" | "stream";
+    interface Spec { asset: string; count: number; h: [number, number]; kind: Kind; mode: Mode; tint?: boolean; emissive?: number; tintColor?: number; wide?: number; warm?: boolean; }
+    const specs: Spec[] = [
+      // 둥근 활엽수
+      { asset: "common_tree_1", count: 30, h: [5.0, 7.5], kind: "tree", mode: "forest", tint: true },
+      { asset: "common_tree_2", count: 28, h: [5.0, 7.5], kind: "tree", mode: "forest", tint: true },
+      { asset: "common_tree_3", count: 24, h: [4.8, 7.0], kind: "tree", mode: "forest", tint: true },
+      // 높은 침엽수
+      { asset: "pine_tree_1", count: 24, h: [6.0, 9.0], kind: "tree", mode: "forest", tint: true },
+      { asset: "pine_tree_2", count: 20, h: [6.0, 9.0], kind: "tree", mode: "forest", tint: true },
+      { asset: "pine_tree_3", count: 16, h: [6.0, 8.5], kind: "tree", mode: "forest", tint: true },
+      // 작은 어린 나무(묘목)
+      { asset: "common_tree_3", count: 22, h: [1.8, 3.0], kind: "tree", mode: "scatter", tint: true },
+      // 넓은 수관의 거대한 고목
+      { asset: "common_tree_1", count: 7, h: [9.5, 12.5], kind: "tree", mode: "forest", tint: true, wide: 1.5 },
+      // 판타지 정령 나무(은은한 발광)
+      { asset: "common_tree_2", count: 6, h: [6.5, 9.0], kind: "tree", mode: "scatter", emissive: 0x2fd9b0, tintColor: 0xbfeede },
+      // 그루터기
+      { asset: "tree_stump_1", count: 12, h: [0.8, 1.3], kind: "stump", mode: "scatter" },
+      // 다양한 바위
+      { asset: "stone_1", count: 16, h: [1.0, 2.4], kind: "rock", mode: "scatter" },
+      { asset: "stone_2", count: 14, h: [1.0, 2.2], kind: "rock", mode: "scatter" },
+      { asset: "stone_3", count: 12, h: [0.8, 1.8], kind: "rock", mode: "scatter" },
+      { asset: "stone_5", count: 8, h: [2.4, 3.8], kind: "rockbig", mode: "forest" },
+      { asset: "stone_4", count: 14, h: [0.7, 1.6], kind: "rock", mode: "stream" },   // 개울가 바위
+      // 관목
+      { asset: "bush_1", count: 28, h: [0.8, 1.5], kind: "bush", mode: "scatter", tint: true },
+      { asset: "bush_2", count: 24, h: [0.8, 1.5], kind: "bush", mode: "scatter", tint: true },
+      { asset: "bush_3", count: 16, h: [0.8, 1.4], kind: "bush", mode: "forest", tint: true },
+      // 버섯
+      { asset: "mushroom_1", count: 18, h: [0.3, 0.55], kind: "deco", mode: "forest" },
+      { asset: "mushroom_3", count: 14, h: [0.3, 0.55], kind: "deco", mode: "forest" },
+      { asset: "mushroom_group_1", count: 10, h: [0.45, 0.8], kind: "deco", mode: "forest" },
+      // 야생화 / 작은 꽃
+      { asset: "flower_1", count: 55, h: [0.3, 0.5], kind: "deco", mode: "scatter" },
+      { asset: "flower_3", count: 45, h: [0.3, 0.5], kind: "deco", mode: "scatter" },
+      // 작은 정령 식물(개울가 중심, 은은한 발광)
+      { asset: "plant_3", count: 30, h: [0.4, 0.8], kind: "deco", mode: "stream", emissive: 0x4fe8c8, tintColor: 0xaff0e0 },
+      { asset: "plant_1", count: 26, h: [0.4, 0.75], kind: "deco", mode: "scatter" },
+      // ── 보강(배열 끝에 추가 → 기존 배치 불변) ──
+      // 가을빛 활엽수: 녹색 숲에 붉은·주황 단풍을 섞어 화려함·색 다양화(warm 틴트로 단풍색 유지)
+      { asset: "common_tree_1_autumn", count: 12, h: [5.0, 7.5], kind: "tree", mode: "forest", tint: true, warm: true },
+      { asset: "common_tree_2_autumn", count: 10, h: [5.0, 7.5], kind: "tree", mode: "forest", tint: true, warm: true },
+      { asset: "common_tree_3_autumn", count: 9, h: [4.8, 7.0], kind: "tree", mode: "scatter", tint: true, warm: true },
+      // 큰 고목(특별 지역 강조): 넓은 수관·고사목
+      { asset: "common_tree_dead_1", count: 5, h: [8.0, 11.0], kind: "tree", mode: "forest", tint: true, warm: true, wide: 1.3 },
+      // 수변 지대: 개울가 작은 나무 + 열매 덤불
+      { asset: "common_tree_3", count: 10, h: [2.2, 3.4], kind: "tree", mode: "stream", tint: true },
+      { asset: "bush_berries_1", count: 14, h: [0.7, 1.2], kind: "bush", mode: "stream", tint: true },
+      // 관목·버섯 다양화(반복감 완화)
+      { asset: "bush_4", count: 16, h: [0.8, 1.5], kind: "bush", mode: "scatter", tint: true },
+      { asset: "bush_5", count: 12, h: [0.8, 1.4], kind: "bush", mode: "forest", tint: true },
+      { asset: "mushroom_2", count: 12, h: [0.3, 0.55], kind: "deco", mode: "forest" },
+      // 개울가 크기가 다른 바위(큰 바위 / 작은 자갈 — 기존 stone_4 중간 바위와 함께 크기 다양화)
+      { asset: "stone_2", count: 9, h: [1.8, 3.2], kind: "rockbig", mode: "stream" },
+      { asset: "stone_1", count: 13, h: [0.4, 0.9], kind: "rock", mode: "stream" },
+      // ── PHASE 2: 절차적 대형 식생(파일 없는 종류 — 줄기+가지+여러 수관 클럼프 병합, 단일 구 덩어리 지양) ──
+      { asset: "proc:broadleaf", count: 14, h: [5.0, 7.0], kind: "tree", mode: "forest" },           // 4번째 활엽수(고유 실루엣)
+      { asset: "proc:giant1", count: 4, h: [10.0, 13.0], kind: "tree", mode: "forest", wide: 1.3 },  // 거대 고목 1
+      { asset: "proc:giant2", count: 3, h: [9.0, 12.0], kind: "tree", mode: "forest", wide: 1.4 },   // 거대 고목 2(가을빛)
+      { asset: "proc:elder", count: 3, h: [8.0, 11.0], kind: "tree", mode: "scatter", emissive: 0x2fd9b0, tintColor: 0xffffff }, // 판타지 특수 고목(발광 수관)
+    ];
+    const isCollider = (k: Kind) => k === "tree" || k === "stump" || k === "rock" || k === "rockbig";
+    const colliderName = (k: Kind) => (k === "rockbig" ? "rockbig" : k === "rock" ? "rock" : k === "stump" ? "stump" : "tree");
+    const isBig = (k: Kind) => k !== "deco"; // 나무/바위/관목 = 큰 오브젝트(유적·중앙개방·경로 규칙 적용)
+    const geoCache = new Map<string, THREE.BufferGeometry | null>();
+
+    for (const sp of specs) {
+      let cached = geoCache.get(sp.asset);
+      if (cached === undefined) {
+        cached = sp.asset.startsWith("proc:")           // 절차적 나무(파일 없는 종류는 Three.js로 생성)
+          ? this.makeProceduralTree(sp.asset.slice(5))
+          : (await loadMergedTemplate(sp.asset))?.geometry ?? null;
+        geoCache.set(sp.asset, cached);
+      }
+      if (this.destroyed || token !== this.scatterToken || this.themeIndex !== 0) return; // 파괴/챕터변경 중단
+      let geo = cached ? cached.clone() : this.fallbackGrasslandGeo(sp.kind); // 복제 → 개별 dispose 안전
+      if (!geo) continue;
+      const isRock = sp.kind === "rock" || sp.kind === "rockbig";
+      if (isRock) { const welded = mergeVertices(geo); welded.computeVertexNormals(); geo.dispose(); geo = welded; } // 정점 용접+평균 노멀 → 각진 바위를 둥근 바위로(블록감 완화)
+      const mat = new THREE.MeshStandardMaterial({
+        vertexColors: true, roughness: isRock ? 0.85 : 0.92, metalness: 0.0, flatShading: !isRock, // 바위는 스무스 셰이딩
+        emissive: new THREE.Color(sp.emissive ?? 0x000000), emissiveIntensity: sp.emissive ? 0.6 : 0,
+      });
+      this.noOutline(mat);
+      const inst = new THREE.InstancedMesh(geo, mat, sp.count);
+      const shadow = sp.kind !== "deco";
+      inst.castShadow = shadow; inst.receiveShadow = shadow; inst.frustumCulled = false;
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color();
+      const big = isBig(sp.kind);
+      let n = 0, tries = 0;
+      while (n < sp.count && tries < sp.count * 50) {
+        tries++;
+        let x: number, z: number;
+        if (sp.mode === "stream") {
+          const zc = -ARENA + rng() * 2 * ARENA, side = rng() < 0.5 ? -1 : 1, off = 3.5 + rng() * 6;
+          x = this.grStreamX(zc) + side * off; z = zc;
+        } else {
+          const a = rng() * Math.PI * 2, rr = Math.sqrt(rng()) * (ARENA - 6);
+          x = Math.cos(a) * rr; z = Math.sin(a) * rr;
+        }
+        const r = Math.hypot(x, z);
+        if (r > ARENA - 6 || r < 12) continue;        // 아레나 안 + 시작 지점 개방
+        if (this.inWater(x, z)) continue;             // 개울 위 금지
+        if (big) { if (this.grBlocked(x, z) || inReserved(x, z)) continue; } // 큰 오브젝트: 길/개울/유적/제단 금지
+        else if (this.grPathDist(x, z) < 2.0) continue;                   // 장식: 길 중앙만 비움
+        // 배치 밀도: forest=중앙 개방·외곽 밀집 / scatter(큰 것)=중앙 성김 / stream·deco=균일
+        if (sp.mode === "forest") { if (rng() > 0.1 + 0.9 * this.smoothstep(30, 120, r)) continue; }
+        else if (sp.mode === "scatter" && big) { if (rng() > 0.35 + 0.65 * this.smoothstep(16, 46, r)) continue; }
+        // 급경사(바위 노출면)엔 큰 오브젝트 금지
+        if (big && this.grSlope(x, z) > 0.8) continue;
+        const H = sp.h[0] + rng() * (sp.h[1] - sp.h[0]);
+        const wob = (sp.wide ?? 1) * (0.9 + rng() * 0.2); // 폭 변형(+ 고목은 넓은 수관)
+        q.setFromAxisAngle(UP, rng() * Math.PI * 2);      // 회전값 변화
+        const baseY = this.terrainHeight(x, z);           // 지형 높이에 정확히 안착
+        pos.set(x, baseY - 0.05, z);
+        scl.set(H * wob, H, H * wob);
+        m.compose(pos, q, scl); inst.setMatrixAt(n, m);
+        if (sp.emissive) { col.setHex(sp.tintColor ?? 0xffffff); inst.setColorAt(n, col); }
+        else if (sp.tint) {
+          const t = 0.84 + rng() * 0.24;
+          if (sp.warm) col.setRGB(t * (1.02 + rng() * 0.06), t * 0.9, t * 0.8); // 가을빛·고사목: 따뜻한 밝기 변주(붉은·주황 유지)
+          else col.setRGB(t, t * (0.95 + rng() * 0.1), t * 0.9);                  // 활엽수/관목: 녹색 밝기 변주
+          inst.setColorAt(n, col);
+        }
+        if (isCollider(sp.kind)) this.registerCollider(colliderName(sp.kind), x, z, baseY, H);
+        n++;
+      }
+      inst.count = n;
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this.envGroup.add(inst);
+    }
+  }
+  // 로우폴리 프롭 지오메트리 폴백(GLB 로드 실패 시) — 단위 높이로 정규화된 vertexColors 지오메트리
+  private fallbackGrasslandGeo(kind: "tree" | "stump" | "rock" | "rockbig" | "bush" | "deco"): THREE.BufferGeometry | null {
+    const colorGeo = (g: THREE.BufferGeometry, hex: number) => {
+      const c = new THREE.Color(hex); const n = g.attributes.position.count; const arr = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+      g.setAttribute("color", new THREE.BufferAttribute(arr, 3)); return g;
+    };
+    const norm = (g: THREE.BufferGeometry) => {
+      g.computeBoundingBox(); const bb = g.boundingBox!; const sz = new THREE.Vector3(); bb.getSize(sz);
+      g.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
+      const h = sz.y > 1e-4 ? sz.y : 1; g.scale(1 / h, 1 / h, 1 / h); g.computeBoundingSphere(); return g;
+    };
+    if (kind === "rock" || kind === "rockbig") {
+      const r = colorGeo(new THREE.DodecahedronGeometry(0.6, 0), 0x8a8178); r.scale(1, 0.8, 1.1);
+      return norm(r);
+    }
+    if (kind === "bush" || kind === "deco") {
+      const parts = [colorGeo(new THREE.IcosahedronGeometry(0.5, 0), 0x3f8a3a)];
+      const b = colorGeo(new THREE.IcosahedronGeometry(0.38, 0), 0x4f9a46); b.translate(0.3, 0.1, 0.1); parts.push(b);
+      return norm(this.mergeGeos(parts, parts[0]));
+    }
+    // tree / stump
+    const parts: THREE.BufferGeometry[] = [];
+    const trunk = colorGeo(new THREE.CylinderGeometry(0.12, 0.2, 1.0, 6), 0x6e4524); trunk.translate(0, 0.5, 0); parts.push(trunk);
+    if (kind === "tree") {
+      const cols = [0x3f7d35, 0x468a3a, 0x356b2d];
+      for (let i = 0; i < 3; i++) { const c = colorGeo(new THREE.IcosahedronGeometry(0.6 - i * 0.12, 0), cols[i]); c.translate((Math.random() - 0.5) * 0.3, 1.15 + i * 0.4, (Math.random() - 0.5) * 0.3); parts.push(c); }
+    }
+    return norm(this.mergeGeos(parts, trunk));
+  }
+
+  // 초원 전용 고급 지면 커버 — 메인 잔디(클럼프 밀도·거리 LOD·경사/물/길 반응·크기/색 변화)
+  // + 물가 식생 + 들꽃. 각 레이어 = InstancedMesh 1개(draw call 1). 기존 ensureGroundCover 대신 테마0에서 사용.
+  private async buildGrasslandGroundCover() {
+    const token = ++this.grassToken;
+    const rng = this.makeRng(0x6a55e3d1); // 고정 시드 → 새로고침해도 동일 배치
+    this.grWindUniforms = { uTime: { value: 0 } }; // 전 잔디 레이어가 공유할 바람 시간 유니폼
+    // ---------- Layer A: 메인 잔디 블레이드 ----------
+    const bladeTpl = await loadInstanceTemplate("bl_grassblade");
+    if (this.destroyed || token !== this.grassToken || this.themeIndex !== 0) return;
+    if (bladeTpl) {
+      const CAP = 105000;
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
+      this.noOutline(mat); this.applyGrassWind(mat, 0.14); // 짧은 초원 잔디: 약한 흔들림
+      const inst = new THREE.InstancedMesh(bladeTpl.geometry, mat, CAP);
+      inst.receiveShadow = true; inst.castShadow = false; inst.frustumCulled = false;
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
+      let n = 0, tries = 0;
+      while (n < CAP && tries < CAP * 2) {
+        tries++;
+        const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * (ARENA - 3);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (this.inWater(x, z)) continue;
+        // 거리 LOD: 외곽일수록 성김(성능)
+        if (rng() > 1 - this.smoothstep(90, ARENA, r) * 0.7) continue;
+        // 클럼프 밀도: 노이즈 패치로 풍성한 곳/성긴 곳 구분(균일 배치 방지)
+        if (rng() > this.smoothstep(0.32, 0.72, this.fbm(x * 0.05 + 3, z * 0.05 - 2, 2))) continue;
+        // 급경사(바위)엔 잔디 거의 없음
+        const slope = this.grSlope(x, z);
+        if (slope > 0.5 && rng() > this.smoothstep(0.85, 0.5, slope)) continue;
+        // 흙길 가장자리 부드럽게(확률적 페이드)
+        const pd = this.grPathDist(x, z);
+        if (pd < 4.5 && rng() > this.smoothstep(2.2, 4.5, pd)) continue;
+        // 플레이어 시작 공간은 성기게
+        if (r < 12 && rng() > 0.35) continue;
+        const h = 0.7 + rng() * 1.6;              // 높이 다양화
+        const w = 0.8 + rng() * 0.5;              // 폭 다양화
+        q.setFromAxisAngle(UP, rng() * Math.PI * 2);
+        p.set(x, this.terrainHeight(x, z) - 0.05, z);
+        s.set(w, h, w);
+        m.compose(p, q, s); inst.setMatrixAt(n, m);
+        // 색 변화: 지형과 동일한 저주파 바이옴(촉촉한 초록↔건조한 올리브)에 맞춰 넓은 구역별로 색조가 갈림 + 블레이드별 밝기/색조 지터(반복감·네온 억제)
+        const warm = this.fbm(x * 0.012 + 11, z * 0.012 - 7, 3);
+        const b = 0.78 + rng() * 0.34;
+        const jg = (rng() - 0.5) * 0.08;
+        col.setRGB(b * (0.60 + warm * 0.36 + jg), b * (0.80 + warm * 0.10 + jg), b * (0.50 + (1 - warm) * 0.22));
+        inst.setColorAt(n, col);
+        n++;
+      }
+      inst.count = n; inst.instanceMatrix.needsUpdate = true; if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this.envGroup.add(inst);
+    }
+    // ---------- Layer B: 물가 식생(개울 둑 키 큰 풀/갈대) ----------
+    if (this.destroyed || token !== this.grassToken || this.themeIndex !== 0) return;
+    let reedTpl = await loadMergedTemplate("grass_3");
+    if (this.destroyed || token !== this.grassToken || this.themeIndex !== 0) return;
+    if (!reedTpl) reedTpl = await loadMergedTemplate("plant_2");
+    if (this.destroyed || token !== this.grassToken || this.themeIndex !== 0) return;
+    if (reedTpl) {
+      const CAP = 2600;
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true });
+      this.noOutline(mat); this.applyGrassWind(mat, 0.26); // 개울가 갈대: 크게 흔들림
+      const inst = new THREE.InstancedMesh(reedTpl.geometry, mat, CAP);
+      inst.receiveShadow = true; inst.castShadow = true; inst.frustumCulled = false;
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
+      let n = 0, tries = 0;
+      while (n < CAP && tries < CAP * 6) {
+        tries++;
+        const z = -ARENA + rng() * 2 * ARENA;
+        const side = rng() < 0.5 ? -1 : 1;
+        const off = 4.2 + rng() * 4.5;            // 물가~둑
+        const x = this.grStreamX(z) + side * off;
+        if (Math.hypot(x, z) > ARENA - 3 || this.inWater(x, z)) continue;
+        const h = 1.0 + rng() * 1.8;
+        q.setFromAxisAngle(UP, rng() * Math.PI * 2);
+        p.set(x, this.terrainHeight(x, z) - 0.05, z);
+        s.set(h * (0.7 + rng() * 0.3), h, h * (0.7 + rng() * 0.3));
+        m.compose(p, q, s); inst.setMatrixAt(n, m);
+        const b = 0.8 + rng() * 0.3;
+        col.setRGB(b * 0.85, b, b * 0.82); inst.setColorAt(n, col); // 촉촉한 청록빛 풀
+        n++;
+      }
+      inst.count = n; inst.instanceMatrix.needsUpdate = true; if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this.envGroup.add(inst);
+    }
+    // ---------- Layer C: 들꽃(풍성한 잔디 패치에 드문드문 — 화려함) ----------
+    for (const name of ["flower_2", "flower_1"]) {
+      if (this.destroyed || token !== this.grassToken || this.themeIndex !== 0) return;
+      const tpl = await loadMergedTemplate(name);
+      if (this.destroyed || token !== this.grassToken || this.themeIndex !== 0) return;
+      if (!tpl) continue;
+      const CAP = 650;
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, flatShading: true });
+      this.noOutline(mat); this.applyGrassWind(mat, 0.07); // 들꽃: 아주 약한 흔들림
+      const inst = new THREE.InstancedMesh(tpl.geometry, mat, CAP);
+      inst.receiveShadow = false; inst.castShadow = false; inst.frustumCulled = false;
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
+      let n = 0, tries = 0;
+      while (n < CAP && tries < CAP * 12) {
+        tries++;
+        const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * (ARENA - 6);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (this.inWater(x, z) || this.grPathDist(x, z) < 3 || r < 12) continue;
+        if (this.fbm(x * 0.05 + 3, z * 0.05 - 2, 2) < 0.55) continue; // 잔디 풍성한 패치에만
+        if (this.grSlope(x, z) > 0.45) continue;
+        const h = 0.35 + rng() * 0.4;
+        q.setFromAxisAngle(UP, rng() * Math.PI * 2);
+        p.set(x, this.terrainHeight(x, z) - 0.03, z);
+        s.set(h, h, h);
+        m.compose(p, q, s); inst.setMatrixAt(n, m);
+        n++;
+      }
+      inst.count = n; inst.instanceMatrix.needsUpdate = true;
+      this.envGroup.add(inst);
+    }
+    // ---------- Layer D: 추가 잔디 종류(긴 잔디 / 넓은 잎 풀 / 숲속 이끼 식물) — 각 InstancedMesh 1개 ----------
+    const tufts: { asset: string; cap: number; h: [number, number]; forest?: boolean; wind: number; tint: [number, number, number] }[] = [
+      { asset: "grass_2", cap: 5200, h: [1.8, 3.2], wind: 0.22, tint: [0.72, 0.98, 0.56] }, // 긴 잔디
+      { asset: "grass_1", cap: 3600, h: [0.8, 1.5], wind: 0.12, tint: [0.80, 0.96, 0.64] }, // 넓은 잎 풀
+      { asset: "grass_4", cap: 3000, h: [0.5, 1.0], forest: true, wind: 0.06, tint: [0.56, 0.80, 0.52] }, // 숲속 이끼 식물(외곽 숲 바닥)
+      { asset: "plant_2", cap: 2600, h: [0.7, 1.3], wind: 0.10, tint: [0.62, 0.90, 0.56] }, // 양치식물(넓은 잎)
+      { asset: "plant_3", cap: 2200, h: [0.4, 0.9], forest: true, wind: 0.05, tint: [0.52, 0.78, 0.50] }, // 숲 뿌리식물/이끼덩이(나무 많은 외곽)
+    ];
+    for (const tf of tufts) {
+      if (this.destroyed || token !== this.grassToken || this.themeIndex !== 0) return;
+      const tpl = await loadMergedTemplate(tf.asset);
+      if (this.destroyed || token !== this.grassToken || this.themeIndex !== 0) return;
+      if (!tpl) continue;
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, flatShading: true });
+      this.noOutline(mat); this.applyGrassWind(mat, tf.wind);
+      const inst = new THREE.InstancedMesh(tpl.geometry, mat, tf.cap);
+      inst.receiveShadow = true; inst.castShadow = false; inst.frustumCulled = false;
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
+      let n = 0, tries = 0;
+      while (n < tf.cap && tries < tf.cap * 8) {
+        tries++;
+        const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * (ARENA - 4);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (this.inWater(x, z)) continue;
+        if (this.grPathDist(x, z) < 3.2) continue;                               // 흙길 비움(겹침 방지)
+        if (r < 12 && rng() > 0.3) continue;                                      // 시작 공간 성기게
+        if (rng() > 1 - this.smoothstep(90, ARENA, r) * 0.7) continue;            // 거리 LOD
+        const slope = this.grSlope(x, z);
+        if (slope > 0.5 && rng() > this.smoothstep(0.85, 0.5, slope)) continue;   // 급경사 회피(바위 주변)
+        // 밀도 분포: 숲 이끼는 외곽 숲, 그 외는 풍성한 잔디 패치에만(균일 배치 방지)
+        if (tf.forest) { if (rng() > 0.15 + 0.85 * this.smoothstep(60, 130, r)) continue; }
+        else if (this.fbm(x * 0.05 + 3, z * 0.05 - 2, 2) < 0.42) continue;
+        const h = tf.h[0] + rng() * (tf.h[1] - tf.h[0]), w = 0.8 + rng() * 0.5;
+        q.setFromAxisAngle(UP, rng() * Math.PI * 2);
+        p.set(x, this.terrainHeight(x, z) - 0.05, z);
+        s.set(w, h, w);
+        m.compose(p, q, s); inst.setMatrixAt(n, m);
+        const warm = this.fbm(x * 0.012 + 11, z * 0.012 - 7, 3), b = 0.8 + rng() * 0.3, jg = (rng() - 0.5) * 0.08;
+        col.setRGB(b * (tf.tint[0] + warm * 0.1 + jg), b * (tf.tint[1] + jg), b * (tf.tint[2] + (1 - warm) * 0.1));
+        inst.setColorAt(n, col);
+        n++;
+      }
+      inst.count = n; inst.instanceMatrix.needsUpdate = true; if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this.envGroup.add(inst);
+    }
   }
   // 테마별 지면 커버(잔디/자갈/잉걸/결정). 각 항목 = InstancedMesh 1개(draw call 1). basic=발광(블룸).
   private groundCoverCfg(): { asset: string; count: number; tint: number; scale: [number, number]; basic?: boolean }[] {
@@ -670,6 +1648,7 @@ export class Engine3D {
         const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * (ARENA - 4);
         const x = Math.cos(a) * r, z = Math.sin(a) * r;
         if (this.inWater(x, z)) continue;
+        if (this.themeIndex === 0 && this.grPathDist(x, z) < 3.0) continue; // 초원: 흙길엔 잔디 X
         const s = c.scale[0] + Math.random() * (c.scale[1] - c.scale[0]);
         q.setFromAxisAngle(UP, Math.random() * Math.PI * 2);
         pos.set(x, this.terrainHeight(x, z) - 0.04, z);
@@ -686,6 +1665,7 @@ export class Engine3D {
   }
   // 테마별 Blender 지형 GLB 로드 후 절차적 지형 평면을 교체(없으면 폴백 유지)
   private async ensureTerrainModel() {
+    if (this.themeIndex === 0) return; // 초원: Height Map 절차 지형 사용(GLB 지형과 물리 불일치 방지)
     const token = ++this.terrainToken;
     const name = TERRAIN_FILES[this.themeIndex];
     let root: THREE.Object3D | null = null;
@@ -798,6 +1778,7 @@ export class Engine3D {
     el.removeEventListener("pointerdown", this.bPDown); el.removeEventListener("pointermove", this.bPMove);
     window.removeEventListener("pointerup", this.bPUp); el.removeEventListener("wheel", this.bWheel);
     document.removeEventListener("pointerlockchange", this.bLock);
+    this.statsEl?.remove(); this.statsEl = null;
     for (const n of this.fxNodes) n.remove(); this.fxNodes = [];
     for (const m of this.meteors) this.scene.remove(m.mesh); this.meteors = [];
     this.composer.dispose();
@@ -833,6 +1814,7 @@ export class Engine3D {
   private onKey(e: KeyboardEvent, down: boolean) {
     this.sfx.ensure();
     if (e.code === "Escape") { if (down) this.togglePause(); return; }
+    if (e.code === "F3") { e.preventDefault(); if (down) this.toggleStats(); return; } // 개발용 FPS·draw call 계측 토글
     if (e.code === "ShiftLeft" || e.code === "ShiftRight") { this.sprintHeld = down; return; }
     if (e.code === "Space") { e.preventDefault(); if (down) this.jumpQueued = true; return; }
     const k = e.key.toLowerCase();
@@ -878,8 +1860,24 @@ export class Engine3D {
     this.raf = requestAnimationFrame(this.loop);
     let dt = (t - this.lastT) / 1000; this.lastT = t; if (dt > 0.05) dt = 0.05;
     if (this.mode === "playing") { this.update(dt); this.hudAccum += dt; if (this.hudAccum >= 0.1) { this.hudAccum = 0; this.pushHud(); } }
+    if (this.statsEl) this.renderer.info.reset(); // 프레임 시작 시 리셋 → 모든 패스 draw call 합산
     this.updateCamera(dt); this.composer.render();
+    if (this.statsEl) this.updateStats(dt);
   };
+  // 개발용 성능 계측 오버레이(F3) — FPS/draw call/삼각형. 그래픽 요소가 아닌 측정 도구.
+  private toggleStats() {
+    if (this.statsEl) { this.statsEl.remove(); this.statsEl = null; return; }
+    const el = document.createElement("div");
+    el.style.cssText = "position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:50;padding:4px 10px;border-radius:6px;background:rgba(8,14,26,.72);color:#9ff0e0;font:12px/1.4 ui-monospace,monospace;pointer-events:none;white-space:nowrap";
+    el.textContent = "FPS -- · draw -- · tri --";
+    this.host.appendChild(el); this.statsEl = el;
+  }
+  private updateStats(dt: number) {
+    const fps = dt > 0 ? 1 / dt : 0;
+    this.fpsSmooth = this.fpsSmooth ? this.fpsSmooth * 0.9 + fps * 0.1 : fps;
+    const r = this.renderer.info.render;
+    this.statsEl!.textContent = `FPS ${this.fpsSmooth.toFixed(0)} · draw ${r.calls} · tri ${(r.triangles / 1000).toFixed(0)}k`;
+  }
   private update(dt: number) {
     this.time += dt; if (this.invuln > 0) this.invuln -= dt; if (this.shootSfxCd > 0) this.shootSfxCd -= dt; if (this.hitTextCd > 0) this.hitTextCd -= dt;
     if (this.demo) this.demoPilot(dt);
@@ -888,6 +1886,7 @@ export class Engine3D {
     this.updatePortal(dt); this.updateChests(dt); this.updateParticles(dt); this.updateRings(dt); this.updateSlashes(dt); this.updateHitTexts(dt);
     this.updateAbilities(dt);
     if (this.cloudGroup) this.cloudGroup.rotation.y += dt * 0.004; // 구름 드리프트
+    if (this.grWater) this.updateGrasslandWater(dt);               // 개울 물결/반짝임
     if (this.hp <= 0 && !this.demo) this.endGame();
   }
   // 데모(메뉴 배경) 자동 조종: 천천히 배회 + 카메라 회전 + 무적
@@ -919,7 +1918,17 @@ export class Engine3D {
     const spd = this.moveSpeed * (this.sprinting ? 1.7 : 1);
     if (moving) {
       move.normalize();
-      this.player.position.x += move.x * spd * dt; this.player.position.z += move.z * spd * dt;
+      let step = spd * dt;
+      // 경사도 기반 이동(초원): 오르막 감속 + 급경사 등반 제한 — 진행 방향 높이변화로 판정
+      if (this.themeIndex === 0 && this.heightmap && step > 1e-4) {
+        const curH = this.terrainHeight(this.player.position.x, this.player.position.z);
+        const aheadH = this.terrainHeight(this.player.position.x + move.x * step, this.player.position.z + move.z * step);
+        const slope = (aheadH - curH) / step;        // +오르막 / -내리막
+        const MAX_CLIMB = 1.1;                        // 이보다 가파른 오르막은 못 오름(절벽) — 점프는 별도
+        if (slope > MAX_CLIMB) step = 0;
+        else if (slope > 0) step *= 1 - this.smoothstep(0, MAX_CLIMB, slope) * 0.65; // 최저 35% 속도
+      }
+      this.player.position.x += move.x * step; this.player.position.z += move.z * step;
       const maxR = ARENA - 2; const r = Math.hypot(this.player.position.x, this.player.position.z);
       if (r > maxR) { this.player.position.x *= maxR / r; this.player.position.z *= maxR / r; }
       const target = Math.atan2(move.x, move.z);
