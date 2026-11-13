@@ -2621,7 +2621,7 @@ export class Engine3D {
       3: { kind: "dragon", name: "삼두룡", hpMul: 3.8, dmgMul: 1.9, scale: 2.6, yOff: 0.5, radius: 3.4 },
       4: { kind: "zombieking", name: "좀비왕", hpMul: 1.75, dmgMul: 1.3, scale: 2.0, yOff: 0.1, radius: 2.6 },
       5: { kind: "joker", name: "조커", hpMul: 2.1, dmgMul: 1.4, scale: 1.9, yOff: 0.1, radius: 2.4 },
-      6: { kind: "scorpion", name: "거대 전갈", hpMul: 2.4, dmgMul: 1.5, scale: 2.1, yOff: 0.3, radius: 3.0 },
+      6: { kind: "scorpion", name: "전갈", hpMul: 2.4, dmgMul: 1.5, scale: 3.5, yOff: 0.3, radius: 4.8 },
       7: { kind: "mummy", name: "미라", hpMul: 2.8, dmgMul: 1.6, scale: 2.0, yOff: 0.1, radius: 2.6 },
     };
     const def = defs[this.themeIndex] ?? defs[0];
@@ -3988,7 +3988,7 @@ export class Engine3D {
     g.add(this.mk(new THREE.CapsuleGeometry(0.14, 0.6, 4, 8), purple, -0.8, 1.6, 0.2)); g.add(this.mk(new THREE.CapsuleGeometry(0.14, 0.6, 4, 8), green, 0.8, 1.6, 0.2));
     g.add(this.mk(new THREE.BoxGeometry(0.3, 0.44, 0.03), white, 1.0, 1.2, 0.3));
   }
-  // 고목숲 — 거대 전갈
+  // 고목숲 — 전갈
   private bossScorpion(g: THREE.Group) {
     const sh = new THREE.MeshStandardMaterial({ color: 0x2a2630, roughness: 0.6, metalness: 0.2, flatShading: true });
     const shD = new THREE.MeshStandardMaterial({ color: 0x1c1a22, roughness: 0.7, flatShading: true });

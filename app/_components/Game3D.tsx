@@ -15,12 +15,12 @@ function fmtTime(s: number) {
 
 // 등급별 색: 크리스탈 프레임(edge=밝은 테두리, deep=깊은 색), 외곽 글로우, 아이콘 보석판.
 type Rarity = { label: string; ring: string; plate: string; edge: string; deep: string; glow: string };
-// 보내준 프레임 에셋(투명 PNG). legendary는 에셋이 없어 CSS 프레임으로 폴백.
-const FRAME_SRC: Record<string, string | null> = {
+// 보내준 프레임 에셋(투명 PNG). 등급별 전용 프레임 — legendary는 금빛 화염 프레임.
+const FRAME_SRC: Record<string, string> = {
   common: "/ui/frame-common.webp",
   rare: "/ui/frame-rare.png",
   epic: "/ui/frame-epic.png",
-  legendary: null,
+  legendary: "/ui/frame-legendary.png",
 };
 const RARITY: Record<string, Rarity> = {
   common:    { label: "COMMON",    ring: "ring-slate-300/70",   plate: "linear-gradient(145deg,#aab6c6,#2b3444)", edge: "#cbd5e1", deep: "#334155", glow: "rgba(148,163,184,0.5)" },
@@ -381,20 +381,16 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
             <div className="mt-4 grid w-full grid-cols-3 gap-3 sm:mt-6 sm:gap-7">
               {choices.map((o) => {
                 const r = RARITY[o.rarity];
-                const frame = FRAME_SRC[o.rarity];
+                const frame = FRAME_SRC[o.rarity] ?? FRAME_SRC.epic;
                 return (
                   <button key={o.id} onClick={() => pick(o.id)}
                     className="group relative block w-full transition-transform duration-150 hover:-translate-y-1.5 focus:outline-none active:scale-95">
-                    {frame ? (
-                      <div className="relative w-full aspect-[4/5]">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={frame} alt={r.label} draggable={false}
-                          className="absolute inset-0 h-full w-full select-none object-fill transition duration-200 group-hover:brightness-110" />
-                        <CardContent o={o} r={r} />
-                      </div>
-                    ) : (
-                      <LegendaryCard o={o} r={r} />
-                    )}
+                    <div className="relative w-full aspect-[4/5]">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={frame} alt={r.label} draggable={false}
+                        className="absolute inset-0 h-full w-full select-none object-fill transition duration-200 group-hover:brightness-110" />
+                      <CardContent o={o} r={r} />
+                    </div>
                   </button>
                 );
               })}
@@ -636,22 +632,6 @@ function CardContent({ o, r }: { o: Upgrade3D; r: Rarity }) {
       {/* 설명 */}
       <span className="absolute left-1/2 top-[79%] w-[86%] -translate-x-1/2 text-center font-semibold leading-snug text-slate-200/95 [text-shadow:_0_1px_2px_rgba(0,0,0,0.9)]"
         style={{ fontSize: "clamp(10px,1.35vw,13.5px)" }}>{o.description}</span>
-    </div>
-  );
-}
-
-// legendary 등급은 전용 프레임 에셋이 없어 CSS 크리스탈 프레임으로 폴백.
-function LegendaryCard({ o, r }: { o: Upgrade3D; r: Rarity }) {
-  return (
-    <div className="relative w-full aspect-[4/5]">
-      <span className="pointer-events-none absolute -inset-1.5 rounded-[1.6rem] opacity-60 blur-xl" style={{ background: `radial-gradient(60% 62% at 50% 42%, ${r.glow}, transparent 72%)` }} />
-      <div className="absolute inset-0 rounded-[1.4rem] p-[3px]" style={{ backgroundImage: `linear-gradient(150deg, ${r.edge}, ${r.deep} 42%, #05070f 68%, ${r.edge})`, boxShadow: `0 12px 30px rgba(0,0,0,0.6), 0 0 24px ${r.glow}` }}>
-        <div className="relative h-full w-full overflow-hidden rounded-[1.2rem] bg-gradient-to-b from-[#1b140a]/95 to-[#070b16]/97 ring-1 ring-inset ring-white/10">
-          <span className="absolute left-1/2 top-2 -translate-x-1/2 px-6 py-1 text-[11px] font-black uppercase tracking-[0.22em] text-white"
-            style={{ background: `linear-gradient(90deg, transparent, ${r.deep} 14%, ${r.edge} 50%, ${r.deep} 86%, transparent)`, clipPath: "polygon(12% 0, 88% 0, 100% 50%, 88% 100%, 12% 100%, 0 50%)", textShadow: "0 1px 2px rgba(0,0,0,0.85)" }}>{r.label}</span>
-          <CardContent o={o} r={r} />
-        </div>
-      </div>
     </div>
   );
 }
