@@ -7,9 +7,6 @@ import { BuffIcon } from "./BuffIcons";
 
 type Phase = "playing" | "levelup" | "paused" | "over";
 
-// HUD 바를 트랙의 양끝 셰브론(뾰족한 끝) 모양에 맞추는 clip (좌/우 ~2.7% 테이퍼).
-const BAR_CLIP = "polygon(0% 50%, 2.7% 0%, 97.3% 0%, 100% 50%, 97.3% 100%, 2.7% 100%)";
-
 function fmtTime(s: number) {
   const m = Math.floor(s / 60);
   const ss = s % 60;
@@ -20,7 +17,7 @@ function fmtTime(s: number) {
 type Rarity = { label: string; ring: string; plate: string; edge: string; deep: string; glow: string };
 // 보내준 프레임 에셋(투명 PNG). legendary는 에셋이 없어 CSS 프레임으로 폴백.
 const FRAME_SRC: Record<string, string | null> = {
-  common: "/ui/frame-common.png",
+  common: "/ui/frame-common.webp",
   rare: "/ui/frame-rare.png",
   epic: "/ui/frame-epic.png",
   legendary: null,
@@ -209,42 +206,23 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
 
         {hud && (
           <>
-            {/* 스테이지 & 채널 */}
-            <Frame className="w-full px-2 py-1.5">
-              <div className="flex items-center justify-between gap-1">
-                <div className="min-w-0">
-                  <div className="text-[8px] font-bold uppercase tracking-[0.2em] text-amber-300/70">STAGE</div>
-                  <div className="truncate text-[12px] font-black text-amber-100 [text-shadow:_0_1px_1px_#000]">{hud.chapter}. {hud.mapName}</div>
-                </div>
-                {/* 채널(장식용 서버 채널 표시) */}
-                <div className="shrink-0 rounded border border-amber-500/40 bg-[#0b1424]/80 px-1.5 py-0.5 text-center leading-none">
-                  <div className="text-[7px] font-bold tracking-wider text-amber-300/70">CH</div>
-                  <div className="text-[11px] font-black text-teal-200">01</div>
-                </div>
-              </div>
-            </Frame>
+            {/* 스테이지 & 채널 — STAGE 헤더 에셋(덩굴 프레임 + 파란 오브) */}
+            <StageHeader chapter={hud.chapter} mapName={hud.mapName} />
 
-            {/* 전황: 처치 · 골드 · 열쇠 · 시간 */}
+            {/* 전황: 처치 · 상자(골드) · 열쇠 · 시간 — 2x2 석판 에셋 */}
             <div className="grid w-full grid-cols-2 gap-1">
-              <MiniStat icon="☠" value={hud.kills} tone="text-rose-200" />
-              <MiniStat icon="🪙" value={hud.gold} tone="text-amber-200" />
-              <MiniStat icon="🔑" value={hud.keys} tone="text-yellow-200" />
-              <MiniStat icon="⏱" value={fmtTime(hud.time)} tone="text-slate-100" />
+              <StatPanel src="/ui/panel-skull.webp" value={hud.kills} color="#ff6565" />
+              <StatPanel src="/ui/panel-chest.webp" value={hud.gold} color="#ffd36b" />
+              <StatPanel src="/ui/panel-key.webp" value={hud.keys} color="#ffcf55" />
+              <StatPanel src="/ui/panel-time.webp" value={fmtTime(hud.time)} color="#eef2f7" />
             </div>
 
-            {/* 보스 타이머 */}
-            {hud.bossIn != null && (
-              <Frame className={`w-full px-2 py-1 text-center ${hud.bossIn <= 30 ? "animate-pulse" : ""}`}>
-                <span className={`text-[11px] font-black tracking-wide ${hud.bossIn <= 30 ? "text-red-300" : "text-amber-200"}`}>👹 BOSS {fmtTime(hud.bossIn)}</span>
-              </Frame>
-            )}
+            {/* 보스 타이머 — 용암 프레임 에셋 */}
+            {hud.bossIn != null && <BossPanel time={fmtTime(hud.bossIn)} urgent={hud.bossIn <= 30} />}
 
-            {/* 범례 */}
-            <div className="flex w-full flex-wrap justify-center gap-x-2 gap-y-0.5 rounded-md border border-amber-600/30 bg-[#0b1424]/70 px-1.5 py-1 text-[9px] font-bold backdrop-blur">
-              <span className="text-rose-300">♥생명력</span>
-              <span className="text-amber-300">■상자</span>
-              <span className="text-red-400">●자석</span>
-            </div>
+            {/* 범례 — 사슬 바(생명력·상자·자석 텍스트 내장) */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/ui/panel-legend.webp" alt="생명력 · 상자 · 자석" draggable={false} className="block w-full select-none" />
           </>
         )}
       </div>
@@ -275,51 +253,51 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
 
       {/* ===== 좌측 상단: 플레이어 유닛 프레임(에셋 HUD) ===== */}
       {hud && (
-        <div className="pointer-events-none absolute left-1.5 top-1.5 z-10 w-[258px] sm:left-3 sm:top-3 sm:w-[384px]">
-          <div className="relative aspect-[1024/339] [container-type:inline-size]">
-            {/* 내부 패널 — 프레임 안쪽 빈(투명) 공간을 어두운 패널로 채움 */}
-            <div className="absolute" style={{ left: "4.3%", right: "4.3%", top: "10.5%", bottom: "10.5%", borderRadius: "1.7cqw", background: "linear-gradient(180deg,#17211a,#0a0f0c)" }} />
+        <div className="pointer-events-none absolute left-1.5 top-1.5 z-10 w-[258px] [container-type:inline-size] sm:left-3 sm:top-3 sm:w-[384px]">
+          <div className="relative">
+            {/* 내부 패널(프레임 뒤) */}
+            <div className="absolute z-0" style={{ left: "4.3%", right: "4.3%", top: "10.5%", bottom: "10.5%", borderRadius: "1.7cqw", background: "linear-gradient(180deg,#17211a,#0a0f0c)" }} />
+
+            {/* ===== 게이지(프레임 뒤) — 컨테이너=트랙 창 bbox, 프레임 창이 트랙 모양으로 클립 ===== */}
+            <div className="absolute z-[1]" style={{ left: "27.25%", width: "65.23%", top: "41%", height: "14.16%" }}>
+              <div className="absolute inset-0" style={{ background: "#0a0e0c" }} />
+              <div className="absolute inset-y-0 left-0" style={{ width: `${hpPct}%`, background: "linear-gradient(180deg,#ff7a7a,#e01e1e 55%,#8a0f0f)", boxShadow: "inset 0 2px 3px rgba(255,255,255,0.4)" }} />
+            </div>
+            <div className="absolute z-[1]" style={{ left: "27.25%", width: "65.23%", top: "61.95%", height: "7.08%" }}>
+              <div className="absolute inset-0" style={{ background: "#0a0e0c" }} />
+              <div className="absolute inset-y-0 left-0" style={{ width: `${xpPct}%`, background: "linear-gradient(180deg,#8fe6ff,#22a6d6 60%,#0e6a9c)" }} />
+            </div>
+            <div className="absolute z-[1]" style={{ left: "27.34%", width: "65.14%", top: "74.63%", height: "6.78%" }}>
+              <div className="absolute inset-0" style={{ background: "#0a0e0c" }} />
+              <div className="absolute inset-y-0 left-0" style={{ width: `${staPct}%`, background: "linear-gradient(90deg,#ffd23b,#9be86a 70%,#49d0c0)" }} />
+            </div>
+
+            {/* 프레임(트랙이 뚫린 상태) — 흐름에 두어 높이 결정 + 게이지 위를 덮어 트랙 모양으로 노출 */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/ui/hud-frame.png" alt="" draggable={false} className="absolute inset-0 h-full w-full select-none" />
+            <img src="/ui/hud-frame.png" alt="" draggable={false} className="relative z-[2] block h-auto w-full select-none" />
 
-            {/* 레벨(룬 원 중앙) */}
-            <div className="absolute left-[15%] top-[48.4%] flex -translate-x-1/2 -translate-y-1/2 flex-col items-center leading-none">
-              <span className="font-extrabold tracking-widest text-amber-200/90 [text-shadow:_0_1px_2px_#000]" style={{ fontSize: "1.6cqw" }}>LV</span>
-              <span className="font-black text-white [text-shadow:_0_2px_4px_#000,0_0_10px_rgba(255,220,150,0.5)]" style={{ fontSize: "5.2cqw" }}>{hud.level}</span>
-            </div>
-
-            {/* 맵 이름 */}
-            <div className="absolute left-[27.5%] top-[22%] flex max-w-[48%] -translate-y-1/2 items-center" style={{ gap: "0.8cqw" }}>
-              <span className="shrink-0 drop-shadow-[0_1px_2px_#000]" style={{ fontSize: "2.5cqw" }}>🧭</span>
-              <span className="truncate font-black text-amber-100 [text-shadow:_0_2px_3px_#000,0_0_10px_rgba(255,200,90,0.4)]" style={{ fontSize: "2.9cqw" }}>{hud.mapName}</span>
-            </div>
-
-            {/* ESC 버튼(명판 위) */}
-            <button onClick={() => engineRef.current?.togglePause()} aria-label="일시정지"
-              className="pointer-events-auto absolute flex items-center justify-center font-black text-slate-100 transition hover:brightness-125"
-              style={{ left: "79%", right: "6.4%", top: "15%", bottom: "64%", fontSize: "1.95cqw", letterSpacing: "0.05em", textShadow: "0 1px 2px #000" }}>
-              ❚❚ ESC
-            </button>
-
-            {/* 체력 바 — 트랙 셰브론 모양에 맞춰 clip */}
-            <div className="absolute" style={{ left: "27.5%", width: "64.3%", top: "42.5%", height: "13.3%" }}>
-              <div className="absolute inset-0 overflow-hidden" style={{ clipPath: BAR_CLIP }}>
-                <div className="absolute inset-y-0 left-0" style={{ width: `${hpPct}%`, background: "linear-gradient(180deg,#ff7a7a,#e01e1e 55%,#8a0f0f)", boxShadow: "inset 0 2px 3px rgba(255,255,255,0.5), inset 0 -4px 7px rgba(0,0,0,0.5)" }} />
+            {/* ===== 상단 오버레이(프레임 위) ===== */}
+            <div className="absolute inset-0 z-[3]">
+              {/* 레벨(룬 원 중앙) */}
+              <div className="absolute left-[15%] top-[48.4%] flex -translate-x-1/2 -translate-y-1/2 flex-col items-center leading-none">
+                <span className="font-extrabold tracking-widest text-amber-200/90 [text-shadow:_0_1px_2px_#000]" style={{ fontSize: "1.6cqw" }}>LV</span>
+                <span className="font-black text-white [text-shadow:_0_2px_4px_#000,0_0_10px_rgba(255,220,150,0.5)]" style={{ fontSize: "5.2cqw" }}>{hud.level}</span>
               </div>
-              <div className="absolute inset-0 flex items-center justify-center font-black text-white" style={{ fontSize: "2.3cqw", textShadow: "0 2px 3px #000, 0 0 4px rgba(0,0,0,0.8)", gap: "0.4cqw" }}>❤ {hud.hp} / {hud.maxHp}</div>
-            </div>
-
-            {/* 경험치 바 */}
-            <div className="absolute overflow-hidden" style={{ left: "27.5%", width: "64.3%", top: "62%", height: "7.1%", clipPath: BAR_CLIP }}>
-              <div className="absolute inset-y-0 left-0" style={{ width: `${xpPct}%`, background: "linear-gradient(180deg,#8fe6ff,#22a6d6 60%,#0e6a9c)", boxShadow: "inset 0 1px 2px rgba(255,255,255,0.5), inset 0 -2px 4px rgba(0,0,0,0.5)" }} />
-            </div>
-
-            {/* 스태미나(질주) 바 */}
-            <div className="absolute" style={{ left: "27.5%", width: "64.3%", top: "72.3%", height: "11.2%" }}>
-              <div className="absolute inset-0 overflow-hidden" style={{ clipPath: BAR_CLIP }}>
-                <div className="absolute inset-y-0 left-0" style={{ width: `${staPct}%`, background: "linear-gradient(90deg,#ffd23b,#9be86a 70%,#49d0c0)", boxShadow: "inset 0 1px 2px rgba(255,255,255,0.5), inset 0 -2px 4px rgba(0,0,0,0.5)" }} />
+              {/* 맵 이름 */}
+              <div className="absolute left-[27.5%] top-[22%] flex max-w-[48%] -translate-y-1/2 items-center" style={{ gap: "0.8cqw" }}>
+                <span className="shrink-0 drop-shadow-[0_1px_2px_#000]" style={{ fontSize: "2.5cqw" }}>🧭</span>
+                <span className="truncate font-black text-amber-100 [text-shadow:_0_2px_3px_#000,0_0_10px_rgba(255,200,90,0.4)]" style={{ fontSize: "2.9cqw" }}>{hud.mapName}</span>
               </div>
-              <div className="absolute inset-y-0 left-0 flex items-center font-black text-white" style={{ paddingLeft: "3cqw", fontSize: "1.5cqw", textShadow: "0 1px 2px #000", gap: "0.3cqw" }}>⚡ 질주</div>
+              {/* ESC 버튼(명판 위) */}
+              <button onClick={() => engineRef.current?.togglePause()} aria-label="일시정지"
+                className="pointer-events-auto absolute flex items-center justify-center font-black text-slate-100 transition hover:brightness-125"
+                style={{ left: "79%", right: "6.4%", top: "15%", bottom: "64%", fontSize: "1.95cqw", letterSpacing: "0.05em", textShadow: "0 1px 2px #000" }}>
+                ❚❚ ESC
+              </button>
+              {/* 체력 수치(프레임 위) */}
+              <div className="absolute flex items-center justify-center font-black text-white" style={{ left: "27.25%", width: "65.23%", top: "41%", height: "14.16%", fontSize: "2.3cqw", textShadow: "0 2px 3px #000, 0 0 4px rgba(0,0,0,0.8)", gap: "0.4cqw" }}>❤ {hud.hp} / {hud.maxHp}</div>
+              {/* 질주 라벨(프레임 위) */}
+              <div className="absolute flex items-center font-black text-white" style={{ left: "27.34%", width: "65.14%", top: "74.63%", height: "6.78%", paddingLeft: "3cqw", fontSize: "1.5cqw", textShadow: "0 1px 2px #000", gap: "0.3cqw" }}>⚡ 질주</div>
             </div>
           </div>
 
@@ -433,33 +411,47 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
         </div>
       )}
 
-      {/* ESC 일시정지 메뉴 — 박스 없이 바 에셋만 떠 있는 투명 레이아웃 */}
+      {/* ESC 일시정지 메뉴 — 고퀄 장식 패널(삼중 금테 + 다크 그라데이션 + 비네트 + 코너 보석) */}
       {phase === "paused" && !shopOpen && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center overflow-y-auto px-4 py-6 bg-black/40 backdrop-blur-[2px]">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/ui/title-pause.png" alt="일시정지" draggable={false} className="h-auto w-[270px] max-w-[72%] select-none drop-shadow-[0_4px_12px_rgba(0,0,0,0.6)]" />
-          {/* 보유 골드 — 고퀄 CSS 명판(실시간 수치) */}
-          {hud && <GoldDisplay gold={hud.gold} />}
-          <div className="mx-auto mt-5 flex w-full max-w-md flex-col gap-2.5">
-            <BarButton src="/ui/btn-resume.png" alt="계속하기" onClick={resume} />
-            <BarButton src="/ui/btn-shop.png" alt="상점" onClick={openShop} />
-            <BarButton src="/ui/btn-restart.png" alt="다시하기" onClick={restart} />
-            <BarButton src="/ui/btn-exit.png" alt="나가기" onClick={() => onExit?.()} />
-          </div>
+        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-black/65 px-4 py-10 backdrop-blur-md">
+          <div className="w-full max-w-[380px]">
+            <OrnatePanel className="px-5 pb-6 pt-5 sm:px-7">
+              {/* 제목(박스 안 상단) + 뒤 광채 */}
+              <div className="relative mb-1 flex w-full flex-col items-center">
+                <span aria-hidden className="pointer-events-none absolute inset-x-0 top-1/2 h-24 -translate-y-1/2"
+                  style={{ background: "radial-gradient(58% 120% at 50% 50%, rgba(243,194,96,0.30), transparent 70%)" }} />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/ui/title-pause.png" alt="일시정지" draggable={false}
+                  className="relative w-[210px] max-w-[70%] select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.7)]" />
+              </div>
+              <OrnateDivider className="mb-4" />
 
-          {/* 설정: 카메라 고정 / 민감도 — 박스 없이 투명 */}
-          <div className="mx-auto mt-6 flex w-full max-w-sm flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-black text-slate-100 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">시점</span>
-              <button onClick={toggleLock} className={`rounded-lg px-3 py-1.5 text-xs font-black shadow-[0_2px_6px_rgba(0,0,0,0.5)] ${locked ? "bg-amber-500 text-black" : "bg-sky-600 text-white"}`}>
-                {locked ? "🔒 고정됨" : "🔓 자유"}
-              </button>
-            </div>
-            <div className="flex items-center gap-3">
-              <span className="text-sm font-black text-slate-100 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">민감도</span>
-              <input type="range" min={0.3} max={2.5} step={0.1} value={sens} onChange={(e) => changeSens(parseFloat(e.target.value))} className="flex-1 accent-sky-400" />
-              <span className="w-10 text-right text-xs font-black text-sky-300 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">{sens.toFixed(1)}x</span>
-            </div>
+              {/* 보유 골드 */}
+              {hud && <GoldDisplay gold={hud.gold} />}
+              {/* 메뉴 버튼 */}
+              <div className="mt-4 flex w-full flex-col gap-2.5">
+                <BarButton src="/ui/btn-resume.png" alt="계속하기" onClick={resume} />
+                <BarButton src="/ui/btn-shop.png" alt="상점" onClick={openShop} />
+                <BarButton src="/ui/btn-restart.png" alt="다시하기" onClick={restart} />
+                <BarButton src="/ui/btn-exit.png" alt="나가기" onClick={() => onExit?.()} />
+              </div>
+
+              <OrnateDivider className="my-5" />
+              {/* 설정: 카메라 고정 / 민감도 */}
+              <div className="flex w-full flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-black text-slate-100 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">시점</span>
+                  <button onClick={toggleLock} className={`rounded-lg px-3 py-1.5 text-xs font-black shadow-[0_2px_6px_rgba(0,0,0,0.5)] ${locked ? "bg-amber-500 text-black" : "bg-sky-600 text-white"}`}>
+                    {locked ? "🔒 고정됨" : "🔓 자유"}
+                  </button>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-sm font-black text-slate-100 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">민감도</span>
+                  <input type="range" min={0.3} max={2.5} step={0.1} value={sens} onChange={(e) => changeSens(parseFloat(e.target.value))} className="flex-1 accent-sky-400" />
+                  <span className="w-10 text-right text-xs font-black text-sky-300 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">{sens.toFixed(1)}x</span>
+                </div>
+              </div>
+            </OrnatePanel>
           </div>
         </div>
       )}
@@ -550,12 +542,59 @@ function StatBar({ pct, grad, h = "h-4", children }: { pct: number; grad: string
   );
 }
 
-// 전황 미니 스탯(처치/골드/열쇠/시간)
-function MiniStat({ icon, value, tone = "text-white" }: { icon: string; value: React.ReactNode; tone?: string }) {
+// ===== 우측 HUD: 보내준 석판/프레임 에셋(검정 배경 투명화한 /ui/panel-*.webp) =====
+// 아트가 프레임을 그려주므로, 빈 패널 영역에 숫자·텍스트만 % 좌표로 얹는다.
+
+// STAGE 헤더: 덩굴+금속 프레임(좌측 패널에 STAGE/챕터·맵이름) + 우측 파란 오브(CH/채널).
+function StageHeader({ chapter, mapName, channel = "01" }: { chapter: number; mapName: string; channel?: string }) {
   return (
-    <div className="flex items-center justify-center gap-1 rounded-md border border-amber-600/40 bg-[#0b1424]/85 px-1 py-1 leading-none backdrop-blur">
-      <span className="text-[11px]">{icon}</span>
-      <span className={`text-[12px] font-black [text-shadow:_0_1px_1px_#000] ${tone}`}>{value}</span>
+    <div className="relative w-full [container-type:inline-size]">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/ui/panel-stage.webp" alt="" draggable={false} className="block w-full select-none" />
+      <span className="absolute font-black uppercase leading-none tracking-[0.18em] text-amber-200/80"
+        style={{ left: "10.5%", top: "27%", fontSize: "4.3cqw", textShadow: "0 1px 2px #000" }}>STAGE</span>
+      <span className="absolute truncate font-black leading-none text-amber-100"
+        style={{ left: "10.5%", right: "27%", top: "44%", fontSize: "10cqw", textShadow: "0 2px 3px #000, 0 0 8px rgba(255,200,90,0.35)" }}>
+        {chapter}. {mapName}
+      </span>
+      {/* 오브 중앙(이미지 기준 ~86.5%, 50%) */}
+      <span className="absolute -translate-x-1/2 font-bold uppercase leading-none tracking-wider text-sky-100/80"
+        style={{ left: "81.8%", top: "28%", fontSize: "3.7cqw", textShadow: "0 1px 2px #000" }}>CH</span>
+      <span className="absolute -translate-x-1/2 -translate-y-1/2 font-black leading-none text-teal-100"
+        style={{ left: "81.8%", top: "50%", fontSize: "8.8cqw", textShadow: "0 2px 3px #000, 0 0 9px rgba(90,225,255,0.6)" }}>{channel}</span>
+    </div>
+  );
+}
+
+// 전황 석판 패널: 좌측에 아이콘(아트에 내장), 우측 빈칸에 수치만 얹는다.
+// 숫자가 길면(골드 등) 폰트를 비례 축소해 패널 밖으로 넘치지 않게 한다.
+function StatPanel({ src, value, color, maxChars = 4 }: { src: string; value: number | string; color: string; maxChars?: number }) {
+  const s = typeof value === "number" ? value.toLocaleString() : value;
+  const scale = s.length > maxChars ? maxChars / s.length : 1;
+  const fs = scale < 1 ? `calc(21cqw * ${scale})` : "21cqw";
+  return (
+    <div className="relative w-full [container-type:inline-size]">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt="" draggable={false} className="block w-full select-none" />
+      <span className="absolute flex items-center justify-center font-black tabular-nums leading-none"
+        style={{ left: "34%", right: "5%", top: 0, bottom: 0, color, fontSize: fs, textShadow: "0 0.05em 0.1em rgba(0,0,0,0.95)" }}>
+        {/* 숫자 글리프가 line-height 기준 살짝 위로 뜨는 걸 보정해 시각적 중앙에 맞춤 */}
+        <span className="inline-block" style={{ transform: "translateY(5%)" }}>{s}</span>
+      </span>
+    </div>
+  );
+}
+
+// 보스 타이머: 용암/악마 프레임. 좌측 악마 아이콘(아트 내장), 우측에 BOSS m:ss.
+function BossPanel({ time, urgent }: { time: string; urgent?: boolean }) {
+  return (
+    <div className={`relative w-full [container-type:inline-size] ${urgent ? "animate-pulse" : ""}`}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/ui/panel-boss.webp" alt="" draggable={false} className="block w-full select-none" />
+      <span className="absolute flex items-center justify-center whitespace-nowrap font-black leading-none tracking-wide"
+        style={{ left: "25%", right: "5%", top: 0, bottom: 0, fontSize: "10.2cqw", color: urgent ? "#ff5a4a" : "#ff8a3c", textShadow: "0 2px 3px #000, 0 0 10px rgba(255,90,30,0.65)" }}>
+        <span className="inline-block" style={{ transform: "translateY(5%)" }}>BOSS {time}</span>
+      </span>
     </div>
   );
 }
@@ -642,6 +681,60 @@ function GoldDisplay({ gold }: { gold: number }) {
       <span className="text-[13px] font-black tracking-wide text-amber-200/90 [text-shadow:_0_1px_2px_rgba(0,0,0,0.9)]">
         보유 골드 <span className="tabular-nums text-amber-300" style={{ fontSize: "15px", textShadow: "0 0 10px rgba(255,200,90,0.6), 0 1px 2px rgba(0,0,0,0.9)" }}>{gold.toLocaleString()}</span>
       </span>
+    </div>
+  );
+}
+
+// 고퀄 장식 패널 — 삼중 금테(폴리시드 골드/다크 림/골드 헤어라인) + 다크 그라데이션 내부
+// + 라디얼 비네트 + 상단 광택 + 코너 보석 스터드(발광) + 외곽 앰비언트 글로우.
+// className은 내부 컨텐츠 패널의 패딩 등에 적용된다.
+function OrnatePanel({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  const studs: [string, string][] = [
+    ["-left-1.5 -top-1.5", "135deg"], ["-right-1.5 -top-1.5", "225deg"],
+    ["-left-1.5 -bottom-1.5", "45deg"], ["-right-1.5 -bottom-1.5", "315deg"],
+  ];
+  return (
+    <div className="relative">
+      {/* 외곽 앰비언트 글로우 */}
+      <span aria-hidden className="pointer-events-none absolute -inset-5 rounded-[34px] opacity-70 blur-2xl"
+        style={{ background: "radial-gradient(60% 62% at 50% 36%, rgba(243,194,96,0.26), transparent 72%)" }} />
+      {/* 1) 바깥 폴리시드 골드 테 */}
+      <div className="relative rounded-[26px] p-[4px] shadow-[0_26px_70px_rgba(0,0,0,0.7),0_0_0_1px_rgba(0,0,0,0.7)]"
+        style={{ backgroundImage: "linear-gradient(150deg,#ffe9a8 0%,#d4a742 20%,#8a641f 44%,#5a420f 60%,#b98c33 78%,#ffe9a8 100%)" }}>
+        {/* 2) 다크 림 */}
+        <div className="rounded-[22px] p-[2px]" style={{ background: "linear-gradient(180deg,#14181f,#05070c)", boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.6)" }}>
+          {/* 3) 안쪽 골드 헤어라인 */}
+          <div className="rounded-[20px] p-[1.5px]" style={{ backgroundImage: "linear-gradient(160deg,#f4d58a,#9a7024 50%,#f0cf80)" }}>
+            {/* 컨텐츠 패널 */}
+            <div className={`relative overflow-hidden rounded-[18px] ${className}`}
+              style={{ background: "linear-gradient(180deg,#1b2846 0%,#0c1528 52%,#05090f 100%)", boxShadow: "inset 0 2px 0 rgba(255,236,182,0.2), inset 0 0 46px rgba(0,0,0,0.65), inset 0 -26px 50px rgba(0,0,0,0.55)" }}>
+              {/* 라디얼 비네트(모서리 어둡게) */}
+              <span aria-hidden className="pointer-events-none absolute inset-0" style={{ background: "radial-gradient(120% 90% at 50% 20%, transparent 55%, rgba(0,0,0,0.5) 100%)" }} />
+              {/* 상단 광택 */}
+              <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-24" style={{ background: "linear-gradient(180deg, rgba(255,255,255,0.1), transparent)" }} />
+              {/* 내부 헤어라인 */}
+              <span aria-hidden className="pointer-events-none absolute inset-[7px] rounded-[13px] ring-1 ring-inset ring-amber-200/20" />
+              <div className="relative flex flex-col items-center">{children}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      {/* 코너 보석 스터드(발광) */}
+      {studs.map(([p, ang]) => (
+        <span key={p} aria-hidden className={`pointer-events-none absolute h-4 w-4 rotate-45 rounded-[3px] ${p}`}
+          style={{ backgroundImage: `linear-gradient(${ang},#fff2cf,#f0c252 45%,#9c6b18)`, border: "1px solid rgba(70,46,8,0.95)", boxShadow: "0 0 10px rgba(251,191,36,0.75), 0 2px 4px rgba(0,0,0,0.6), inset 0 1px 2px rgba(255,255,255,0.7)" }} />
+      ))}
+    </div>
+  );
+}
+
+// 중앙에 작은 보석이 박힌 금색 장식 구분선.
+function OrnateDivider({ className = "" }: { className?: string }) {
+  return (
+    <div className={`flex w-full items-center justify-center ${className}`}>
+      <span className="h-px flex-1" style={{ background: "linear-gradient(90deg,transparent,rgba(243,201,110,0.55))" }} />
+      <span className="mx-2 h-2 w-2 rotate-45 rounded-[1px]" style={{ backgroundImage: "linear-gradient(135deg,#ffe9a8,#c6861c)", boxShadow: "0 0 7px rgba(251,191,36,0.85), inset 0 1px 1px rgba(255,255,255,0.6)" }} />
+      <span className="h-px flex-1" style={{ background: "linear-gradient(90deg,rgba(243,201,110,0.55),transparent)" }} />
     </div>
   );
 }
