@@ -122,11 +122,11 @@ export default function Home() {
           <MenuScene heroImg={charEmblem(save.selected)} heroName={getCharacter(save.selected).name} stageIcon={stage.icon} stageName={stage.name} />
           <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-3">
             <div className="pointer-events-auto grid w-full max-w-2xl grid-cols-5 gap-2 sm:gap-3">
-              <MenuButton onClick={() => { setRunKey((n) => n + 1); setScreen("game"); }} img="/menu-btn/start.webp" label="게임 시작" glowColor="rgba(255,140,30,0.6)" />
-              <MenuButton onClick={() => setScreen("select")} img="/menu-btn/hero.webp" label="캐릭터 선택" glowColor="rgba(16,185,129,0.6)" />
-              <MenuButton onClick={() => setScreen("stages")} img="/menu-btn/stages.webp" label="스테이지 선택" glowColor="rgba(56,189,248,0.6)" />
-              <MenuButton onClick={() => setScreen("gacha")} img="/menu-btn/gacha.webp" label="뽑기" glowColor="rgba(192,38,211,0.6)" />
-              <MenuButton onClick={quitGame} img="/menu-btn/exit.webp" label="게임 종료" glowColor="rgba(244,63,94,0.6)" />
+              <MenuButton onClick={() => { setRunKey((n) => n + 1); setScreen("game"); }} img="/menu-btn/start.png" label="게임 시작" glowColor="rgba(255,140,30,0.6)" />
+              <MenuButton onClick={() => setScreen("select")} img="/menu-btn/hero.png" label="캐릭터 선택" glowColor="rgba(16,185,129,0.6)" />
+              <MenuButton onClick={() => setScreen("stages")} img="/menu-btn/stages.png" label="스테이지 선택" glowColor="rgba(56,189,248,0.6)" />
+              <MenuButton onClick={() => setScreen("gacha")} img="/menu-btn/gacha.png" label="뽑기" glowColor="rgba(192,38,211,0.6)" />
+              <MenuButton onClick={quitGame} img="/menu-btn/exit.png" label="게임 종료" glowColor="rgba(244,63,94,0.6)" />
             </div>
             <p className="text-center text-[11px] font-bold text-slate-300/80 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">WASD 이동 · Space 점프 · 마우스 시점 · ESC 메뉴</p>
             <SiteFooter variant="bar" />
