@@ -18,8 +18,6 @@ import SiteFooter from "./SiteFooter";
 //   · 입력칸은 반투명 블록 → 배경 그래픽이 비쳐 깨지지 않음
 // 전체화면 배경 아트 — 로그인/회원가입 공통 배경
 const LOGIN_BG = "/login-castle.webp";
-// 로그인 전 인트로 영상 — 끝나면 로그인 화면으로 전환(음소거 자동재생: 브라우저 자동재생 정책 때문)
-const INTRO_VIDEO = "/Hands_opening_giant_doors_ce33858b.mp4";
 
 // ── 검증 결과 ──
 type Status = { kind: "ok" | "err"; msg: string } | null;
@@ -34,9 +32,6 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => 
   const [showPwc, setShowPwc] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [intro, setIntro] = useState(true);
-  const [introFading, setIntroFading] = useState(false); // 영상 끝→로그인 전환 페이드 중
-  const introTimer = useRef<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   // 딥링크: #signup 으로 들어오면 회원가입 탭으로 시작
@@ -44,25 +39,6 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => 
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 마운트 후 URL 해시를 읽어 탭 결정(SSR 하이드레이션 안전)
     if (typeof window !== "undefined" && window.location.hash === "#signup") setMode("signup");
   }, []);
-
-  // 인트로 영상: 같은 세션에서 이미 봤으면 건너뛰기(새로고침마다 반복 재생 방지)
-  useEffect(() => {
-    try {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- 마운트 후 세션 기록을 읽어 재생 여부 결정(SSR 하이드레이션 안전)
-      if (sessionStorage.getItem("pandus:intro") === "done") setIntro(false);
-    } catch { /* sessionStorage 불가 환경 → 그냥 재생 */ }
-  }, []);
-
-  // 영상 종료/건너뛰기 → 오버레이를 서서히 페이드아웃하며 로그인 화면을 드러냄
-  const endIntro = () => {
-    if (introFading) return;
-    try { sessionStorage.setItem("pandus:intro", "done"); } catch { /* 무시 */ }
-    setIntroFading(true);
-    introTimer.current = window.setTimeout(() => setIntro(false), 1000); // 아래 transition duration과 일치
-  };
-
-  // 언마운트 시 페이드 타이머 정리
-  useEffect(() => () => { if (introTimer.current) window.clearTimeout(introTimer.current); }, []);
 
   // ── 실시간 검증 ──
   const idV: Status = useMemo(() => {
@@ -226,36 +202,6 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => 
       {error && (
         <div className="fixed left-1/2 top-6 z-20 -translate-x-1/2 rounded-xl border border-rose-500/50 bg-rose-950/90 px-4 py-2 text-center text-sm font-black text-rose-200 shadow-lg backdrop-blur">
           {error}
-        </div>
-      )}
-
-      {/* 로그인 전 인트로 영상 — 끝나거나 건너뛰면 서서히 사라지며 로그인 화면 노출 */}
-      {intro && (
-        <div
-          className={
-            "fixed inset-0 z-50 bg-black transition-opacity duration-1000 ease-out " +
-            (introFading ? "pointer-events-none opacity-0" : "opacity-100")
-          }
-        >
-          <video
-            src={INTRO_VIDEO}
-            autoPlay
-            muted
-            playsInline
-            preload="auto"
-            onEnded={endIntro}
-            onError={endIntro}
-            className="h-full w-full object-cover"
-          />
-          {!introFading && (
-            <button
-              type="button"
-              onClick={endIntro}
-              className="absolute bottom-6 right-6 cursor-pointer rounded-full border border-white/25 bg-black/40 px-4 py-2 text-sm font-semibold text-white/90 backdrop-blur transition hover:bg-black/60"
-            >
-              건너뛰기 ›
-            </button>
-          )}
         </div>
       )}
     </main>
