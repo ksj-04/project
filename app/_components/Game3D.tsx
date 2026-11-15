@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Engine3D, type EngineOptions, type GameResult3D, type Hud3D, type ShopItem, type Upgrade3D } from "@/lib/game/engine3d";
-import { addGold } from "@/lib/game/save3d";
+import { addGold, isAdminActive } from "@/lib/game/save3d";
 import { BuffIcon } from "./BuffIcons";
 
 type Phase = "playing" | "levelup" | "paused" | "over";
@@ -78,6 +78,14 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
 
   const toggleLock = () => { const n = !locked; setLocked(n); engineRef.current?.setCameraLocked(n); };
   const changeSens = (v: number) => { setSens(v); engineRef.current?.setSensitivity(v); onSensitivity?.(v); };
+  const isAdmin = isAdminActive(); // 관리자: 보스 즉시 소환 버튼 노출
+  const [summoning, setSummoning] = useState(false);
+  const summonBoss = async () => {
+    if (summoning) return;
+    setSummoning(true);
+    try { await engineRef.current?.spawnBossNow(); } // 보스 GLB 로드 완료까지 대기(절차적 폴백 방지)
+    finally { setSummoning(false); }
+  };
 
   // 일시정지 진입 시 현재 카메라 고정 상태 동기화
   useEffect(() => { if (phase === "paused") setLocked(engineRef.current?.isCameraLocked() ?? false); }, [phase]);
@@ -332,6 +340,18 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
         <div className="pointer-events-none absolute bottom-8 left-1/2 z-10 -translate-x-1/2 rounded-full border border-amber-500/40 bg-[#0b1424]/80 px-4 py-2 text-xs font-bold text-amber-100 backdrop-blur sm:text-sm">
           WASD 이동 · Shift 질주 · Space 점프 · 마우스 시점 · 휠 줌 · ESC 메뉴
         </div>
+      )}
+
+      {/* 관리자 전용 — 보스 즉시 소환 */}
+      {isAdmin && phase === "playing" && (
+        <button
+          onClick={summonBoss}
+          disabled={!!hud?.boss || summoning}
+          aria-label="보스 즉시 소환 (관리자)"
+          className="pointer-events-auto absolute right-3 top-1/2 z-30 -translate-y-1/2 rounded-xl border border-rose-300/60 bg-gradient-to-b from-rose-600/90 to-red-800/90 px-3 py-2.5 text-xs font-black text-white shadow-[0_4px_14px_rgba(0,0,0,0.55),0_0_16px_rgba(244,63,94,0.4)] backdrop-blur transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:grayscale sm:text-sm"
+        >
+          {summoning ? <>로딩<br />중…</> : <>🐲<br />보스<br />소환</>}
+        </button>
       )}
 
       {/* 포탈 안내 */}

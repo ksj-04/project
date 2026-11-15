@@ -169,6 +169,7 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
   const base = `/models/${encodeURIComponent(charId)}`;
   const fbxL = new FBXLoader();
   const gltfL = new GLTFLoader();
+  gltfL.setMeshoptDecoder(MeshoptDecoder); // meshopt 압축 GLB 대비(비압축이면 무해)
 
   const modelSlot = await loadSlot(fbxL, gltfL, base, "model");
   if (!modelSlot) return null; // 모델 없음 → 도형 폴백
@@ -178,12 +179,21 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
     const s = await loadSlot(fbxL, gltfL, base, name);
     return s?.animations?.[0] ?? null;
   };
-  let idleClip = (await slotClip("idle")) ?? modelSlot.animations[0]; // 전용 idle.glb 우선
-  const [runClip, attackSlot, jumpClip, deathClip] = await Promise.all([
-    slotClip("run"), slotClip("attack"), slotClip("jump"), slotClip("death"),
+  // model.glb 에 여러 모션이 내장된 경우(Tripo/Meshy 등 한 파일 다중 클립)엔 이름으로 매핑한다.
+  // 분리 파일(run.glb/attack.glb/…)이 있으면 항상 그쪽을 우선 → 기존 Mixamo 캐릭터와 100% 호환.
+  const emb = modelSlot.animations ?? [];
+  const multi = emb.length > 1;
+  const byName = (re: RegExp) => emb.find((c) => re.test(c.name)) ?? null;
+  const [runFile, attackFile, jumpFile, idleFile, deathClip] = await Promise.all([
+    slotClip("run"), slotClip("attack"), slotClip("jump"), slotClip("idle"), slotClip("death"),
   ]);
-  // 전용 attack.glb가 없으면 모델에 내장된 공격 모션 사용(무기와 일치)
-  const attackClip = attackSlot ?? (idleClip !== modelSlot.animations[0] ? modelSlot.animations[0] : null) ?? null;
+  const runClip = runFile ?? (multi ? (byName(/run/i) ?? byName(/walk|걷기/i)) : null);
+  const jumpClip = jumpFile ?? (multi ? byName(/jump|점프/i) : null);
+  const attackEmb = multi ? byName(/beam|fire|fir|deploy|attack|cast|shoot|spell|slash|punch|smash|slam|staff|cane|strike|combo|공격|발사/i) : null;
+  // 공격: 분리 attack.glb > 내장 공격류 클립 > (전용 idle.glb가 따로 있는 단일내장 모델이면) 내장 1번 클립
+  const attackClip = attackFile ?? attackEmb ?? (idleFile && !multi ? emb[0] : null) ?? null;
+  // 대기: 전용 idle.glb > 내장 idle/wait 클립 > (단일 내장이면) 그 클립
+  let idleClip: THREE.AnimationClip | null = idleFile ?? (multi ? (byName(/idle/i) ?? byName(/wait|대기/i)) : emb[0]) ?? null;
   // 전용 idle이 없으면 공격(또는 걷기) 모션을 복제해 0프레임에 정지 → 무기 자세 유지한 대기 포즈
   let idleFrozen = false;
   if (!idleClip) { const src = attackClip ?? runClip; if (src) { idleClip = src.clone(); idleFrozen = true; } }

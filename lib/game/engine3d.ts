@@ -106,6 +106,18 @@ const ENEMY_YAW: Record<string, number> = {}; // 모든 모델이 +Z 정면 저�
 const STATIC_ATK_DUR = 0.42;       // 정적 모델 절차적 공격(돌진) 모션 길이(초)
 const STATIC_HIT_DUR = 0.18;       // 피격 리코일 길이(초)(def.scale와 곱)
 const BOSS_KINDS = ["spirit", "cleopatra", "yeti", "dragon", "zombieking", "joker", "scorpion", "mummy"];
+// 스테이지(테마)별 최종 보스 — 초원순대로 강해지고 용암(삼두룡)이 최강. themeIndex로 조회.
+interface StageBossDef { kind: string; name: string; hpMul: number; dmgMul: number; scale: number; yOff: number; radius: number }
+const STAGE_BOSS_DEFS: Record<number, StageBossDef> = {
+  0: { kind: "spirit", name: "정령의 신", hpMul: 1.0, dmgMul: 1.0, scale: 2.0, yOff: 0.2, radius: 2.6 },
+  1: { kind: "cleopatra", name: "클레오파트라", hpMul: 1.25, dmgMul: 1.1, scale: 2.0, yOff: 0.1, radius: 2.4 },
+  2: { kind: "yeti", name: "설인 예티", hpMul: 1.5, dmgMul: 1.2, scale: 2.1, yOff: 0.2, radius: 2.8 },
+  3: { kind: "dragon", name: "삼두룡", hpMul: 3.8, dmgMul: 1.9, scale: 4.0, yOff: 0.5, radius: 5.2 },
+  4: { kind: "zombieking", name: "좀비왕", hpMul: 1.75, dmgMul: 1.3, scale: 3.4, yOff: 0.1, radius: 4.3 },
+  5: { kind: "joker", name: "조커", hpMul: 2.1, dmgMul: 1.4, scale: 1.9, yOff: 0.1, radius: 2.4 },
+  6: { kind: "scorpion", name: "전갈", hpMul: 2.4, dmgMul: 1.5, scale: 3.5, yOff: 0.3, radius: 4.8 },
+  7: { kind: "mummy", name: "미라", hpMul: 2.8, dmgMul: 1.6, scale: 2.0, yOff: 0.1, radius: 2.6 },
+};
 // 보스별 10초 쿨다운 스킬 — 사용자가 넣은 Meshy 애니 클립을 시전 모션으로 사용(clip 정규식으로 anims에서 선택).
 // pattern: nova=제자리 폭발 링, radial=사방 충격파, line=플레이어 방향 돌진 충격파 3연. cast=시전시간, hit=시전 후 효과 발동까지.
 interface BossSkill { clip: RegExp; name: string; color: number; pattern: "nova" | "radial" | "line"; dmgMul: number; cast: number; hit: number; slow?: number }
@@ -2171,6 +2183,20 @@ export class Engine3D {
   pressJump() { this.jumpQueued = true; this.sfx.ensure(); }
   setCameraLocked(b: boolean) { this.camLocked = b; }
   isCameraLocked() { return this.camLocked; }
+  // 관리자 전용: 현재 스테이지 보스를 즉시 소환(이미 보스가 있거나 포탈 열림이면 무시).
+  // 보스 GLB는 진입 후 비동기 순차 로드되므로, 로드 전에 눌러도 절차적 폴백이 아니라
+  // 실제 3D 모델로 뜨도록 해당 보스 템플릿을 먼저 보장 로드한 뒤 스폰한다.
+  async spawnBossNow() {
+    if (this.preview || this.boss || this.portal || this.destroyed) return;
+    const def = STAGE_BOSS_DEFS[this.themeIndex] ?? STAGE_BOSS_DEFS[0];
+    if (def && !this.bossTpls[def.kind]) {
+      try { const t = await loadEnemyTemplate(`boss_${def.kind}`, false); if (t && !this.destroyed) this.bossTpls[def.kind] = t; }
+      catch (e) { console.warn(`[enemy-model] boss_${def.kind} 소환 전 로드 실패:`, e); }
+    }
+    if (this.boss || this.portal || this.destroyed) return;
+    this.spawnBoss();
+    this.nextBossTime = this.time + 9999;
+  }
 
   chooseUpgrade(id: string) { if (this.mode !== "levelup") return; this.applyUpgrade(id); this.mode = "playing"; this.lastT = performance.now(); this.tryLevelUp(); if (this.mode === "playing") this.lockPointer(); this.pushHud(); }
   togglePause() {
@@ -2472,7 +2498,11 @@ export class Engine3D {
   }
   // 스테이지 최종보스 정적 모델 로드(있는 것만; 없으면 절차적 buildBoss 폴백)
   private async loadBossTemplates() {
-    for (const kind of BOSS_KINDS) {
+    // 현재 스테이지 보스를 1순위로 로드(조기 소환/자동 스폰 시 절차적 폴백 방지), 이후 나머지.
+    const cur = (STAGE_BOSS_DEFS[this.themeIndex] ?? STAGE_BOSS_DEFS[0]).kind;
+    const order = [cur, ...BOSS_KINDS.filter((k) => k !== cur)];
+    for (const kind of order) {
+      if (this.bossTpls[kind]) continue;
       try { const t = await loadEnemyTemplate(`boss_${kind}`, false); if (!this.destroyed && t) this.bossTpls[kind] = t; }
       catch (e) { console.warn(`[enemy-model] boss_${kind} 로드 오류:`, e); }
     }
@@ -2613,18 +2643,7 @@ export class Engine3D {
   }
   private spawnBoss() {
     const p = this.spawnPos();
-    // 스테이지(테마)별 최종 보스 — 초원순대로 강해지고 용암(삼두룡)이 최강
-    const defs: Record<number, { kind: string; name: string; hpMul: number; dmgMul: number; scale: number; yOff: number; radius: number }> = {
-      0: { kind: "spirit", name: "정령의 신", hpMul: 1.0, dmgMul: 1.0, scale: 2.0, yOff: 0.2, radius: 2.6 },
-      1: { kind: "cleopatra", name: "클레오파트라", hpMul: 1.25, dmgMul: 1.1, scale: 2.0, yOff: 0.1, radius: 2.4 },
-      2: { kind: "yeti", name: "설인 예티", hpMul: 1.5, dmgMul: 1.2, scale: 2.1, yOff: 0.2, radius: 2.8 },
-      3: { kind: "dragon", name: "삼두룡", hpMul: 3.8, dmgMul: 1.9, scale: 2.6, yOff: 0.5, radius: 3.4 },
-      4: { kind: "zombieking", name: "좀비왕", hpMul: 1.75, dmgMul: 1.3, scale: 2.0, yOff: 0.1, radius: 2.6 },
-      5: { kind: "joker", name: "조커", hpMul: 2.1, dmgMul: 1.4, scale: 1.9, yOff: 0.1, radius: 2.4 },
-      6: { kind: "scorpion", name: "전갈", hpMul: 2.4, dmgMul: 1.5, scale: 3.5, yOff: 0.3, radius: 4.8 },
-      7: { kind: "mummy", name: "미라", hpMul: 2.8, dmgMul: 1.6, scale: 2.0, yOff: 0.1, radius: 2.6 },
-    };
-    const def = defs[this.themeIndex] ?? defs[0];
+    const def = STAGE_BOSS_DEFS[this.themeIndex] ?? STAGE_BOSS_DEFS[0];
     // Blender 정적 보스 모델이 있으면 사용(유닛 키 → def.scale×BOSS_MODEL_HEIGHT), 없으면 절차적
     const tpl = this.bossTpls[def.kind];
     let group: THREE.Group, mats: THREE.MeshStandardMaterial[], model: Enemy["model"];
