@@ -9,7 +9,7 @@ import { clone as skeletonClone } from "three/examples/jsm/utils/SkeletonUtils.j
 import { buildCharacterModel } from "./charModel";
 import { Vfx, TEX_FLARE, TEX_RING } from "./vfx";
 import { SkillRuntime, type SkillHost } from "./skills";
-import { TRAIT_BY_ID, traitsFor, palOf, type FxPalette } from "./traits";
+import { TRAIT_BY_ID, traitsFor, skillTraitsFor, legendTraitsFor, palOf, type FxPalette } from "./traits";
 import { loadCharacterModel, loadEnemyTemplate, loadEnvModel, loadTerrainModel, loadInstanceTemplate, loadMergedTemplate, type LoadedCharModel, type EnemyTemplate } from "./modelLoader";
 
 // 툰 외곽선(OutlineEffect)으로 씬을 렌더해 컴포저 버퍼에 쓰는 커스텀 패스.
@@ -137,10 +137,10 @@ const BOSS_SKILLS: Record<string, BossSkill> = {
 const RIFT_SHATTER_COUNT = 8; // 시공간 균열: 이 개수 쌓이면 일제히 파쇄
 const RIFT_ULT_KILLS = 30;   // 차원 붕괴: 처치 누적으로 게이지 충전
 const ONEPUNCH_ULT_KILLS = 30; // 원펀맨 진화 후: 처치 누적으로 궁극기 게이지 충전
-const ONEPUNCH_TRAIT_MAX = 10;      // 원펀맨: 공통(common) 특성 최대 레벨
-const ONEPUNCH_TRAIT_MAX_RARE = 6;  // 원펀맨: 희귀/에픽 특성 최대 레벨(도달 시 전설 전환)
+const ONEPUNCH_TRAIT_MAX = 10;      // 원펀맨: 공용 스탯 특성 최대 레벨
 // 원펀맨 전용 — 레벨이 추적되는 특성(각 10레벨 도달 시 레전드/진화)
-const LEVELABLE_TRAITS = new Set(["damage", "attack_speed", "multishot", "move_speed", "max_hp", "pickup", "knockback", "jump"]);
+const LEVELABLE_TRAITS = new Set(["damage", "attack_speed", "jump"]);
+const REROLLS_PER_GAME = 3;         // 강화 선택 새로고침: 한 게임당 총 횟수(레벨업마다 충전되지 않음)
 
 const THEMES: MapTheme[] = [
   { name: "초원", sky: 0x8fd0ff, fog: 0xcfe9f2, ground: 0xbcd9a0, accent: 0x7cf3a0, prop: "tree", propColor: 0x2f6b36, tAmp: 1.0, tFreq: 1.0,
@@ -172,26 +172,17 @@ const THEMES: MapTheme[] = [
 // 테마별 Blender 생성 지형 GLB 파일명 (public/models/env/terrain/<name>.glb). 없으면 절차적 지형 폴백.
 const TERRAIN_FILES = ["grassland", "desert", "snow", "lava", "swamp", "crystal", "ancient", "wasteland"];
 
-// 레벨업 때 제시되는 능력치 특성 (공용)
+// 레벨업 때 제시되는 공용 스탯 특성 — 일반(common) 등급은 이 3종뿐.
+// 그 외 선택지는 2단 점프(epic)와 캐릭터 전용 스킬 특성(rare/epic, traits.ts)으로만 구성된다.
 const STAT_TRAITS: { id: string; title: string; description: string; icon: string; rarity: Rarity }[] = [
   { id: "damage", title: "공격력 증가", description: "전체 데미지 +12%", icon: "⚔️", rarity: "common" },
   { id: "attack_speed", title: "공격 속도", description: "전체 공격속도 +12%", icon: "⚡", rarity: "common" },
-  { id: "move_speed", title: "이동 속도", description: "이동 속도 +1.2", icon: "👟", rarity: "common" },
-  { id: "max_hp", title: "최대 체력", description: "최대 체력 +25 / 회복", icon: "❤️", rarity: "common" },
   { id: "jump", title: "점프력", description: "점프 +15%", icon: "🦘", rarity: "common" },
-  { id: "pickup", title: "획득 범위", description: "흡수 범위 +2", icon: "🧲", rarity: "rare" },
-  { id: "knockback", title: "강한 타격", description: "넉백 +4", icon: "💥", rarity: "rare" },
-  { id: "multishot", title: "추가 발사체", description: "발사체 개수 +1", icon: "🎯", rarity: "epic" },
 ];
 
-const WEAPON_META: Record<WeaponType, { title: string; icon: string; desc: string; max: number }> = {
-  bolt: { title: "볼트", icon: "🔫", desc: "가장 가까운 적을 정조준", max: 8 },
-  spread: { title: "산탄", icon: "💥", desc: "부채꼴로 흩뿌림", max: 8 },
-  orbit: { title: "회전 오브", icon: "🌀", desc: "주위를 도는 오브", max: 8 },
-  laser: { title: "관통 레이저", icon: "⚡", desc: "적을 꿰뚫는 고속 광선", max: 8 },
-  flame: { title: "화염방사", icon: "🔥", desc: "근거리 화염 난사", max: 8 },
-  melee: { title: "강타", icon: "👊", desc: "주변 적을 후려쳐 날려버림", max: 8 },
-};
+// 모든 스킬이 최대 레벨일 때만 등장하는 대체 전설 카드
+const LEG_TRANSCEND: Upgrade3D = { id: "leg_transcend", title: "초월", description: "전체 데미지 +30% · 최대 체력 +60 / 완전 회복", icon: "👑", rarity: "legendary" };
+
 
 class Sfx {
   private ctx: AudioContext | null = null;
@@ -2824,6 +2815,8 @@ export class Engine3D {
       mulFireRate: (f) => { this.fireRateMult *= f; },
       addRift: (x, z) => { if (this.ability === "rift") this.addRift(x, z); },
       killStacks: () => this.killStacks,
+      invuln: (t) => { this.invuln = Math.max(this.invuln, t); },
+      anim: (kind) => { if (kind === "skill") this.charAnim?.triggerSkill(); else this.charAnim?.triggerAttack(); this.attackSwing = 1; },
     };
   }
   // ===== 캐릭터 고유 능력 =====
@@ -2953,15 +2946,12 @@ export class Engine3D {
   }
 
   // ===== 원펀맨: 특성 레벨 / 진화 / 궁극기 =====
-  // 특성별 최대 레벨 — 공통 10, 희귀/에픽 6 (도달 시 전설로 전환)
-  private traitCap(id: string): number {
-    const d = STAT_TRAITS.find((s) => s.id === id);
-    return d && d.rarity !== "common" ? ONEPUNCH_TRAIT_MAX_RARE : ONEPUNCH_TRAIT_MAX;
-  }
+  // 공용 스탯 특성 최대 레벨(10) — 도달 시 전설 전환/진화
+  private traitCap(): number { return ONEPUNCH_TRAIT_MAX; }
   // 특성 적용 후 레벨 추적 — 최대 레벨 도달 시 레전드 스킬 전환 또는 진화
   private onepunchTrait(id: string) {
     if (!LEVELABLE_TRAITS.has(id)) return;
-    const cap = this.traitCap(id);
+    const cap = this.traitCap();
     const lv = (this.opTraitLevels[id] = (this.opTraitLevels[id] ?? 0) + 1);
     if (lv < cap) return;
     if (id === "jump" || id === "damage") {
@@ -2974,15 +2964,8 @@ export class Engine3D {
   // 특성 최대 레벨 달성 시 해당 특성의 전설 스킬로 전환 (즉시 보너스 + 지속 효과 등록)
   private grantTraitLegend(id: string) {
     const legends: Record<string, { name: string; icon: string; desc: string; apply: () => void }> = {
-      // 공통(10레벨)
+      // 공격 속도 10레벨
       attack_speed: { name: "초속공", icon: "🌀", desc: "공격속도 대폭 상승 + 2.2초마다 전방위 탄막 난사", apply: () => { this.fireRateMult *= 1.6; } },
-      move_speed: { name: "질풍신속", icon: "🌪️", desc: "이동속도 급상승 + 달릴 때 불타는 잔상 장판", apply: () => { this.moveSpeed += 4; } },
-      max_hp: { name: "불멸의 심장", icon: "💗", desc: "최대 체력 +150 / 완전 회복 + 매초 체력 재생", apply: () => { this.maxHp += 150; this.hp = this.maxHp; } },
-      // 희귀(6레벨)
-      pickup: { name: "자력 코어", icon: "🧲", desc: "획득 범위 대폭 증가 + 3초마다 전 재화 자동 흡수", apply: () => { this.pickupRange += 12; } },
-      knockback: { name: "충격파 군주", icon: "💥", desc: "넉백 급증 + 2.6초마다 주변을 휩쓰는 대형 충격파", apply: () => { this.projectileKnockback += 20; this.damageMult *= 1.15; } },
-      // 에픽(6레벨)
-      multishot: { name: "탄막 지옥", icon: "🎆", desc: "발사체 +4 + 1.6초마다 유도 미사일 세례", apply: () => { this.extraProjectiles += 4; } },
     };
     const L = legends[id]; if (!L) return;
     L.apply();
@@ -2999,18 +2982,12 @@ export class Engine3D {
   // 전설 스킬 지속 효과 (각 전설마다 고유 연출)
   private updateOnepunchLegends(dt: number) {
     if (this.opLegends.size === 0) return;
-    const p = this.player.position;
     const tick = (k: string, every: number): boolean => {
       const t = (this.opLegendTimers[k] ?? every) - dt;
       if (t <= 0) { this.opLegendTimers[k] = every; return true; }
       this.opLegendTimers[k] = t; return false;
     };
     if (this.opLegends.has("attack_speed") && tick("attack_speed", 2.2)) this.radialShrapnel(16, 26 * this.damageMult, 0xffd21e);
-    if (this.opLegends.has("move_speed") && this.movingNow && tick("move_speed", 0.12)) this.addPatch(p.x, p.z, 2.6, 1.6, 12 * this.damageMult, 0, 0xff7a2a);
-    if (this.opLegends.has("max_hp") && tick("max_hp", 1.0)) { const b = this.hp; this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.025); if (this.hp > b) this.pushHud(); }
-    if (this.opLegends.has("pickup") && tick("pickup", 3.0)) this.activateMagnet();
-    if (this.opLegends.has("knockback") && tick("knockback", 2.6)) this.playerBlast(p.x, p.z, 8, 34 * this.damageMult, 0xff5a2a);
-    if (this.opLegends.has("multishot") && tick("multishot", 1.6)) { for (let i = 0; i < 3; i++) { const a = Math.random() * Math.PI * 2; this.fireSpecial(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), "home", 28 * this.damageMult, 0xff8a2a, 24, 2.4); } }
   }
   // 진화 — "그가 진화했습니다" + 액티브 궁극기 해금
   private evolveOnepunch() {
@@ -3383,7 +3360,7 @@ export class Engine3D {
     if (this.ability === "assassin" && Math.random() < 0.24) { this.spawnHitText(this.player.position.clone(), "회피!", "#9fe6ff"); this.invuln = 0.25; return; } // 그림자 암살자 회피
     dmg = this.skills.onHurt(dmg); // 철벽(피해 감소·반격)
     this.hp -= dmg; this.invuln = 0.3;
-    if (this.hp <= 0) { const rw = this.skills.tryRewind(); if (rw > 0) { this.hp = this.maxHp * rw; this.invuln = 2; this.announce("되감기", "#b9a8ff"); } }
+    if (this.hp <= 0) { const rw = this.skills.tryRewind(); if (rw > 0) { this.hp = this.maxHp * rw; this.invuln = 2; this.announce(this.skills.reviveLabel, this.skills.reviveLabel === "되감기" ? "#b9a8ff" : "#ff4a6a"); } }
     this.spawnBurst(new THREE.Vector3(this.player.position.x, this.player.position.y + 1, this.player.position.z), 0xff4444, 6, 4); this.sfx.blip(140, 0.12, "sawtooth", 0.05);
     this.pushHud();
   }
@@ -3497,21 +3474,16 @@ export class Engine3D {
       for (const e of this.enemies) { if (e.isBoss) continue; e.maxHp *= 2; e.hp *= 2; e.damage *= 2; }
       this.spawnRing(this.player.position.clone().setY(this.terrainHeight(this.player.position.x, this.player.position.z) + 0.1), 0xff3030, 14);
     }
-    this.rerollsLeft = 3; this.lastRollKind = kind === "gold" ? "legendary" : "normal";
+    this.lastRollKind = kind === "gold" ? "legendary" : "normal";
     this.cb.onLevelUp(kind === "gold" ? this.rollLegendary(3) : this.rollChoices(3));
     this.pushHud();
   }
+  // 골드 상자: 캐릭터 전용 전설 스킬(traits.ts legendary, 최대 Lv3). 전부 최대 레벨이면 '초월'로 채운다.
   private rollLegendary(n: number): Upgrade3D[] {
-    const pool: Upgrade3D[] = [
-      { id: "leg_damage", title: "광폭화", description: "전체 데미지 +40%", icon: "💢", rarity: "legendary" },
-      { id: "leg_haste", title: "초속공", description: "공격속도 +30%", icon: "🌀", rarity: "legendary" },
-      { id: "leg_multi", title: "다중포화", description: "발사체 개수 +2", icon: "🎆", rarity: "legendary" },
-      { id: "leg_hp", title: "불멸의 심장", description: "최대 체력 +80 / 완전 회복", icon: "💗", rarity: "legendary" },
-      { id: "leg_speed", title: "질풍신속", description: "이동 속도 +2.5", icon: "🌪️", rarity: "legendary" },
-      { id: "leg_jump", title: "비상", description: "추가 점프 +1", icon: "🪽", rarity: "legendary" },
-      { id: "leg_power", title: "파괴의 일격", description: "데미지 +20% · 넉백 +10", icon: "☄️", rarity: "legendary" },
-    ];
+    const pool: Upgrade3D[] = [];
+    for (const t of legendTraitsFor(this.ability)) { const lv = this.skills.L(t.id); if (lv >= t.max) continue; pool.push({ id: t.id, title: lv > 0 ? `${t.title} Lv.${lv + 1}` : t.title, description: t.desc, icon: "✦", rarity: "legendary" }); }
     for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    if (pool.length === 0) pool.push({ ...LEG_TRANSCEND }); // 전설 스킬을 모두 완성한 경우(또는 전설 스킬이 없는 캐릭터)
     return pool.slice(0, n);
   }
 
@@ -3622,10 +3594,10 @@ export class Engine3D {
 
   // ----- 레벨업 (희귀도 특성) -----
   private gainXp(amount: number) { this.xp += amount; this.tryLevelUp(); }
-  private tryLevelUp() { if (this.mode !== "playing") return; if (this.xp < this.xpToNext) return; this.xp -= this.xpToNext; this.level++; this.xpToNext = Math.floor(this.xpToNext * 1.35); this.mode = "levelup"; this.unlockPointer(); this.sfx.blip(520, 0.12, "triangle", 0.06); this.rerollsLeft = 3; this.lastRollKind = "normal"; this.cb.onLevelUp(this.rollChoices(3)); this.pushHud(); }
+  private tryLevelUp() { if (this.mode !== "playing") return; if (this.xp < this.xpToNext) return; this.xp -= this.xpToNext; this.level++; this.xpToNext = Math.floor(this.xpToNext * 1.35); this.mode = "levelup"; this.unlockPointer(); this.sfx.blip(520, 0.12, "triangle", 0.06); this.lastRollKind = "normal"; this.cb.onLevelUp(this.rollChoices(3)); this.pushHud(); }
 
-  // ----- 강화 선택 새로고침(리롤) — 레벨업/상자 선택지를 다시 뽑는다 -----
-  private rerollsLeft = 3;
+  // ----- 강화 선택 새로고침(리롤) — 레벨업/상자 선택지를 다시 뽑는다. 한 게임당 총 REROLLS_PER_GAME 회(충전 없음) -----
+  private rerollsLeft = REROLLS_PER_GAME;
   private lastRollKind: "normal" | "legendary" = "normal";
   getRerollsLeft() { return this.rerollsLeft; }
   rerollUpgrades() {
@@ -3634,18 +3606,14 @@ export class Engine3D {
     this.sfx.blip(440, 0.1, "triangle", 0.05);
     this.cb.onLevelUp(this.lastRollKind === "legendary" ? this.rollLegendary(3) : this.rollChoices(3));
   }
+  // 일반 선택지 = 공용 스탯 3종(common) + 2단 점프(epic) + 캐릭터 전용 스킬 특성(rare/epic)
   private rollChoices(n: number): Upgrade3D[] {
     const pool: Upgrade3D[] = [];
-    for (const type of ["bolt", "spread", "orbit", "laser", "flame", "melee"] as WeaponType[]) {
-      const owned = this.weapons.find((w) => w.type === type); const meta = WEAPON_META[type];
-      if (!owned) pool.push({ id: `weapon_new_${type}`, title: `${meta.title} 획득`, description: meta.desc, icon: meta.icon, rarity: "epic" });
-      else if (owned.level < meta.max) pool.push({ id: `weapon_up_${type}`, title: `${meta.title} Lv.${owned.level + 1}`, description: "무기 강화", icon: meta.icon, rarity: "rare" });
-    }
     const op = this.ability === "onepunch";
     for (const s of STAT_TRAITS) {
       if (op) {
         const lv = this.opTraitLevels[s.id] ?? 0;
-        if (lv >= this.traitCap(s.id)) continue;                      // 최대 레벨(전설 전환) 도달 시 제외
+        if (lv >= this.traitCap()) continue;                          // 최대 레벨(전설 전환) 도달 시 제외
         if (this.opEvolved && (s.id === "jump" || s.id === "damage")) continue; // 진화 후 점프·힘 제외
         const label = s.id === "damage" ? "힘(공격력)" : s.title;
         pool.push({ id: s.id, title: `${label} Lv.${lv + 1}`, description: s.description, icon: s.icon, rarity: s.rarity });
@@ -3654,38 +3622,26 @@ export class Engine3D {
       }
     }
     if (this.maxJumps < 3) pool.push({ id: "double_jump", title: this.maxJumps === 1 ? "2단 점프" : "3단 점프", description: "공중에서 한 번 더 점프", icon: "🪽", rarity: "epic" });
-    // 캐릭터 전용 특성 — 매 선택지에 최소 1장(55% 확률로 2장) 보장
+    // 캐릭터 전용 스킬 특성 — 매 선택지에 최소 1장(50% 2장, 15% 3장) 보장
     const traitPool: Upgrade3D[] = [];
-    for (const t of traitsFor(this.ability)) { const lv = this.skills.L(t.id); if (lv >= t.max) continue; traitPool.push({ id: t.id, title: lv > 0 ? `${t.title} Lv.${lv + 1}` : t.title, description: t.desc, icon: "✦", rarity: t.rarity }); }
-    if (pool.length === 0 && traitPool.length === 0) pool.push({ id: "leg_hp", title: "불멸의 심장", description: "최대 체력 +80 / 완전 회복", icon: "💗", rarity: "legendary" });
+    for (const t of skillTraitsFor(this.ability)) { const lv = this.skills.L(t.id); if (lv >= t.max) continue; traitPool.push({ id: t.id, title: lv > 0 ? `${t.title} Lv.${lv + 1}` : t.title, description: t.desc, icon: "✦", rarity: t.rarity }); }
+    if (pool.length === 0 && traitPool.length === 0) pool.push({ ...LEG_TRANSCEND });
     const shuffle = <T,>(a: T[]) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
     shuffle(pool); shuffle(traitPool);
-    const want = Math.min(traitPool.length, n, Math.random() < 0.55 ? 2 : 1);
+    const roll = Math.random();
+    const want = Math.min(traitPool.length, n, roll < 0.15 ? 3 : roll < 0.65 ? 2 : 1);
     const picks = [...traitPool.slice(0, want), ...pool.slice(0, n - want)];
     if (picks.length < n) picks.push(...traitPool.slice(want, want + n - picks.length));
     return shuffle(picks);
   }
   private applyUpgrade(id: string) {
     if (TRAIT_BY_ID[id]) { this.skills.add(id); this.sfx.blip(980, 0.14, "triangle", 0.05); return; } // 캐릭터 전용 특성
-    if (id.startsWith("weapon_new_")) { const t = id.slice(11) as WeaponType; if (!this.weapons.find((w) => w.type === t)) this.weapons.push({ type: t, level: 1, timer: 0 }); return; }
-    if (id.startsWith("weapon_up_")) { const t = id.slice(10) as WeaponType; const w = this.weapons.find((x) => x.type === t); if (w) w.level++; return; }
     switch (id) {
       case "damage": this.damageMult *= 1.12; break;
       case "attack_speed": this.fireRateMult *= 1.12; break;
-      case "multishot": this.extraProjectiles += 1; break;
-      case "move_speed": this.moveSpeed += 1.2; break;
-      case "max_hp": this.maxHp += 25; this.hp = Math.min(this.maxHp, this.hp + 25); break;
-      case "pickup": this.pickupRange += 2; break;
-      case "knockback": this.projectileKnockback += 4; break;
       case "jump": this.jumpForce *= 1.15; break;
       case "double_jump": this.maxJumps += 1; break;
-      case "leg_damage": this.damageMult *= 1.4; break;
-      case "leg_haste": this.fireRateMult *= 1.3; break;
-      case "leg_multi": this.extraProjectiles += 2; break;
-      case "leg_hp": this.maxHp += 80; this.hp = this.maxHp; break;
-      case "leg_speed": this.moveSpeed += 2.5; break;
-      case "leg_jump": this.maxJumps += 1; break;
-      case "leg_power": this.damageMult *= 1.2; this.projectileKnockback += 10; break;
+      case "leg_transcend": this.damageMult *= 1.3; this.maxHp += 60; this.hp = this.maxHp; break;
     }
     if (this.ability === "onepunch") this.onepunchTrait(id); // 원펀맨: 특성 레벨 추적/진화
   }

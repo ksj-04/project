@@ -27,6 +27,10 @@ export interface SkillHost {
   mulFireRate(f: number): void;
   addRift(x: number, z: number): void;
   killStacks(): number;
+  /** 플레이어 무적 시간 부여(초) */
+  invuln(t: number): void;
+  /** 캐릭터 모델 모션 재생 — skill 은 전용 시전 모션(없으면 공격 모션) */
+  anim(kind: "attack" | "skill"): void;
 }
 
 type ShotKind = "orb" | "lance" | "wave" | "rocket" | "bat" | "phoenix" | "arrow" | "gale";
@@ -42,6 +46,8 @@ interface Fall { t: number; dur: number; sx: number; sy: number; sz: number; tx:
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const TAU = Math.PI * 2;
+const GOLD = 0xffd98a; // 전설 스킬 공용 금빛
+type Col3 = [number, number, number];
 
 export class SkillRuntime {
   lv: Record<string, number> = {};
@@ -55,32 +61,53 @@ export class SkillRuntime {
   private hands: { pivot: THREE.Group; fx: ReturnType<Vfx["add"]>; len: number; ang: number; spd: number }[] = [];
   private touch = new Map<number, number>();
   private inEcho = false; private chain = 0; private burnT = 0; private dronePhase = 0;
+  private ship: { grp: THREE.Group; fx: ReturnType<Vfx["add"]>; ang: number } | null = null; // 건쉽(so_l_gunship)
+  /** 치명상 부활 시 화면에 띄울 문구(되감기 / 불사의 진조) */
+  reviveLabel = "되감기";
 
   constructor(private h: SkillHost, private ability: string) { this.P = palOf(ability); }
 
   L(id: string): number { return this.lv[id] ?? 0; }
+  /** 전설 스킬 레벨 배율: Lv1 ×1 · Lv2 ×1.5 · Lv3 ×2 */
+  private ls(n: number): number { return 1 + 0.5 * (n - 1); }
+  /** 보유 특성으로부터 엔진이 읽는 수치(mods)를 다시 계산 */
+  private recalc() {
+    const m = this.mods, L = (id: string) => this.L(id);
+    const ae = L("kn_l_aegis");
+    m.dmgTaken = (1 - 0.08 * L("kn_bulwark")) * (ae ? 0.75 - 0.05 * ae : 1);
+    m.pierce = L("so_ap") + (L("so_l_minigun") ? 3 : 0); m.bulletDmg = 1 + 0.06 * L("so_ap");
+    const de = L("ar_l_deadeye");
+    m.ricochet = L("ar_ricochet") + (de ? 3 : 0); m.arrowDmg = (1 + 0.05 * L("ar_ricochet")) * (1 + 0.25 * de);
+    m.crit = 0.07 * L("ar_eagle") + (de ? 0.3 + 0.1 * de : 0);
+    m.meleeRange = 0.5 * L("op_wave");
+    const rl = L("ri_l_lord");
+    m.riftCount = L("ri_fast") + (rl ? 2 : 0); m.riftKills = 4 * L("ri_collapse") + (rl ? 8 : 0);
+    m.shatterMul = (1 + 0.2 * L("ri_shatter")) * (rl ? 2 + rl : 1); m.shatterR = 0.3 * L("ri_shatter") + (rl ? 2 + rl : 0);
+  }
   /** 특성 1레벨 획득. 즉시 반영되는 수치(mods)를 갱신한다 */
   add(id: string) {
-    if (!TRAIT_BY_ID[id]) return;
+    const def = TRAIT_BY_ID[id]; if (!def) return;
     const n = (this.lv[id] = this.L(id) + 1);
-    const m = this.mods;
+    this.recalc();
     switch (id) {
-      case "kn_bulwark": m.dmgTaken = 1 - 0.08 * n; break;
-      case "so_ap": m.pierce = n; m.bulletDmg = 1 + 0.06 * n; break;
-      case "ar_ricochet": m.ricochet = n; m.arrowDmg = 1 + 0.05 * n; break;
-      case "ar_eagle": m.crit = 0.07 * n; break;
       case "me_overclock": this.h.mulFireRate(1.08); break;
-      case "op_wave": m.meleeRange = 0.5 * n; break;
-      case "ri_fast": m.riftCount = n; break;
-      case "ri_collapse": m.riftKills = 4 * n; break;
-      case "ri_shatter": m.shatterMul = 1 + 0.2 * n; m.shatterR = 0.3 * n; break;
-      case "me_drone": this.buildDrones(); break;
+      case "so_l_minigun": this.h.mulFireRate(n === 1 ? 1.6 : 1.15); break;
+      case "me_drone": case "me_l_legion": this.buildDrones(); break;
       case "ch_hands": this.buildHands(); break;
+      case "so_l_gunship": this.buildShip(); break;
     }
     // 획득 연출
-    const p = this.h.player.position, gy = this.h.ground(p.x, p.z);
-    this.h.vfx.circle(p.x, gy, p.z, 3.2, this.P.c, { hot: this.P.hot, life: 0.9, spin: 2.4 });
-    this.h.vfx.motes(p.x, gy, p.z, 2.2, 18, this.P.hot, 5);
+    const p = this.h.player.position, gy = this.h.ground(p.x, p.z), v = this.h.vfx;
+    v.circle(p.x, gy, p.z, 3.2, this.P.c, { hot: this.P.hot, life: 0.9, spin: 2.4 });
+    v.motes(p.x, gy, p.z, 2.2, 18, this.P.hot, 5);
+    if (def.rarity === "legendary") { // 전설: 금빛 기둥 + 이중 마법진 + 충격파
+      v.pillar(p.x, gy, p.z, 2.4, 44, GOLD, { hot: 0xffffff, life: 1.1, int: 3 });
+      v.circle(p.x, gy, p.z, 7.5, GOLD, { hot: 0xffffff, life: 1.6, spin: -3, int: 2.6 });
+      v.circle(p.x, gy, p.z, 4.6, this.P.c, { hot: 0xffffff, life: 1.6, spin: 5, int: 2.2 });
+      v.shockwave(p.x, gy, p.z, 22, GOLD, { hot: 0xffffff, life: 0.8, int: 2.6 });
+      v.motes(p.x, gy, p.z, 6, 46, GOLD, 8, 0.24); v.flash(p.x, p.y + 2, p.z, GOLD, 90, 28, 0.6);
+      this.h.shake(0.5); this.h.sfx(660, 0.4, "triangle", 0.07); this.h.sfx(990, 0.5, "sine", 0.05); this.h.sfx(110, 0.5, "sawtooth", 0.05);
+    }
   }
 
   // ----- 유틸 -----
@@ -305,6 +332,44 @@ export class SkillRuntime {
   }
   private pal3(): [number, number, number] { return [this.P.c, this.P.hot, this.P.deep]; }
 
+  // ----- 전설 스킬 공용 연출 -----
+  /** 초대형 직선 광선: 3겹 리본 + 궤적을 따라 터지는 충격파/빛기둥 + 직선 피해 */
+  private megaBeam(dx: number, dz: number, len: number, w: number, dmg: number, col: Col3, o: { knock?: number; fn?: (e: SkEnemy) => void; pillars?: boolean } = {}) {
+    const v = this.h.vfx, q = this.h.player.position; const qx = q.x, qz = q.z, y0 = q.y + 1.3;
+    const ex = qx + dx * len, ez = qz + dz * len;
+    const a = new THREE.Vector3(qx + dx * 1.2, y0, qz + dz * 1.2), b = new THREE.Vector3(ex, this.gy(ex, ez) + 1.3, ez);
+    v.ribbon([a, b], w * 1.3, col[0], { hot: 0xffffff, life: 0.5, int: 3, rep: 5, taper: false });
+    v.ribbon([a, b], w * 0.4, 0xffffff, { life: 0.34, int: 4, rep: 3 });
+    v.ribbon([a.clone().setY(y0 + 0.9), b.clone().setY(b.y + 2.6)], w * 0.55, col[2], { hot: col[0], life: 0.55, int: 2, rep: 6 });
+    const steps = Math.ceil(len / 5);
+    for (let i = 0; i < steps; i++) this.after(i * 0.03, () => {
+      const x = qx + dx * (3 + i * 5), z = qz + dz * (3 + i * 5), g = this.gy(x, z);
+      v.shockwave(x, g, z, w * 0.7 + i * 0.3, col[0], { life: 0.45, int: 2.4 }); v.burst(x, g + 0.6, z, col[0], 8, 10, col[1]);
+      v.decal(x, g, z, w * 0.45, col[2], 0xffffff, 2); v.smoke(x, g, z, 2, 1.6, 0x8a7a66, 3, 1.5);
+      if (o.pillars) v.pillar(x, g, z, w * 0.22, 15, col[0], { hot: 0xffffff, life: 0.5, int: 2.6 });
+    });
+    v.flash(qx + dx * 3, y0 + 1, qz + dz * 3, 0xffffff, 120, 30, 0.5);
+    this.line(qx, qz, dx, dz, len, w, dmg, o.knock ?? 26, o.fn);
+    this.h.shake(1); this.h.sfx(60, 0.6, "sawtooth", 0.09); this.h.sfx(900, 0.2, "square", 0.05);
+  }
+  /** 특이점: 범위 내 적을 끌어당기며 지속 피해 → 종료 시 내파 */
+  private singularity(x: number, z: number, r: number, life: number, pull: number, tickDmg: number, endR: number, endDmg: number, core: number) {
+    const v = this.h.vfx, P = this.P, y = this.gy(x, z), cy = y + 1.2 + core;
+    const m = v.fresMesh(v.geo.sphere, 0x08010f, P.c, 1, 2.4); m.mesh.position.set(x, cy, z);
+    v.add(m.mesh, life, (k) => { m.mesh.scale.setScalar((core + Math.sin(v.time * 14) * core * 0.1) * Math.min(1, k * 8) * (k > 0.92 ? (1 - k) / 0.08 : 1)); }, [m.entry]);
+    v.circle(x, y, z, r * 0.62, P.c, { hot: P.hot, life: life + 0.1, spin: 4.5, int: 1.8 });
+    this.zone(x, z, r, life, 0.4, {
+      upd: (zn, ddt) => {
+        const cnt = Math.round(4 + r * 0.25);
+        for (let i = 0; i < cnt; i++) { const a = rnd(0, TAU), q = rnd(0.35, 1) * zn.r; v.emit(zn.x + Math.cos(a) * q, cy + rnd(-1.5, 2.5), zn.z + Math.sin(a) * q, -Math.cos(a) * q * 2 - Math.sin(a) * 6, 0, -Math.sin(a) * q * 2 + Math.cos(a) * 6, { life: 0.45, size: 0.15, size1: 0.03, color: P.hot, color1: P.c, hdr: 2.4, stretch: 0.2 }); }
+        v.glow(zn.x, cy, zn.z, core * 4.6, P.c, 1.5); v.emit(zn.x, cy, zn.z, 0, 0, 0, { tex: TEX_RING, life: 0.08, size: core * 2.8, color: P.hot, hdr: 2, rot: v.time * 5 });
+        for (const e of this.h.enemies()) { if (e.isBoss) continue; const dx = zn.x - e.obj.position.x, dz = zn.z - e.obj.position.z, l = Math.hypot(dx, dz); if (l > zn.r || l < 0.8) continue; const st = Math.min(l - 0.6, pull * ddt); e.obj.position.x += dx / l * st; e.obj.position.z += dz / l * st; }
+      },
+      tick: (zn) => this.area(zn.x, zn.z, zn.r * 0.6, tickDmg, 0, undefined, true),
+      end: (zn) => { this.boom(zn.x, zn.z, endR, endDmg, [P.c, 0xffffff, P.deep], { smoke: false, shake: Math.min(1, 0.3 + endR * 0.04) }); v.shockwave(zn.x, y, zn.z, endR * 1.7, 0xffffff, { life: 0.6 }); },
+    });
+  }
+
   // ========================= 수습 기사 =========================
   private upKnight(dt: number, px: number, py: number, pz: number, gy: number) {
     const v = this.h.vfx, P = this.P;
@@ -368,6 +433,54 @@ export class SkillRuntime {
         this.h.sfx(880, 0.3, "triangle", 0.05);
       }
     }
+    // ----- 전설 -----
+    n = this.L("kn_l_aegis"); // 불멸의 성채: 무적 성채 → 종료 시 성광 대폭발
+    if (n && this.tick("kn_l_aegis", 11 - n, dt)) {
+      const dur = 2.5 + 0.5 * n, s = this.ls(n); this.h.invuln(dur);
+      v.pillar(px, gy, pz, 2.6, 18, GOLD, { hot: 0xffffff, life: 0.7, int: 2.8 }); v.shockwave(px, gy, pz, 9, GOLD, { hot: 0xffffff, life: 0.5, int: 2.4 });
+      this.h.sfx(520, 0.3, "triangle", 0.06); this.h.sfx(780, 0.4, "sine", 0.04);
+      this.zone(px, pz, 5.5, dur, 0.3, {
+        upd: (zn) => {
+          const q = this.h.player.position; zn.x = q.x; zn.z = q.z;
+          v.emit(q.x, this.gy(q.x, q.z) + 0.15, q.z, 0, 0, 0, { tex: TEX_RING, life: 0.08, size: 11, color: GOLD, hdr: 1.8, rot: v.time * 2 });
+          v.glow(q.x, q.y + 1.3, q.z, 6.5, GOLD, 0.9);
+          for (let i = 0; i < 3; i++) { const a = rnd(0, TAU), b = rnd(0, 1.45); v.emit(q.x + Math.cos(a) * Math.cos(b) * 2.6, q.y + 0.2 + Math.sin(b) * 2.9, q.z + Math.sin(a) * Math.cos(b) * 2.6, 0, 1.2, 0, { tex: TEX_FLARE, life: 0.35, size: 0.36, size1: 0.04, color: 0xffffff, color1: GOLD, hdr: 2.6 }); }
+        },
+        tick: (zn) => this.area(zn.x, zn.z, zn.r, this.dm(45 * s), 10, undefined, true),
+        end: (zn) => {
+          const y = this.gy(zn.x, zn.z);
+          this.boom(zn.x, zn.z, 13, this.dm(520 * s), [GOLD, 0xffffff, P.c], { shake: 0.85, knock: 24, fn: (e) => { if (!e.isBoss) e.stun = Math.max(e.stun, 1.5); } });
+          v.pillar(zn.x, y, zn.z, 4.5, 36, GOLD, { hot: 0xffffff, life: 0.9, int: 3 }); v.shockwave(zn.x, y, zn.z, 24, 0xffffff, { life: 0.7, int: 2.2 });
+        },
+      });
+    }
+    n = this.L("kn_l_excalibur"); // 성검 엑스칼리버: 초거대 빛의 검기
+    if (n && this.tick("kn_l_excalibur", 7.5 - n, dt)) {
+      const t = this.aim(50); if (!t.e) this.retry("kn_l_excalibur");
+      else {
+        const s = this.ls(n);
+        v.pillar(px, gy, pz, 1.7, 40, GOLD, { hot: 0xffffff, life: 0.6, int: 3.2 }); v.circle(px, gy, pz, 5.5, GOLD, { hot: 0xffffff, life: 0.6, spin: 7, int: 2.4 });
+        v.motes(px, gy, pz, 4, 24, GOLD, 9, 0.2); this.h.anim("skill"); this.h.sfx(1200, 0.4, "sine", 0.05);
+        this.after(0.45, () => {
+          const q = this.h.player.position; const a2 = this.aim(50);
+          v.slash(q.x, q.y + 1.2, q.z, Math.atan2(a2.dx, a2.dz), { radius: 6, arc: 2.4, color: GOLD, hot: 0xffffff, life: 0.3, tilt: Math.PI / 2, int: 3.2 });
+          this.megaBeam(a2.dx, a2.dz, 50, 9, this.dm(720 * s), [GOLD, 0xffffff, P.c], { pillars: true, fn: (e) => { if (!e.isBoss) e.stun = Math.max(e.stun, 1.2); } });
+        });
+      }
+    }
+    n = this.L("kn_l_crusade"); // 천상의 심판단: 성검이 끊임없이 낙하
+    if (n && this.tick("kn_l_crusade", 0.62 - 0.1 * n, dt)) {
+      const t = this.randoms(34, 1)[0];
+      if (t) {
+        const tx = t.obj.position.x + rnd(-1, 1), tz = t.obj.position.z + rnd(-1, 1), s = this.ls(n);
+        v.circle(tx, this.gy(tx, tz), tz, 3.6, GOLD, { hot: 0xffffff, life: 0.42, spin: 6, int: 1.8 });
+        this.fall(tx, tz, 0.34, [rnd(-4, 4), 42, rnd(-4, 4)], 0.75, [GOLD, 0xffffff, P.c], () => {
+          const y = this.gy(tx, tz);
+          this.boom(tx, tz, 4.4, this.dm(135 * s), [GOLD, 0xffffff, P.c], { shake: 0.1, smoke: false });
+          v.pillar(tx, y, tz, 0.9, 20, GOLD, { hot: 0xffffff, life: 0.45, int: 3 }); v.spike(tx, y, tz, 4.2, 0.5, 0xfff0c0, 0xffffff, { life: 0.7 });
+        }, 0, false);
+      }
+    }
   }
 
   // ========================= 군인 =========================
@@ -416,6 +529,57 @@ export class SkillRuntime {
         this.h.sfx(60, 0.6, "sawtooth", 0.05); this.h.sfx(1200, 0.5, "sine", 0.02);
       }
     }
+    // ----- 전설 -----
+    n = this.L("so_l_nuke"); // 전술 핵 타격
+    if (n && this.tick("so_l_nuke", 15 - 1.5 * n, dt)) {
+      const c = this.cluster(46); if (!c) this.retry("so_l_nuke");
+      else {
+        const s = this.ls(n), y = this.gy(c.x, c.z), R = 16;
+        v.circle(c.x, y, c.z, R, 0xff2a1a, { hot: 0xffe0a0, life: 1.7, spin: 2.5, int: 2 }); v.circle(c.x, y, c.z, R * 0.45, 0xffd24a, { life: 1.7, spin: -5, int: 1.8 });
+        this.h.sfx(880, 0.5, "square", 0.04); this.after(0.5, () => this.h.sfx(880, 0.5, "square", 0.04));
+        this.after(0.4, () => this.fall(c.x, c.z, 1.25, [-22, 64, -12], 1.7, [0xffe9a0, 0xffffff, 0xff4a0a], () => {
+          this.boom(c.x, c.z, R, this.dm(1600 * s), [0xffb23a, 0xffffff, 0xd43a0a], { shake: 1.1, knock: 30, fn: (e) => { e.burn = 5; e.burnDps = this.dm(40 * s); } });
+          v.flash(c.x, y + 6, c.z, 0xffffff, 200, 60, 0.9);
+          v.pillar(c.x, y, c.z, 5.5, 34, 0xff8a2a, { hot: 0xffffff, life: 1.5, int: 3 }); v.pillar(c.x, y, c.z, 2.6, 44, 0xffe9a0, { hot: 0xffffff, life: 1.1, int: 3.4 });
+          for (let k = 0; k < 4; k++) this.after(k * 0.14, () => { v.fireball(c.x, y + 5 + k * 6, c.z, 6 + k * 2.4, 0xff7a22, 0xffe9a0, 0.9, 0.4); v.shockwave(c.x, y, c.z, R * (1.1 + k * 0.5), k % 2 ? 0xffffff : 0xffb23a, { life: 0.9, int: 2.2 }); });
+          for (let k = 0; k < 14; k++) { const a = rnd(0, TAU), d = rnd(2, R * 0.9); v.smoke(c.x + Math.cos(a) * d, y, c.z + Math.sin(a) * d, 2, 2.6, 0x2a2420, 4, 1.5); }
+          this.h.patch(c.x, c.z, R * 0.62, 6, this.dm(32 * s), 0, 0xff6a2a);
+          this.h.sfx(40, 1.4, "sawtooth", 0.1); this.h.sfx(70, 0.9, "square", 0.06);
+        }, 0, true));
+      }
+    }
+    n = this.L("so_l_gunship"); // 건쉽 화력 지원: 선회하며 기관포 + 105mm
+    if (n && this.ship) {
+      const sh = this.ship, s = this.ls(n); sh.ang += dt * 0.55;
+      const sx = px + Math.cos(sh.ang) * 17, sz = pz + Math.sin(sh.ang) * 17, sy = py + 16;
+      sh.grp.position.set(sx, sy, sz); sh.grp.rotation.y = -sh.ang; sh.grp.rotation.z = 0.32;
+      if (this.tick("so_gs_blink", 0.5, dt)) v.emit(sx, sy - 0.4, sz, 0, 0, 0, { tex: TEX_FLARE, life: 0.2, size: 1.4, color: 0xff3a2a, hdr: 2.6 });
+      if (this.tick("so_gs_gun", 0.1, dt)) {
+        const t = this.randoms(28, 1)[0];
+        if (t) {
+          const q = t.obj.position, to = new THREE.Vector3(q.x + rnd(-0.6, 0.6), q.y + 0.8, q.z + rnd(-0.6, 0.6));
+          v.ribbon([new THREE.Vector3(sx, sy - 0.5, sz), to], 0.22, 0xffd24a, { hot: 0xffffff, life: 0.09, int: 3.4 });
+          v.hit(to.x, to.y, to.z, 0xffb23a, 0.9, 0xffffff); v.glow(sx, sy - 0.5, sz, 1.6, 0xffd24a, 2.4);
+          this.h.hit(t, this.dm(34 * s), 0, 0, true);
+        }
+      }
+      if (this.tick("so_gs_shell", 1.7 - 0.2 * n, dt)) {
+        const c = this.cluster(30);
+        if (c) { v.muzzle(sx, sy - 0.6, sz, 0, 0, 0xff9a2a, 2.4); this.h.sfx(90, 0.3, "sawtooth", 0.05); this.fall(c.x, c.z, 0.5, [0, 0, 0], 0.6, [0xffcf4d, 0xffffff, 0xff7a2a], () => this.boom(c.x, c.z, 6.5, this.dm(330 * s), col, { shake: 0.3 }), 0, false, [sx, sy - 0.6, sz]); }
+      }
+    }
+  }
+  private buildShip() {
+    const v = this.h.vfx; if (this.ship) v.kill(this.ship.fx);
+    const grp = new THREE.Group(); const mats: ReturnType<Vfx["fresMesh"]>["entry"][] = [];
+    const part = (geo: THREE.BufferGeometry, sx: number, sy: number, sz: number, x: number, y: number, z: number, col = 0x2c3440) => { const m = v.fresMesh(geo, col, 0xffb23a, 0.95, 1.2); m.mesh.scale.set(sx, sy, sz); m.mesh.position.set(x, y, z); grp.add(m.mesh); mats.push(m.entry); };
+    part(v.geo.box, 0.9, 0.8, 5.2, 0, 0, 0);            // 동체
+    part(v.geo.box, 7.4, 0.14, 1.1, 0, 0.45, 0.5);      // 주익
+    part(v.geo.box, 2.6, 0.12, 0.7, 0, 0.5, -2.5);      // 수평 꼬리날개
+    part(v.geo.box, 0.12, 1.2, 0.8, 0, 0.9, -2.5);      // 수직 꼬리날개
+    part(v.geo.sphere, 0.42, 0.42, 0.42, 0, 0, 2.7, 0x55504a); // 기수
+    part(v.geo.box, 0.2, 0.2, 1.4, -0.6, -0.3, 0.6, 0x15181c); // 포신
+    this.ship = { grp, fx: v.add(grp, 1e9, undefined, mats), ang: this.ship?.ang ?? rnd(0, TAU) };
   }
 
   // ========================= 견습 궁수 =========================
@@ -445,6 +609,36 @@ export class SkillRuntime {
           },
         }));
         this.h.sfx(900, 0.2, "triangle", 0.04);
+      }
+    }
+    // ----- 전설 -----
+    n = this.L("ar_l_storm"); // 천궁의 폭풍: 사방 유도 화살 16발
+    if (n && this.tick("ar_l_storm", 1.7 - 0.25 * n, dt)) {
+      if (!this.near(40)) this.retry("ar_l_storm");
+      else {
+        const d = this.dm(58 * this.ls(n)) * this.mods.arrowDmg, off = rnd(0, TAU);
+        for (let i = 0; i < 16; i++) { const a = off + (i / 16) * TAU; this.shoot("arrow", px, pz, Math.sin(a), Math.cos(a), { speed: 30, life: 1.7, r: 0.65, dmg: d, pierce: 1, knock: 5, home: 5.5, h: 1.3, color: GOLD, hot: 0xffffff }); }
+        v.shockwave(px, this.gy(px, pz), pz, 5, GOLD, { hot: 0xffffff, life: 0.35, int: 2 }); v.burst(px, py + 1.2, pz, P.c, 14, 9, 0xffffff);
+        this.h.anim("attack"); this.h.sfx(1100, 0.1, "triangle", 0.04);
+      }
+    }
+    n = this.L("ar_l_dragon"); // 용살의 화살: 전장 관통 + 스친 적 폭발
+    if (n && this.tick("ar_l_dragon", 8 - n, dt)) {
+      const t = this.aim(50); if (!t.e) this.retry("ar_l_dragon");
+      else {
+        const s = this.ls(n), bc: Col3 = [GOLD, 0xffffff, P.deep]; let booms = 0;
+        v.circle(px, this.gy(px, pz), pz, 5, GOLD, { hot: 0xffffff, life: 0.7, spin: 6, int: 2.4 }); v.flash(px, py + 2, pz, GOLD, 80, 24, 0.5);
+        this.h.anim("skill");
+        this.shoot("gale", px, pz, t.dx, t.dz, { speed: 46, life: 1.25, r: 3.8, dmg: this.dm(680 * s), pierce: 999, knock: 22, h: 1.6, color: GOLD, hot: 0xffffff,
+          onHit: (e, sh) => { if (booms++ < 14) { const q = e.obj.position; v.explosion(q.x, this.gy(q.x, q.z), q.z, 3.6, GOLD, 0xffffff, { deep: P.deep, smoke: false }); this.area(q.x, q.z, 3.6, sh.dmg * 0.25, 8, undefined, true); } },
+          onEnd: (sh) => { this.boom(sh.x, sh.z, 9, this.dm(380 * s), bc, { shake: 0.6 }); v.pillar(sh.x, this.gy(sh.x, sh.z), sh.z, 3, 26, GOLD, { hot: 0xffffff, life: 0.8, int: 3 }); } });
+        // 용의 형상: 화살을 감싸는 이중 나선 불꽃
+        this.zone(px, pz, 1, 1.25, 99, { data: { x: px, z: pz }, upd: (zn, ddt) => {
+          const D = zn.data!; D.x += t.dx * 46 * ddt; D.z += t.dz * 46 * ddt; const y = this.gy(D.x, D.z) + 1.6;
+          for (let k = 0; k < 2; k++) { const a = v.time * 24 + k * Math.PI; v.flame(D.x - t.dz * Math.cos(a) * 2.6, y + Math.sin(a) * 2.6, D.z + t.dx * Math.cos(a) * 2.6, -t.dx * 8, 0, -t.dz * 8, 1.6, 0xffffff, GOLD, 0.45); }
+          v.glow(D.x + t.dx * 2, y, D.z + t.dz * 2, 6, GOLD, 2.2); v.streak(D.x, y, D.z, t.dx, 0, t.dz, 9, 1.3, GOLD, 0.3, 0xffffff);
+        } });
+        this.h.shake(0.5); this.h.sfx(300, 0.5, "sawtooth", 0.07); this.h.sfx(1400, 0.3, "triangle", 0.05);
       }
     }
   }
@@ -506,6 +700,47 @@ export class SkillRuntime {
           this.iceBurst(c.x, y + 1, c.z, 36, 16); this.h.patch(c.x, c.z, r * 0.7, 3, this.dm(6), 1, 0x8fd4ff);
         }, 0, false));
         this.h.sfx(1600, 0.4, "sine", 0.04);
+      }
+    }
+    // ----- 전설 -----
+    n = this.L("fr_l_iceage"); // 빙하기: 전장 전체 빙결
+    if (n && this.tick("fr_l_iceage", 13 - 1.5 * n, dt)) {
+      const arr = this.h.enemies(); if (arr.length === 0) this.retry("fr_l_iceage");
+      else {
+        const d = this.dm(330 * this.ls(n)); let shown = 0;
+        v.shockwave(px, gy, pz, 60, 0xffffff, { hot: P.c, life: 1.1, int: 2.6 }); v.shockwave(px, gy, pz, 34, P.c, { hot: 0xffffff, life: 0.8, int: 2.4 });
+        v.circle(px, gy, pz, 16, P.c, { hot: 0xffffff, life: 1.8, spin: -1.2, int: 2.4 }); v.flash(px, py + 3, pz, 0xcfefff, 160, 60, 0.7);
+        this.iceBurst(px, py + 1, pz, 60, 22); this.h.anim("skill");
+        for (let i = arr.length - 1; i >= 0; i--) {
+          const e = arr[i]; if (!e) continue; const q = e.obj.position;
+          e.slow = Math.max(e.slow, 7); e.stun = Math.max(e.stun, e.isBoss ? 1.5 + 0.5 * n : 4);
+          if (shown++ < 40) v.spike(q.x, this.gy(q.x, q.z), q.z, 2.6 + e.radius * 1.4, 0.7 + e.radius * 0.5, P.c, 0xffffff, { life: 3.6, body: 0.5 });
+          this.h.hit(e, d, 0, 0, shown > 16);
+        }
+        this.h.shake(0.8); this.h.sfx(1800, 0.6, "sine", 0.06); this.h.sfx(120, 0.6, "triangle", 0.07);
+      }
+    }
+    n = this.L("fr_l_domain"); // 절대 영역: 영구 동토 오라
+    if (n) {
+      const r = 9 + n, s = this.ls(n);
+      for (let i = 0; i < 5; i++) { const a = rnd(0, TAU); v.emit(px + Math.cos(a) * r, gy + rnd(0.1, 2.4), pz + Math.sin(a) * r, -Math.sin(a) * 5, rnd(0.5, 2), Math.cos(a) * 5, { tex: Math.random() < 0.3 ? TEX_FLARE : TEX_GLOW, life: rnd(0.5, 0.9), size: rnd(0.14, 0.3), size1: 0.02, color: 0xffffff, color1: P.c, hdr: 2.2, drag: 0.6 }); }
+      v.emit(px, gy + 0.12, pz, 0, 0, 0, { tex: TEX_RING, life: 0.08, size: r * 2, color: P.c, hdr: 1.1, rot: -v.time });
+      if (this.tick("fr_dom_t", 0.4, dt)) this.area(px, pz, r, this.dm(46 * s), 0, (e) => { e.slow = Math.max(e.slow, 2); }, true);
+      if (this.tick("fr_dom_f", 2.6, dt)) {
+        v.shockwave(px, gy, pz, r, 0xffffff, { hot: P.c, life: 0.5, int: 2 });
+        for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU + rnd(0, 0.4), x = px + Math.cos(a) * r * 0.85, z = pz + Math.sin(a) * r * 0.85; v.spike(x, this.gy(x, z), z, rnd(2, 3.4), rnd(0.4, 0.7), P.deep, P.hot, { life: 1.2, tiltX: -Math.sin(a) * 0.4, tiltZ: Math.cos(a) * 0.4 }); }
+        this.area(px, pz, r, this.dm(90 * s), 0, (e) => { if (!e.isBoss) e.stun = Math.max(e.stun, 1.3); });
+        this.h.sfx(1500, 0.12, "triangle", 0.035);
+      }
+    }
+    n = this.L("fr_l_lances"); // 천 개의 얼음창: 사방 관통 난사
+    if (n && this.tick("fr_l_lances", 2.3 - 0.35 * n, dt)) {
+      if (!this.near(38)) this.retry("fr_l_lances");
+      else {
+        const d = this.dm(98 * this.ls(n)), off = rnd(0, TAU);
+        for (let i = 0; i < 12; i++) { const a = off + (i / 12) * TAU; this.shoot("lance", px + Math.sin(a) * 1.2, pz + Math.cos(a) * 1.2, Math.sin(a), Math.cos(a), { speed: 34, life: 1.3, r: 1.1, dmg: d, pierce: 999, knock: 6, size: 0.55, onHit: (e) => { e.slow = Math.max(e.slow, 3); if (!e.isBoss) e.stun = Math.max(e.stun, 0.6); } }); }
+        v.shockwave(px, gy, pz, 6, P.c, { hot: 0xffffff, life: 0.4, int: 2.2 }); this.iceBurst(px, py + 1.2, pz, 16, 10);
+        this.h.sfx(1300, 0.12, "triangle", 0.04);
       }
     }
   }
@@ -593,12 +828,51 @@ export class SkillRuntime {
         this.h.sfx(660, 0.5, "sawtooth", 0.05); this.h.shake(0.2);
       }
     }
+    // ----- 전설 -----
+    n = this.L("py_l_sun"); // 태양 강림
+    if (n && this.tick("py_l_sun", 16 - 2 * n, dt)) {
+      const c = this.cluster(40); if (!c) this.retry("py_l_sun");
+      else {
+        const s = this.ls(n), y = this.gy(c.x, c.z), R = 15;
+        v.circle(c.x, y, c.z, R, P.c, { hot: P.hot, life: 2.5, spin: 1.6, int: 2.2 }); v.circle(c.x, y, c.z, R * 0.5, 0xffe9a0, { hot: 0xffffff, life: 2.5, spin: -4, int: 2 });
+        const sun = v.fresMesh(v.geo.sphere, 0xffb23a, 0xffffff, 0.35, 3.4);
+        v.add(sun.mesh, 2.3, (k) => {
+          const q = Math.min(1, k / 0.92); const sy = y + 44 - 38 * q * q; sun.mesh.position.set(c.x, sy, c.z); sun.mesh.scale.setScalar(2 + 4.5 * q); sun.mesh.rotation.y += 0.03;
+          v.glow(c.x, sy, c.z, 26 + 16 * q, 0xff8a22, 1.5); v.glow(c.x, sy, c.z, 12 + 8 * q, 0xffffff, 2.4);
+          for (let i = 0; i < 3; i++) { const a = rnd(0, TAU), rr = 3 + 5 * q; v.flame(c.x + Math.cos(a) * rr, sy + rnd(-rr, rr) * 0.6, c.z + Math.sin(a) * rr, Math.cos(a) * 4, rnd(1, 5), Math.sin(a) * 4, 2.6, 0xffe9a0, 0xd4220a, 0.5); }
+        }, [sun.entry]);
+        this.h.anim("skill"); this.h.sfx(90, 2, "sawtooth", 0.05);
+        this.after(2.1, () => {
+          this.boom(c.x, c.z, R, this.dm(1450 * s), [P.c, 0xffffff, P.deep], { shake: 1.1, knock: 26, fn: (e) => { e.burn = 6; e.burnDps = this.dm(45 * s); } });
+          v.flash(c.x, y + 5, c.z, 0xfff0c0, 220, 60, 0.9); v.pillar(c.x, y, c.z, 6, 40, P.c, { hot: 0xffffff, life: 1.2, int: 3.2 });
+          for (let k = 0; k < 3; k++) this.after(k * 0.12, () => v.shockwave(c.x, y, c.z, R * (1.2 + k * 0.6), k === 1 ? 0xffffff : P.c, { hot: P.hot, life: 0.9, int: 2.6 }));
+          for (let k = 0; k < 18; k++) { const a = rnd(0, TAU), d = rnd(1, R); v.flame(c.x + Math.cos(a) * d, y + rnd(0, 2), c.z + Math.sin(a) * d, 0, rnd(6, 16), 0, 2.4, P.hot, P.deep, 0.8); }
+          this.h.patch(c.x, c.z, R * 0.65, 6, this.dm(36 * s), 0, 0xff6a2a); this.h.sfx(45, 1.2, "sawtooth", 0.1);
+        });
+      }
+    }
+    n = this.L("py_l_hell"); // 지옥불 화신: 영구 화염 오라 (처치 폭발은 onKill)
+    if (n) {
+      const r = 7 + n, s = this.ls(n);
+      for (let i = 0; i < 6; i++) { const a = rnd(0, TAU), q = i < 4 ? r : rnd(0.5, r); const x = px + Math.cos(a) * q, z = pz + Math.sin(a) * q; v.flame(x, this.gy(x, z) + rnd(0, 0.6), z, -Math.sin(a) * 3, rnd(3, 8), Math.cos(a) * 3, rnd(1, 1.9), i % 2 ? 0xffe9a0 : 0xffc850, 0xd4220a, rnd(0.35, 0.6)); }
+      v.glow(px, py + 1.2, pz, 5, P.c, 1.1);
+      if (this.tick("py_hell_t", 0.35, dt)) this.area(px, pz, r, this.dm(42 * s), 0, (e) => { e.burn = 3; e.burnDps = Math.max(e.burnDps ?? 0, this.dm(20 * s)); }, true);
+      if (this.tick("py_hell_w", 1.8, dt)) v.shockwave(px, gy, pz, r, P.c, { hot: P.hot, life: 0.6, int: 1.6 });
+    }
+    n = this.L("py_l_apoc"); // 종말의 유성우: 끊임없는 유성
+    if (n && this.tick("py_l_apoc", 0.42 - 0.07 * n, dt)) {
+      const t = this.randoms(40, 1)[0]; const a0 = rnd(0, TAU), r0 = rnd(4, 26);
+      const x = t ? t.obj.position.x + rnd(-1.5, 1.5) : px + Math.cos(a0) * r0, z = t ? t.obj.position.z + rnd(-1.5, 1.5) : pz + Math.sin(a0) * r0, s = this.ls(n);
+      v.circle(x, this.gy(x, z), z, 5.5, P.c, { hot: P.hot, life: 0.5, spin: 3, int: 1.4 });
+      this.fall(x, z, 0.44, [rnd(9, 15), 40, rnd(-7, 7)], 1.1, col, () => { this.boom(x, z, 5.8, this.dm(125 * s), col, { shake: 0.12 }); this.h.patch(x, z, 3.4, 1.8, this.dm(14 * s), 0, 0xff6a2a); });
+    }
   }
 
   // ========================= 기계공학자 =========================
   private buildDrones() {
     const v = this.h.vfx; for (const d of this.drones) v.kill(d.fx); this.drones = [];
-    const cnt = 1 + Math.floor(this.L("me_drone") / 2);
+    const base = this.L("me_drone");
+    const cnt = (base ? 1 + Math.floor(base / 2) : 0) + (this.L("me_l_legion") ? 8 : 0); // 드론 군단: +8기
     for (let i = 0; i < cnt; i++) {
       const grp = new THREE.Group();
       const a = v.fresMesh(v.geo.crystal, 0x3a4a5e, this.P.c, 0.95, 1.4); a.mesh.scale.set(0.42, 0.24, 0.42); grp.add(a.mesh);
@@ -634,20 +908,22 @@ export class SkillRuntime {
         this.h.sfx(1800, 0.06, "square", 0.03); this.h.sfx(240, 0.1, "sawtooth", 0.03);
       }
     }
-    n = this.L("me_drone");
-    if (n) {
-      this.dronePhase += dt * 1.5;
+    n = this.L("me_drone"); const LGN = this.L("me_l_legion");
+    if (n || LGN) {
+      this.dronePhase += dt * (LGN ? 2.2 : 1.5);
+      const many = this.drones.length > 4, dDmg = this.dm(10 + 4 * n + (LGN ? 40 * this.ls(LGN) : 0)), dCd = LGN ? 0.28 : 0.8;
       this.drones.forEach((d, i) => {
-        const a = this.dronePhase + (i / this.drones.length) * TAU; const x = px + Math.cos(a) * 3.3, z = pz + Math.sin(a) * 3.3, y = py + 3.1 + Math.sin(this.dronePhase * 2 + i) * 0.2;
+        const orb = many && i % 2 ? 5.4 : 3.3;
+        const a = (many && i % 2 ? -1 : 1) * this.dronePhase + (i / this.drones.length) * TAU; const x = px + Math.cos(a) * orb, z = pz + Math.sin(a) * orb, y = py + 3.1 + Math.sin(this.dronePhase * 2 + i) * 0.2;
         d.grp.position.set(x, y, z); d.grp.rotation.y += dt * 4; v.glow(x, y - 0.2, z, 0.9, P.c, 1.6);
         d.cd -= dt;
         if (d.cd <= 0) {
           const t = this.nearest(x, z, 17);
           if (!t) d.cd = 0.25;
           else {
-            d.cd = 0.8; const to = new THREE.Vector3(t.obj.position.x, t.obj.position.y + 1, t.obj.position.z);
+            d.cd = dCd; const to = new THREE.Vector3(t.obj.position.x, t.obj.position.y + 1, t.obj.position.z);
             v.ribbon([new THREE.Vector3(x, y - 0.2, z), to], 0.34, P.c, { hot: 0xffffff, life: 0.14, int: 3.2 }); v.hit(to.x, to.y, to.z, P.c, 0.8);
-            this.h.hit(t, this.dm(10 + 4 * n), 0, 0, true);
+            this.h.hit(t, dDmg, 0, 0, true);
           }
         }
       });
@@ -686,6 +962,45 @@ export class SkillRuntime {
           end: (zn) => this.boom(zn.x, zn.z, 4.5, this.dm(30 + 12 * L), [P.c, 0xffffff, P.deep]),
         }));
         this.h.sfx(2000, 0.5, "sine", 0.03); this.h.sfx(90, 1.2, "sawtooth", 0.035);
+      }
+    }
+    // ----- 전설 -----
+    n = this.L("me_l_sat"); // 섬멸 위성포: 추적하는 초대형 광선
+    if (n && this.tick("me_l_sat", 10 - n, dt)) {
+      const c = this.cluster(44); if (!c) this.retry("me_l_sat");
+      else {
+        const s = this.ls(n), d = this.dm(115 * s);
+        v.circle(c.x, this.gy(c.x, c.z), c.z, 8, P.c, { hot: 0xffffff, life: 3, spin: 7, int: 2.4 }); v.circle(c.x, this.gy(c.x, c.z), c.z, 4, 0xffffff, { life: 3, spin: -10, int: 2 });
+        this.h.sfx(2400, 0.6, "sine", 0.04);
+        this.after(0.4, () => this.zone(c.x, c.z, 7.5, 2.5, 0.2, {
+          data: { acc: 0 },
+          upd: (zn, ddt) => {
+            const t = this.nearest(zn.x, zn.z, 22); if (t) { const dx = t.obj.position.x - zn.x, dz = t.obj.position.z - zn.z, l = Math.hypot(dx, dz) || 1; const st = Math.min(l, 9 * ddt); zn.x += dx / l * st; zn.z += dz / l * st; }
+            const y = this.gy(zn.x, zn.z); const D = zn.data!; D.acc += ddt;
+            if (D.acc > 0.07) { D.acc = 0; v.pillar(zn.x, y, zn.z, 3.2, 80, P.c, { hot: 0xffffff, life: 0.22, int: 3.6 }); v.pillar(zn.x, y, zn.z, 6.4, 80, P.deep, { hot: P.c, life: 0.26, int: 1.2 }); v.shockwave(zn.x, y, zn.z, 9, P.c, { life: 0.3, int: 1.4 }); }
+            v.glow(zn.x, y + 0.5, zn.z, 16, P.c, 2); v.glow(zn.x, y + 0.5, zn.z, 8, 0xffffff, 3);
+            for (let i = 0; i < 6; i++) { const a = rnd(0, TAU), sp = rnd(8, 20); v.emit(zn.x, y + 0.3, zn.z, Math.cos(a) * sp, rnd(3, 14), Math.sin(a) * sp, { life: rnd(0.25, 0.5), size: 0.14, size1: 0.02, color: 0xffffff, color1: P.c, hdr: 2.8, drag: 2, grav: 12, stretch: 0.4 }); }
+            v.flash(zn.x, y + 2, zn.z, P.c, 60, 24, 0.15);
+          },
+          tick: (zn) => { this.area(zn.x, zn.z, zn.r, d, 3); v.decal(zn.x, this.gy(zn.x, zn.z), zn.z, 4.5, P.deep, 0xffffff, 2); this.h.shake(0.12); },
+          end: (zn) => this.boom(zn.x, zn.z, 11, this.dm(520 * s), [P.c, 0xffffff, P.deep], { shake: 0.8 }),
+        }));
+        this.h.sfx(70, 2.6, "sawtooth", 0.05);
+      }
+    }
+    n = this.L("me_l_storm"); // 초전도 폭풍: 연쇄 번개 + 낙뢰
+    if (n && this.tick("me_l_storm", 0.95 - 0.12 * n, dt)) {
+      let t = this.near(24);
+      if (t) {
+        const d = this.dm(96 * this.ls(n)); const seen = new Set<number>(); let from = new THREE.Vector3(px, py + 1.6, pz);
+        for (let j = 0; j < 14 && t; j++) {
+          seen.add(t.id); const cur: SkEnemy = t; const to = new THREE.Vector3(cur.obj.position.x, cur.obj.position.y + 1.1, cur.obj.position.z);
+          v.lightning(from, to, P.c, { width: 0.55, jag: 0.8, branches: j === 0 ? 3 : 1 });
+          if (j % 4 === 0) { v.lightning(new THREE.Vector3(to.x + rnd(-3, 3), to.y + 32, to.z + rnd(-3, 3)), to, 0xffffff, { width: 0.8, jag: 1.4, branches: 2 }); v.flash(to.x, to.y + 1, to.z, P.c, 40, 14, 0.12); }
+          if (!cur.isBoss) cur.stun = Math.max(cur.stun, 0.45);
+          this.h.hit(cur, d, 0, 0, j > 5); from = to; t = this.nearest(to.x, to.z, 11, seen);
+        }
+        this.h.sfx(1900, 0.07, "square", 0.03); this.h.sfx(200, 0.12, "sawtooth", 0.03);
       }
     }
   }
@@ -748,6 +1063,37 @@ export class SkillRuntime {
         this.h.sfx(260, 0.3, "sine", 0.04);
       }
     }
+    // ----- 전설 -----
+    n = this.L("ch_l_world"); // 정지된 세계: 보스 포함 전체 5초 정지 (피해 2배는 modifyDamage)
+    if (n && this.tick("ch_l_world", 12 - n, dt)) {
+      const arr = this.h.enemies(); if (arr.length === 0) this.retry("ch_l_world");
+      else {
+        v.circle(px, gy, pz, 30, P.c, { hot: 0xffffff, life: 5, spin: -0.3, int: 1.8 }); v.circle(px, gy, pz, 18, GOLD, { hot: 0xffffff, life: 5, spin: 0.6, int: 1.6 }); v.circle(px, gy, pz, 8, P.c, { hot: 0xffffff, life: 5, spin: -1.4, int: 2 });
+        v.shockwave(px, gy, pz, 70, 0xffffff, { hot: P.c, life: 1.2, int: 2.4 }); v.motes(px, gy, pz, 22, 80, P.hot, 1.2, 0.22); v.flash(px, py + 3, pz, P.c, 150, 60, 0.8);
+        let shown = 0;
+        for (const e of arr) {
+          e.stun = Math.max(e.stun, e.isBoss ? 2.5 + 0.5 * n : 5);
+          if (shown++ < 30) { const q = e.obj.position; v.emit(q.x, q.y + 1.2, q.z, 0, 0, 0, { tex: TEX_RING, life: 0.6, size: 0.6, size1: 4.2, color: GOLD, color1: P.c, hdr: 2.2 }); }
+        }
+        this.h.anim("skill"); this.h.shake(0.5); this.h.sfx(90, 0.8, "sine", 0.08); this.h.sfx(1700, 0.7, "sine", 0.03); this.h.sfx(2200, 0.05, "square", 0.04);
+      }
+    }
+    n = this.L("ch_l_erase"); // 존재 말소: 주변 적 삭제 + 보스 최대 체력 비례 피해
+    if (n && this.tick("ch_l_erase", 9.5 - n, dt)) {
+      const R = 14 + 2 * n; const inR = this.h.enemies().filter((e) => { const dx = e.obj.position.x - px, dz = e.obj.position.z - pz; return dx * dx + dz * dz <= R * R; });
+      if (inR.length === 0) this.retry("ch_l_erase");
+      else {
+        v.circle(px, gy, pz, R, P.c, { hot: 0xffffff, life: 1.1, spin: -9, int: 2.6 }); v.shockwave(px, gy, pz, R, 0xffffff, { hot: P.c, life: 0.5, int: 2.6 });
+        this.h.anim("skill"); let left = 30 + 10 * n, shown = 0;
+        for (const e of inR) {
+          const q = e.obj.position;
+          if (shown++ < 34) { v.pillar(q.x, this.gy(q.x, q.z), q.z, 0.5 + e.radius * 0.5, 16, P.c, { hot: 0xffffff, life: 0.4, int: 3.2 }); v.emit(q.x, q.y + 1, q.z, 0, 0, 0, { tex: TEX_RING, life: 0.32, size: 5, size1: 0.2, color: 0xffffff, color1: P.c, hdr: 2.6 }); }
+          if (e.isBoss) this.h.hit(e, e.maxHp * (0.05 + 0.025 * n), 0, 0, true);
+          else if (left-- > 0) this.h.hit(e, e.maxHp * 20 + 99999, 0, 0, true);
+        }
+        this.h.shake(0.6); this.h.sfx(2600, 0.25, "sine", 0.05); this.h.sfx(60, 0.5, "sawtooth", 0.07);
+      }
+    }
   }
 
   // ========================= 원펀맨 =========================
@@ -771,7 +1117,7 @@ export class SkillRuntime {
     if (n && this.tick("op_serious", 12 - n, dt)) {
       if (!this.near(40)) this.retry("op_serious");
       else {
-        const L = n;
+        const L = n; this.h.anim("skill");
         v.circle(px, gy, pz, 4.5, P.c, { hot: 0xffffff, life: 0.7, spin: 7, int: 2.4 });
         this.zone(px, pz, 5, 0.5, 99, { upd: (zn) => { const q = this.h.player.position; for (let i = 0; i < 5; i++) { const a = rnd(0, TAU), r = rnd(3, 6); v.emit(q.x + Math.cos(a) * r, q.y + rnd(0, 3), q.z + Math.sin(a) * r, -Math.cos(a) * r * 3, 0, -Math.sin(a) * r * 3, { life: 0.3, size: 0.16, size1: 0.03, color: 0xffffff, color1: P.c, hdr: 2.6, stretch: 0.25 }); } void zn; } });
         this.after(0.5, () => {
@@ -783,6 +1129,105 @@ export class SkillRuntime {
           v.flash(q.x + t.dx * 3, y0 + 1, q.z + t.dz * 3, 0xffffff, 120, 30, 0.5);
           this.line(q.x, q.z, t.dx, t.dz, len, w, this.dm(200 + 80 * L), 30);
           this.h.shake(1); this.h.sfx(60, 0.6, "sawtooth", 0.09); this.h.sfx(900, 0.2, "square", 0.05);
+        });
+      }
+    }
+    n = this.L("op_after"); // 잔상 난무: 적들 사이를 순간 이동하듯 오가며 타격
+    if (n && this.tick("op_after", 3.3 - 0.3 * n, dt)) {
+      const ts = this.randoms(17, 4 + n); if (ts.length === 0) this.retry("op_after");
+      else {
+        const d = this.dm(36 + 13 * n); let lx = px, lz = pz;
+        ts.forEach((t, i) => this.after(i * 0.08, () => {
+          const q = t.obj.position, x = q.x, z = q.z, y = this.gy(x, z) + 1.2; const dx = x - lx, dz = z - lz, l = Math.hypot(dx, dz) || 1;
+          v.streak(x, y, z, dx / l, 0, dz / l, Math.min(l, 14), 0.7, P.c, 0.2, 0xffffff); v.glow(lx, y, lz, 2.4, P.hot, 1.4); // 잔상
+          v.emit(x, y, z, 0, 0, 0, { tex: TEX_RING, life: 0.22, size: 0.6, size1: 5, color: 0xffffff, color1: P.c, hdr: 2.6 }); v.hit(x, y, z, P.c, 2, 0xffffff);
+          this.area(x, z, 2.8, d, 15); this.h.shake(0.06); this.h.sfx(180 + Math.random() * 90, 0.05, "square", 0.04);
+          lx = x; lz = z;
+        }));
+        this.h.anim("attack");
+      }
+    }
+    n = this.L("op_upper"); // 회오리 어퍼컷: 흡인 회오리 → 하늘로 날림
+    if (n && this.tick("op_upper", 7 - 0.6 * n, dt)) {
+      const c = this.cluster(18); if (!c) this.retry("op_upper");
+      else {
+        const r = 5.5 + 0.5 * n, y = this.gy(c.x, c.z), d = this.dm(18 + 8 * n), L = n;
+        v.slash(px, py + 1.2, pz, this.h.angle(), { radius: 3.4, arc: 2.6, color: P.c, hot: 0xffffff, life: 0.3, tilt: Math.PI / 2.4, int: 3 }); this.h.anim("skill");
+        v.circle(c.x, y, c.z, r, P.c, { hot: 0xffffff, life: 2.3, spin: 8, int: 1.8 });
+        this.zone(c.x, c.z, r, 2.2, 0.3, {
+          upd: (zn, ddt) => {
+            for (let i = 0; i < 6; i++) { const hgt = rnd(0, 11), a = v.time * 9 + hgt * 0.9 + i * 1.05, rr = 0.8 + hgt * 0.34; v.emit(zn.x + Math.cos(a) * rr, y + hgt, zn.z + Math.sin(a) * rr, -Math.sin(a) * 12, 5, Math.cos(a) * 12, { life: 0.3, size: 0.3, size1: 0.05, color: 0xffffff, color1: P.c, hdr: 2, stretch: 0.3, alpha: 0.8 }); }
+            if (Math.random() < 0.5) v.smoke(zn.x + rnd(-1, 1), y, zn.z + rnd(-1, 1), 1, 1.4, 0xc9bda6, 6, 0.6);
+            for (const e of this.h.enemies()) { if (e.isBoss) continue; const dx = zn.x - e.obj.position.x, dz = zn.z - e.obj.position.z, l = Math.hypot(dx, dz); if (l > zn.r * 1.5 || l < 0.6) continue; const st = Math.min(l - 0.5, 10 * ddt); e.obj.position.x += dx / l * st; e.obj.position.z += dz / l * st; }
+          },
+          tick: (zn) => this.area(zn.x, zn.z, zn.r, d, 0, undefined, true),
+          end: (zn) => { this.boom(zn.x, zn.z, r + 1.5, this.dm(90 + 35 * L), [P.c, 0xffffff, P.deep], { knock: 26, shake: 0.5, fn: (e) => { if (!e.isBoss) e.stun = Math.max(e.stun, 1); } }); v.pillar(zn.x, y, zn.z, 2.4, 26, 0xffffff, { hot: P.c, life: 0.6, int: 2.6 }); },
+        });
+        this.h.sfx(240, 0.9, "sawtooth", 0.04);
+      }
+    }
+    // ----- 전설 -----
+    n = this.L("op_l_one"); // 원 펀치: 보스 최대 체력 비례 — 하늘이 갈라지는 일격
+    if (n && this.tick("op_l_one", 12 - 2 * n, dt)) {
+      let tg: SkEnemy | null = null, best = -1;
+      for (const e of this.h.enemies()) { const dx = e.obj.position.x - px, dz = e.obj.position.z - pz, d2 = dx * dx + dz * dz; if (d2 > 18 * 18) continue; const sc = (e.isBoss ? 1e9 : 0) + e.maxHp; if (sc > best) { best = sc; tg = e; } }
+      if (!tg) this.retry("op_l_one");
+      else {
+        const pct = [0.25, 0.35, 0.5][n - 1] ?? 0.5, s = this.ls(n), target: SkEnemy = tg;
+        this.h.anim("skill"); this.h.invuln(1.1);
+        v.circle(px, gy, pz, 6, P.c, { hot: 0xffffff, life: 0.75, spin: 9, int: 2.8 }); v.circle(px, gy, pz, 3, 0xffffff, { life: 0.75, spin: -14, int: 2.4 });
+        this.zone(px, pz, 6, 0.55, 99, { upd: () => { const q = this.h.player.position; for (let i = 0; i < 8; i++) { const a = rnd(0, TAU), r = rnd(4, 9); v.emit(q.x + Math.cos(a) * r, q.y + rnd(0, 4), q.z + Math.sin(a) * r, -Math.cos(a) * r * 3, 0, -Math.sin(a) * r * 3, { life: 0.3, size: 0.2, size1: 0.03, color: 0xffffff, color1: P.c, hdr: 2.8, stretch: 0.3 }); } v.glow(q.x, q.y + 1.4, q.z, 5, 0xffffff, 2); } });
+        this.h.sfx(1500, 0.5, "sine", 0.05);
+        this.after(0.55, () => {
+          const q = this.h.player.position; let dx = target.obj.position.x - q.x, dz = target.obj.position.z - q.z; const l = Math.hypot(dx, dz);
+          if (target.hp <= 0 || l < 0.01) { dx = Math.sin(this.h.angle()); dz = Math.cos(this.h.angle()); } else { dx /= l; dz /= l; }
+          const len = 64, w = 14, col: Col3 = [P.c, 0xffffff, P.deep];
+          // 보스: 최대 체력 비례 피해(선 판정 안의 모든 보스)
+          for (const e of [...this.h.enemies()]) { if (!e.isBoss) continue; const ex = e.obj.position.x - q.x, ez = e.obj.position.z - q.z, tt = ex * dx + ez * dz; if (tt < -e.radius || tt > len + e.radius) continue; const ox = ex - dx * tt, oz = ez - dz * tt; if (ox * ox + oz * oz > (w * 0.5 + e.radius) ** 2) continue; this.h.hit(e, e.maxHp * pct, 0, 0, true); }
+          this.megaBeam(dx, dz, len, w, this.dm(900 * s), col, { knock: 40, pillars: true });
+          // 주먹의 풍압으로 갈라지는 하늘 + 원뿔 충격파
+          const ix = q.x + dx * 3, iz = q.z + dz * 3, iy = q.y + 1.4;
+          for (let k = 0; k < 4; k++) v.emit(ix + dx * k * 4, iy, iz + dz * k * 4, dx * 30, 0, dz * 30, { tex: TEX_RING, life: 0.5, size: 2 + k * 2, size1: 18 + k * 8, color: 0xffffff, color1: P.c, hdr: 2.6, alpha: 0.9 });
+          v.pillar(q.x + dx * 20, this.gy(q.x + dx * 20, q.z + dz * 20), q.z + dz * 20, 7, 70, 0xffffff, { hot: P.c, life: 0.9, int: 2.2 });
+          v.shockwave(q.x, this.gy(q.x, q.z), q.z, 46, 0xffffff, { hot: P.c, life: 0.9, int: 2.8 }); v.flash(ix, iy + 2, iz, 0xffffff, 260, 70, 0.8);
+          this.h.sfx(35, 1.2, "sawtooth", 0.11); this.h.sfx(1200, 0.25, "square", 0.06);
+        });
+      }
+    }
+    n = this.L("op_l_flurry"); // 진심 연속 펀치: 전방 초고속 주먹 세례
+    if (n && this.tick("op_l_flurry", 6.2 - 0.8 * n, dt)) {
+      if (!this.near(22)) this.retry("op_l_flurry");
+      else {
+        const d = this.dm(165 * this.ls(n));
+        this.zone(px, pz, 22, 1.5, 0.06, {
+          upd: (zn) => { const q = this.h.player.position; zn.x = q.x; zn.z = q.z; },
+          tick: (zn) => {
+            const t = this.aim(22); const a = Math.atan2(t.dx, t.dz) + rnd(-0.55, 0.55), dist = rnd(2.5, 20);
+            const x = zn.x + Math.sin(a) * dist, z = zn.z + Math.cos(a) * dist, y = this.gy(x, z) + rnd(0.8, 2.4);
+            v.emit(x, y, z, 0, 0, 0, { tex: TEX_RING, life: 0.22, size: 0.8, size1: 7, color: 0xffffff, color1: P.c, hdr: 2.6 });
+            v.emit(x, y, z, 0, 0, 0, { tex: TEX_FLARE, life: 0.14, size: 2.2, size1: 5, color: 0xffffff, color1: P.c, hdr: 3 });
+            v.streak(zn.x + Math.sin(a) * 1.2, y, zn.z + Math.cos(a) * 1.2, Math.sin(a), 0, Math.cos(a), dist, 0.8, P.c, 0.12, 0xffffff);
+            this.area(x, z, 3.4, d, 18); this.h.shake(0.07); this.h.anim("attack"); this.h.sfx(140 + Math.random() * 120, 0.04, "square", 0.04);
+          },
+          end: (zn) => { const t = this.aim(22); const x = zn.x + t.dx * 8, z = zn.z + t.dz * 8; this.boom(x, z, 10, d * 2.5, [P.c, 0xffffff, P.deep], { knock: 30, shake: 0.8 }); v.shockwave(x, this.gy(x, z), z, 20, 0xffffff, { life: 0.6, int: 2.4 }); },
+        });
+        v.circle(px, gy, pz, 4, P.c, { hot: 0xffffff, life: 1.5, spin: 10, int: 2.2 });
+      }
+    }
+    n = this.L("op_l_flip"); // 대지 뒤집기
+    if (n && this.tick("op_l_flip", 10.5 - n, dt)) {
+      const R = 18 + 2 * n; if (!this.near(R)) this.retry("op_l_flip");
+      else {
+        const s = this.ls(n);
+        this.h.anim("skill"); v.circle(px, gy, pz, R, P.c, { hot: 0xffffff, life: 0.9, spin: 3, int: 2 });
+        this.after(0.3, () => {
+          const q = this.h.player.position, cx = q.x, cz = q.z, y = this.gy(cx, cz);
+          for (let i = 0; i < 46; i++) { const a = rnd(0, TAU), rr = Math.sqrt(Math.random()) * R; const x = cx + Math.cos(a) * rr, z = cz + Math.sin(a) * rr; v.spike(x, this.gy(x, z), z, rnd(2.4, 6.5), rnd(0.7, 1.6), 0x6e573c, 0xffc878, { delay: rr * 0.012, life: 1.5, tiltX: Math.sin(a) * 0.5, tiltZ: -Math.cos(a) * 0.5 }); }
+          for (let k = 0; k < 3; k++) this.after(k * 0.1, () => v.shockwave(cx, y, cz, R * (0.5 + k * 0.4), k === 1 ? 0xffffff : P.c, { hot: 0xffffff, life: 0.7, int: 2.6 }));
+          for (let k = 0; k < 16; k++) { const a = rnd(0, TAU), d = rnd(2, R); v.smoke(cx + Math.cos(a) * d, y, cz + Math.sin(a) * d, 2, 2.4, 0x7a6a55, 5, 1.5); v.burst(cx + Math.cos(a) * d, y + 0.5, cz + Math.sin(a) * d, 0xffc878, 6, 12); }
+          v.decal(cx, y, cz, R * 0.6, P.deep, 0xffffff, 3); v.flash(cx, y + 3, cz, P.c, 160, 50, 0.6);
+          this.area(cx, cz, R, this.dm(960 * s), 32, (e) => { if (!e.isBoss) e.stun = Math.max(e.stun, 2.2); else e.slow = Math.max(e.slow, 2); });
+          this.h.shake(1.1); this.h.sfx(45, 1, "sawtooth", 0.1); this.h.sfx(90, 0.5, "square", 0.06);
         });
       }
     }
@@ -868,6 +1313,46 @@ export class SkillRuntime {
         },
       });
     }
+    // ----- 전설 ----- (불사의 진조: 흡혈은 onHit, 부활은 tryRewind)
+    n = this.L("bl_l_rain"); // 핏빛 호우: 끝없는 피의 비
+    if (n) {
+      const r = 13 + n, s = this.ls(n);
+      for (let i = 0; i < 7; i++) { const a = rnd(0, TAU), q = Math.sqrt(Math.random()) * r; v.emit(px + Math.cos(a) * q - 0.8, gy + rnd(9, 15), pz + Math.sin(a) * q, 3, -46, 0, { life: 0.3, size: 0.13, color: 0xff6a7a, color1: 0x8a0a22, hdr: 2.2, stretch: 0.4 }); }
+      v.glow(px, py + 13, pz, 22, 0x8a0a22, 0.5);
+      if (this.tick("bl_rain_t", 0.4, dt)) {
+        const hitN = this.area(px, pz, r, this.dm(44 * s), 0, undefined, true);
+        if (hitN > 0) this.h.heal(this.h.maxHp() * 0.004);
+        for (let i = 0; i < 5; i++) { const a = rnd(0, TAU), q = Math.sqrt(Math.random()) * r, x = px + Math.cos(a) * q, z = pz + Math.sin(a) * q; this.bloodBurst(x, this.gy(x, z) + 0.2, z, 2, 3); }
+      }
+      if (this.tick("bl_rain_w", 2.2, dt)) v.shockwave(px, gy, pz, r, P.c, { life: 0.9, int: 0.8, body: 0 });
+    }
+    n = this.L("bl_l_spear"); // 처형의 혈창: 가장 강한 적에게 거대한 혈창
+    if (n && this.tick("bl_l_spear", 5.6 - 0.7 * n, dt)) {
+      let tg: SkEnemy | null = null, best = -1;
+      for (const e of this.h.enemies()) { const dx = e.obj.position.x - px, dz = e.obj.position.z - pz; if (dx * dx + dz * dz > 40 * 40) continue; const sc = (e.isBoss ? 1e9 : 0) + e.hp; if (sc > best) { best = sc; tg = e; } }
+      if (!tg) this.retry("bl_l_spear");
+      else {
+        const target: SkEnemy = tg, s = this.ls(n), x = target.obj.position.x, z = target.obj.position.z, y = this.gy(x, z);
+        v.circle(x, y, z, 6, P.c, { hot: P.hot, life: 0.95, spin: -6, int: 2.4 });
+        const grp = new THREE.Group(); const mats: ReturnType<Vfx["fresMesh"]>["entry"][] = [];
+        const part = (sx: number, sy: number, sz: number, yy: number, col: number) => { const m = v.fresMesh(v.geo.crystal, col, 0xffc0c8, 0.85, 2.4); m.mesh.scale.set(sx, sy, sz); m.mesh.position.y = yy; grp.add(m.mesh); mats.push(m.entry); };
+        part(0.55, 7, 0.55, 7, 0xc4183a); part(1.5, 2.2, 0.3, 2.2, 0xff2a4a); part(0.3, 2.2, 1.5, 2.2, 0xff2a4a);
+        grp.position.set(x, y + 50, z);
+        v.add(grp, 1.0, (k) => {
+          const q = Math.min(1, Math.max(0, (k - 0.25) / 0.3)); grp.position.y = y + 50 * (1 - q * q) - 1.2 * q; grp.rotation.y += 0.2;
+          const out = k > 0.8 ? 1 - (k - 0.8) / 0.2 : 1; for (const m of mats) m.mat.uniforms.uT.value = out;
+          if (q < 1) v.streak(x, grp.position.y + 6, z, 0, -1, 0, 12, 1.4, 0xff2a4a, 0.2, 0xffc0c8);
+        }, mats);
+        this.after(0.55, () => {
+          if (target.hp > 0) this.h.hit(target, this.dm(780 * s) + (target.isBoss ? target.maxHp * 0.03 * n : 0), 0, 0);
+          this.boom(x, z, 7.5, this.dm(320 * s), [P.c, P.hot, P.deep], { shake: 0.7, smoke: false });
+          this.bloodBurst(x, y + 1, z, 40, 16); v.pillar(x, y, z, 2.2, 30, P.c, { hot: P.hot, life: 0.7, int: 3 }); v.decal(x, y, z, 5, 0x7a0a1e, 0xff2a4a, 3);
+          for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU; this.shoot("lance", x + Math.sin(a), z + Math.cos(a), Math.sin(a), Math.cos(a), { speed: 30, life: 0.9, r: 0.9, dmg: this.dm(110 * s), pierce: 6, knock: 5, size: 0.45, onHit: (_e, sh) => this.bloodBurst(sh.x, this.gy(sh.x, sh.z) + 1.1, sh.z, 4, 5) }); }
+          this.h.heal(this.h.maxHp() * 0.05);
+        });
+        this.h.anim("skill"); this.h.sfx(200, 0.5, "sawtooth", 0.06); this.h.sfx(1400, 0.3, "sine", 0.04);
+      }
+    }
   }
 
   // ========================= 차원파쇄자 =========================
@@ -923,6 +1408,44 @@ export class SkillRuntime {
         this.h.sfx(70, 1.6, "sawtooth", 0.05);
       }
     }
+    // ----- 전설 ----- (균열의 지배자는 mods 로만 작동)
+    n = this.L("ri_l_end"); // 종말의 일섬: 화면 전체 참격 + 체력 절반 이하 즉시 소멸
+    if (n && this.tick("ri_l_end", 9.5 - n, dt)) {
+      if (!this.near(42)) this.retry("ri_l_end");
+      else {
+        const d = this.dm(540 * this.ls(n)), R = 44, y = py + 1.3, base = rnd(0, TAU);
+        this.h.anim("skill");
+        v.slash(px, y, pz, this.h.angle(), { radius: 7, arc: 5.6, color: P.c, hot: 0xffffff, life: 0.4, int: 3.4, sparks: 20 });
+        for (let k = 0; k < 3; k++) this.after(k * 0.07, () => {
+          const a = base + k * 1.05 + rnd(-0.15, 0.15), ox = Math.cos(a) * R, oz = Math.sin(a) * R, off = rnd(-4, 4);
+          const A = new THREE.Vector3(px - ox - oz * off * 0.05, y + rnd(-0.4, 1.4), pz - oz + ox * off * 0.05), B = new THREE.Vector3(px + ox, y + rnd(-0.4, 1.4), pz + oz);
+          v.ribbon([A, B], 5, P.c, { hot: 0xffffff, life: 0.5, int: 3.2, rep: 6, taper: true, body: 0.15 }); v.ribbon([A, B], 0.9, 0xffffff, { life: 0.6, int: 4.5, rep: 2 });
+          this.after(0.16, () => v.ribbon([A, B], 9, P.deep, { hot: P.c, life: 0.5, int: 1.6, rep: 9, taper: true }));
+          this.h.sfx(1500 + k * 300, 0.1, "square", 0.04);
+        });
+        this.after(0.3, () => {
+          v.flash(px, y + 2, pz, 0xffffff, 240, 70, 0.4); v.shockwave(px, this.gy(px, pz), pz, R, 0xffffff, { hot: P.c, life: 0.7, int: 2.4 });
+          let shown = 0;
+          for (const e of [...this.h.enemies()]) {
+            const dx = e.obj.position.x - px, dz = e.obj.position.z - pz; if (dx * dx + dz * dz > R * R) continue;
+            const q = e.obj.position; if (shown++ < 36) { v.slash(q.x, q.y + 1, q.z, rnd(0, TAU), { radius: 2.2 + e.radius, arc: 2.6, color: P.c, hot: 0xffffff, life: 0.24, tilt: rnd(-1.2, 1.2), int: 3, sparks: 4 }); }
+            this.h.hit(e, d, 0, 0, shown > 14);
+            if (!e.isBoss && e.hp > 0 && e.hp <= e.maxHp * 0.5) this.h.hit(e, e.maxHp * 20 + 99999, 0, 0, true); // 처형
+          }
+          this.h.addRift(px + rnd(-6, 6), pz + rnd(-6, 6)); this.h.shake(1); this.h.sfx(55, 0.8, "sawtooth", 0.09);
+        });
+      }
+    }
+    n = this.L("ri_l_hole"); // 초거대 특이점
+    if (n && this.tick("ri_l_hole", 15 - 2 * n, dt)) {
+      const c = this.cluster(34); if (!c) this.retry("ri_l_hole");
+      else {
+        const s = this.ls(n); this.h.anim("skill");
+        this.singularity(c.x, c.z, 20, 4, 14, this.dm(88 * s), 14, this.dm(1650 * s), 3.2);
+        v.circle(c.x, this.gy(c.x, c.z), c.z, 20, P.c, { hot: 0xffffff, life: 4.1, spin: -2, int: 1.6 });
+        this.h.shake(0.4); this.h.sfx(50, 3.6, "sawtooth", 0.07); this.h.sfx(400, 0.4, "sine", 0.05);
+      }
+    }
   }
 
   // ----- 엔진 훅 -----
@@ -930,6 +1453,10 @@ export class SkillRuntime {
   onFire(dx: number, dz: number) {
     const n = this.L("so_burst");
     if (n && Math.random() < 0.12 * n) { this.after(0.07, () => this.h.refire(dx, dz)); this.after(0.14, () => this.h.refire(dx, dz)); }
+    if (this.L("so_l_minigun")) { // 미니건 폭주: 매 사격마다 좌우로 2발 추가 난사
+      const a = Math.atan2(dx, dz);
+      for (const [i, sgn] of [[1, -1], [2, 1]] as [number, number][]) this.after(0.035 * i, () => { const b = a + sgn * rnd(0.03, 0.14); this.h.refire(Math.sin(b), Math.cos(b)); });
+    }
   }
   /** 기본 투사체가 적에 명중 */
   onProjectileHit(x: number, z: number, e: SkEnemy, dmg: number, isArrow: boolean, vx: number, vz: number) {
@@ -941,11 +1468,14 @@ export class SkillRuntime {
     }
     n = this.L("ar_explosive");
     if (n && Math.random() < 0.1 + 0.06 * n) this.boom(x, z, 3 + 0.2 * n, this.dm(20 + 10 * n), [0xffa63a, 0xfff0b8, 0xd43a0a], { shake: 0.08, smoke: false });
+    n = this.L("ar_l_deadeye"); // 신궁의 경지: 모든 화살이 명중 시 폭발
+    if (n) { this.h.vfx.explosion(x, this.gy(x, z) + 0.6, z, 3.2, GOLD, 0xffffff, { deep: this.P.deep, smoke: false, decal: false }); this.area(x, z, 3.2, this.dm(46 * this.ls(n)), 5, undefined, true); }
   }
   /** 피해 계산 전 보정 */
   modifyDamage(e: SkEnemy, d: number): number {
     const n = this.L("fr_shatter"); if (n && (e.slow > 0 || e.stun > 0)) d *= 1 + 0.1 * n;
     if (this.ability === "chrono" && e.stun > 0) d *= 1 + 0.06 * this.L("ch_stop");
+    const w = this.L("ch_l_world"); if (w && e.stun > 0) d *= 1.75 + 0.25 * w; // 정지된 세계: 멈춘 적에게 피해 2배~
     return d;
   }
   /** 피해 적용 후 (quiet 피해는 호출되지 않음) */
@@ -958,6 +1488,14 @@ export class SkillRuntime {
       v.emit(q.x, q.y + 1, q.z, 0, 0, 0, { tex: TEX_RING, life: 0.25, size: 3.4, size1: 0.4, color: this.P.c, hdr: 2.2 }); v.hit(q.x, q.y + 1, q.z, this.P.c, 1.3, this.P.hot);
       this.inEcho = true; this.h.hit(e, d * 0.6, 0, 0, true); this.inEcho = false;
     });
+    n = this.L("ch_l_paradox"); // 시간 역설: 모든 공격이 두 번 더 적중
+    if (n && !this.inEcho) for (const delay of [0.22, 0.44]) this.after(delay, () => {
+      if (e.hp <= 0) return; const q = e.obj.position, v = this.h.vfx;
+      if (Math.random() < 0.45) { v.emit(q.x + rnd(-0.5, 0.5), q.y + 1 + rnd(-0.3, 0.5), q.z + rnd(-0.5, 0.5), 0, 0, 0, { tex: TEX_RING, life: 0.22, size: 2.8, size1: 0.3, color: GOLD, color1: this.P.c, hdr: 2.2 }); v.hit(q.x, q.y + 1, q.z, GOLD, 1.1, 0xffffff); }
+      this.inEcho = true; this.h.hit(e, d * (0.5 + 0.1 * n), 0, 0, true); this.inEcho = false;
+    });
+    n = this.L("bl_l_lord"); // 불사의 진조: 모든 타격이 체력 흡수
+    if (n) this.h.heal(0.3 + 0.25 * n);
   }
   onKill(e: SkEnemy) {
     if (this.chain > 5) return;
@@ -975,6 +1513,12 @@ export class SkillRuntime {
       this.bloodBurst(q.x, y + 1, q.z, 14, 9); this.h.vfx.decal(q.x, y, q.z, 2.4, 0x7a0a1e, 0xff2a4a, 2.4);
       this.area(q.x, q.z, 3.5, this.dm(24 + 10 * n), 8);
     }
+    const hl = this.L("py_l_hell"); // 지옥불 화신: 처치한 적이 연쇄 폭발
+    if (hl && this.chain <= 5) {
+      this.chain++; const y = this.gy(q.x, q.z);
+      this.h.vfx.explosion(q.x, y, q.z, 4.6, this.P.c, this.P.hot, { deep: this.P.deep, smoke: false });
+      this.area(q.x, q.z, 4.6, this.dm(92 * this.ls(hl)), 8, (o) => { o.burn = 3; o.burnDps = Math.max(o.burnDps ?? 0, this.dm(20)); });
+    }
   }
   /** 플레이어 피격 — 최종 피해 반환 */
   onHurt(dmg: number): number {
@@ -989,6 +1533,17 @@ export class SkillRuntime {
   }
   /** 치명상 시 되감기 — 회복 비율(0이면 발동 안 함) */
   tryRewind(): number {
+    const bl = this.L("bl_l_lord"); // 불사의 진조: 완전 부활 + 피의 대폭발
+    if (bl && (this.cd["bl_lord_cd"] ?? 0) <= this.h.vfx.time) {
+      this.cd["bl_lord_cd"] = this.h.vfx.time + [60, 45, 30][bl - 1]; this.reviveLabel = "불사의 진조";
+      const p = this.h.player.position, y = this.gy(p.x, p.z), v = this.h.vfx;
+      v.pillar(p.x, y, p.z, 4, 40, 0xff2a4a, { hot: 0xffc0c8, life: 1.2, int: 3 }); v.circle(p.x, y, p.z, 12, 0xff2a4a, { hot: 0xffc0c8, life: 1.6, spin: -5, int: 2.6 });
+      v.shockwave(p.x, y, p.z, 30, 0xff2a4a, { hot: 0xffffff, life: 0.9, int: 2.6 }); this.bloodBurst(p.x, p.y + 1, p.z, 60, 20); v.flash(p.x, p.y + 2, p.z, 0xff2a4a, 160, 40, 0.8);
+      this.boom(p.x, p.z, 16, this.dm(900 * this.ls(bl)), [0xff2a4a, 0xffc0c8, 0x8a0a22], { shake: 1, knock: 26, smoke: false, fn: (e) => { if (!e.isBoss) e.stun = Math.max(e.stun, 2); } });
+      this.h.sfx(70, 1, "sawtooth", 0.09); this.h.sfx(880, 0.5, "sine", 0.05);
+      return 1;
+    }
+    this.reviveLabel = "되감기";
     const n = this.L("ch_rewind"); if (!n) return 0;
     if ((this.cd["ch_rw_cd"] ?? 0) > this.h.vfx.time) return 0;
     this.cd["ch_rw_cd"] = this.h.vfx.time + [90, 75, 60][n - 1];
@@ -1002,10 +1557,14 @@ export class SkillRuntime {
   /** 챕터 전환 등: 진행 중인 스킬 오브젝트 정리(레벨은 유지) */
   reset() {
     this.tasks = []; this.zones = []; this.falls = []; this.shots = []; this.mines = []; this.touch.clear();
-    this.drones = []; this.hands = [];
+    this.drones = []; this.hands = []; this.ship = null;
   }
-  /** vfx.clear() 이후 지속형 오브젝트(드론/시계바늘) 재생성 */
-  rebuild() { if (this.L("me_drone")) this.buildDrones(); if (this.L("ch_hands")) this.buildHands(); }
+  /** vfx.clear() 이후 지속형 오브젝트(드론/시계바늘/건쉽) 재생성 */
+  rebuild() {
+    if (this.L("me_drone") || this.L("me_l_legion")) this.buildDrones();
+    if (this.L("ch_hands")) this.buildHands();
+    if (this.L("so_l_gunship")) this.buildShip();
+  }
 }
 
 export { TEX_SMOKE };

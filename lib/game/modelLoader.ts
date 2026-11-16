@@ -13,7 +13,21 @@ export interface LoadedCharModel {
   setLocomotion(moving: boolean): void; // 정지/이동 → idle/run
   setAirborne(air: boolean): void;      // 공중 → jump
   triggerAttack(): void;                // 공격 모션 1회
+  triggerSkill(): void;                 // 스킬 시전 모션 1회(전용 클립이 없으면 공격 모션)
   dispose(): void;
+}
+
+// 캐릭터별 클립 보정 — AI 생성(Tripo) 클립은 앞뒤에 긴 대기 구간이 붙어 있어 실제 동작 구간만 잘라 쓴다.
+// from/to = 원본 클립 내 구간(초), speed = 재생 배속. (public/models/<id>/model.glb 내장 클립 기준)
+interface ClipCut { from: number; to: number; speed: number; }
+const CLIP_TUNE: Record<string, { attack?: ClipCut; skill?: ClipCut }> = {
+  // 원펀맨(신규 모델): "strong one punch" 는 0.9~2.3초만 실제 펀치, 서술형 클립(자세를 낮췄다 내지르는 동작)은 0.45~2.3초
+  onepunch: { attack: { from: 0.9, to: 2.3, speed: 1.7 }, skill: { from: 0.45, to: 2.3, speed: 1.5 } },
+};
+function cutClip(clip: THREE.AnimationClip | null, cut?: ClipCut): THREE.AnimationClip | null {
+  if (!clip || !cut) return clip;
+  const fps = 30;
+  return THREE.AnimationUtils.subclip(clip, `${clip.name}_cut`, Math.round(cut.from * fps), Math.round(cut.to * fps), fps);
 }
 
 async function exists(url: string): Promise<boolean> {
@@ -220,7 +234,12 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
   const attackEmb = multi ? byName(/beam|fire|fir|deploy|attack|cast|shoot|spell|slash|punch|kick|smash|slam|staff|cane|strike|combo|magic|공격|발사/i) : null;
   // 공격: 분리 attack.glb > 내장 공격류 클립 > 이동/대기/점프가 아닌 '나머지' 액션 클립(Tripo 서술형 이름 대응) > 단일내장 폴백
   const attackLeftover = multi ? (emb.find((c) => !isLoco(c)) ?? null) : null;
-  const attackClip = attackFile ?? attackEmb ?? attackLeftover ?? (idleFile && !multi ? emb[0] : null) ?? null;
+  const attackSrc = attackFile ?? attackEmb ?? attackLeftover ?? (idleFile && !multi ? emb[0] : null) ?? null;
+  // 스킬 시전: 공격으로 쓰이지 않은 또 다른 액션 클립(있을 때만). 없으면 triggerSkill 은 공격 모션으로 대체.
+  const skillSrc = multi ? (emb.find((c) => !isLoco(c) && c !== attackSrc) ?? null) : null;
+  const tune = CLIP_TUNE[charId];
+  const attackClip = cutClip(attackSrc, tune?.attack);
+  const skillClip = cutClip(skillSrc, tune?.skill);
   // 대기: 전용 idle.glb > 내장 idle/wait 클립 > (단일 내장이면) 그 클립
   let idleClip: THREE.AnimationClip | null = idleFile ?? (multi ? (byName(/idle/i) ?? byName(/wait|대기/i)) : emb[0]) ?? null;
   // 전용 idle이 없으면 '중립' 모션(걷기/달리기)을 복제해 0프레임에 정지 → 서 있을 때 공격 포즈가 아닌 자연스러운 기립 자세.
@@ -231,7 +250,7 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
     if (neutral) { idleClip = neutral.clone(); idleFrozen = true; }
   }
   // 모든 클립에서 루트 모션(엉덩이 이동) 제거 → 공격/이동 시 캐릭터가 튀지 않게
-  for (const c of [idleClip, runClip, attackClip, jumpClip, deathClip]) stripRootMotion(c);
+  for (const c of [idleClip, runClip, attackClip, skillClip, jumpClip, deathClip]) stripRootMotion(c);
 
   // ----- 정규화: 크기 → 목표 키, 발바닥 y=0, x/z 중심 -----
   let box = new THREE.Box3().setFromObject(root);
@@ -264,25 +283,32 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
   if (idle && idleFrozen) idle.setEffectiveTimeScale(0); // 정지된 대기 포즈
   const run = makeAction(runClip, true);
   const attack = makeAction(attackClip, true);  // 반복(loop) — 계속 때려도 끊기지 않게
+  const skill = makeAction(skillClip, false);   // 스킬 시전(1회 재생 후 마지막 포즈 유지 → 곧 다른 상태로 전환)
   const jump = makeAction(jumpClip, false);
   makeAction(deathClip, false); // (게임오버 연출용 — 추후 연결)
+  // 액션별 재생 배속(CLIP_TUNE) — 지정이 없으면 1배속
+  const speed = new Map<THREE.AnimationAction, number>();
+  if (attack && tune?.attack) speed.set(attack, tune.attack.speed);
+  if (skill && tune?.skill) speed.set(skill, tune.skill.speed);
+  const skillDur = skill && skillClip ? skillClip.duration / (speed.get(skill) ?? 1) : 0;
 
   let current: THREE.AnimationAction | null = idle ?? run ?? null;
   current?.play();
   // 대기 포즈를 한 번 적용한 뒤, 그 '실제 포즈'의 발바닥을 지면에 정확히 맞춤 → 뜨거나 묻히지 않고 자연스럽게 접지.
   mixer.update(0);
   groundPosedToFloor(root);
-  let moving = false, airborne = false, attackHold = 0;
+  let moving = false, airborne = false, attackHold = 0, skillHold = 0;
 
   const crossfade = (to: THREE.AnimationAction | null, dur = 0.35) => {
     if (!to || to === current) return;
     if (current) current.fadeOut(dur);
     to.reset().setEffectiveWeight(1).fadeIn(dur).play();
-    to.setEffectiveTimeScale(to === idle && idleFrozen ? 0 : 1); // 정지 Idle은 0프레임 유지
+    to.setEffectiveTimeScale(to === idle && idleFrozen ? 0 : (speed.get(to) ?? 1)); // 정지 Idle은 0프레임 유지
     current = to;
   };
-  // 매 프레임 원하는 상태: 점프 > 공격(이동 중에도 보이게) > 이동(걷기) > 대기
+  // 매 프레임 원하는 상태: 스킬 시전 > 점프 > 공격(이동 중에도 보이게) > 이동(걷기) > 대기
   const desired = (): THREE.AnimationAction | null => {
+    if (skillHold > 0 && skill) return skill;
     if (airborne && jump) return jump;
     if (attackHold > 0 && attack) return attack;
     if (moving && run) return run;
@@ -292,10 +318,15 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
   const group = new THREE.Group(); group.add(root);
   return {
     group,
-    update: (dt) => { if (attackHold > 0) attackHold -= dt; mixer.update(dt); crossfade(desired()); },
+    update: (dt) => { if (attackHold > 0) attackHold -= dt; if (skillHold > 0) skillHold -= dt; mixer.update(dt); crossfade(desired(), skillHold > 0 ? 0.12 : 0.35); },
     setLocomotion: (mv) => { moving = mv; },
     setAirborne: (air) => { airborne = air; },
     triggerAttack: () => { attackHold = 1.0; }, // 공격 들어올 때마다 갱신 → 연속 공격이면 계속 반복
+    triggerSkill: () => {
+      if (!skill) { attackHold = 1.0; return; }
+      skillHold = skillDur;
+      if (current === skill) skill.reset().setEffectiveTimeScale(speed.get(skill) ?? 1).play(); // 연속 시전 → 처음부터 다시
+    },
     dispose: () => { mixer.stopAllAction(); mixer.uncacheRoot(root); },
   };
 }

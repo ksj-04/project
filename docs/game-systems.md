@@ -10,15 +10,19 @@
 - 능력 보조: `damageEnemy()`(암살자 치명타, 격투가 저체력보정, 원펀맨 삭제, bloodmage 흡혈), `killEnemy()`(게이지 충전).
 
 ## 원펀맨 전용 (onepunch) — 특성 레벨/진화/궁극기
-- **특성 레벨 추적** `opTraitLevels`: 공통 특성 최대 **10**, 희귀/에픽 최대 **6**(`traitCap`).
-- 특성이 cap 도달 시 **전설 스킬**로 전환(`grantTraitLegend`, 지속효과 `updateOnepunchLegends`): 초속공/질풍신속/불멸의심장/자력코어/충격파군주/탄막지옥.
+- **특성 레벨 추적** `opTraitLevels`: 공용 스탯 3종(damage/attack_speed/jump) 최대 **10**(`traitCap`).
+- 공격 속도가 10 도달 시 **초속공**으로 전환(`grantTraitLegend`, 지속효과 `updateOnepunchLegends`). (이동속도/체력/획득/넉백/발사체 스탯과 그 전설 전환은 삭제됨)
+- **모델**: `public/models/onepunch/model.glb` = Tripo 리깅 GLB(클립 `strong one punch`/`run`/`걷기`/`wait` + 서술형 액션 1개). 펀치 클립은 0.9~2.3초만 실제 동작이라 `modelLoader.ts CLIP_TUNE`으로 구간을 잘라 1.7배속 반복. 서술형 액션은 스킬 시전 모션(`triggerSkill`)으로 사용. 점프 클립은 없음.
 - **힘(=공격력)** + **점프** 각 10 도달 → **"그가 진화했습니다"**(`evolveOnepunch`), 두 특성 더 안 나옴, 궁극기 해금.
 - 궁극기(진화 후 30킬): `startOnepunchUlt` — 화면 빨간 이글이글(`redScreenFx`) + **운석 강림**(`spawnMeteor/updateMeteors/meteorImpact`) + 전장 소멸 + **3초 거대화**. HUD 보라 게이지.
 - 펀치: `ability==="onepunch"` 비보스 적 **공중으로 날려 삭제**(damageEnemy).
 - 알림: 전설전환/진화 시 `cb.onNotice` → Game3D 상단 배너.
 
 ## 특성(레벨업 카드) (`rollChoices`/`applyUpgrade`)
-`STAT_TRAITS`(damage/attack_speed/move_speed/max_hp/jump=common, pickup/knockback=rare, multishot=epic) + 무기 획득/강화 + double_jump. 원펀맨만 레벨캡·전설전환 적용(`onepunchTrait`).
+- **일반 선택지**(`rollChoices`): 공용 스탯 `STAT_TRAITS` 3종(damage/attack_speed/jump = common) + `double_jump`(epic) + 캐릭터 전용 스킬 특성(rare/epic, `skillTraitsFor`). 매번 스킬 특성 최소 1장(50% 2장, 15% 3장). 무기 획득/강화·이동속도·체력·획득범위·넉백·추가발사체 카드는 삭제됨. 원펀맨만 스탯 레벨캡 적용(`onepunchTrait`).
+- **골드 상자**(`rollLegendary`): 캐릭터 전용 **전설 스킬**(`legendTraitsFor`, id `<캐릭터>_l_*`, 캐릭터당 3종·최대 Lv3, 레벨당 피해 +50%·쿨다운 감소). 전부 최대 레벨이면 `leg_transcend`(초월) 1장.
+- **새로고침**: 한 게임당 총 3회(`REROLLS_PER_GAME`, 레벨업마다 충전되지 않음). `getRerollsLeft()`.
+- **UI**: `app/_components/UpgradeCards.tsx` — 코드(SVG/CSS)로 그린 등급 카드 4종(`UpgradeCard`)과 새로고침 버튼(`RerollButton`), 스타일은 `globals.css`의 `.ugc-*`. 단축키 1·2·3 = 선택, R = 새로고침. 미리보기 `/fxdev/cards`. (기존 `/ui/frame-*.png`·`btn-reroll.png` 이미지는 더 이상 사용하지 않음)
 
 ## 무기 (`updateWeapons`/`weaponStats`/`fire`/`updateMelee`/`updateOrbit`)
 bolt/spread/orbit/laser/flame/melee. 근접(melee)은 **항상 스윙**(계속 때리기), 가까운 적 있으면 그쪽 회전. 이동 중엔 적 쪽으로 홱 안 돎(`fire` `!movingNow` 가드).
@@ -65,9 +69,9 @@ bolt/spread/orbit/laser/flame/melee. 근접(melee)은 **항상 스윙**(계속 �
 - **`lib/game/vfx.ts` (`Vfx`)**: 전투 이펙트 전용. 파티클은 단일 InstancedBufferGeometry(1 draw call, 최대 7000, 빌보드/속도 스트레치, 가산·알파 겸용 프리멀티 블렌딩). 메시 이펙트 = `slash`(초승달 검기) / `shockwave` / `circle`(마법진) / `pillar` / `fireball` / `ribbon`·`lightning` / `decal` / `spike` + 합성 `hit`·`burst`·`explosion`·`muzzle`·`streak`·`flame`. HDR 출력 → 기존 UnrealBloom이 발광 합성.
   - **주의**: 모든 지오메트리에 `normal` + `outlineParameters.visible=false` 필수(OutlineEffect가 normal 없는 오브젝트를 외곽선 패스에서 한 번 더 그려 가산이 2배가 됨). 셰이더 `pow()` 밑은 반드시 clamp(보간 오차로 음수 → NaN → Bloom이 화면 전체를 검게 만듦).
   - 엔진의 `spawnBurst`/`spawnRing`/`playerBlast`는 전부 Vfx로 위임(기존 호출부 그대로 고퀄 연출).
-- **`lib/game/traits.ts`**: 캐릭터별 전용 특성 58종(`TRAITS`, 캐릭터당 4~6개, 최대 Lv5/일부 Lv3) + 캐릭터 이펙트 팔레트 `FX_PAL`.
+- **`lib/game/traits.ts`**: 캐릭터별 전용 특성 90종(`TRAITS`) = 일반 스킬 60종(캐릭터당 rare 4 + epic 2, 최대 Lv5/일부 Lv3) + 전설 스킬 30종(캐릭터당 3, 최대 Lv3) + 캐릭터 이펙트 팔레트 `FX_PAL`. common 등급은 공용 스탯 전용이라 캐릭터 특성에는 쓰지 않는다.
 - **`lib/game/skills.ts` (`SkillRuntime`)**: 10캐릭터의 기본 능력(수호강타/수류탄/빙결/메테오/포탑/시간정지/피의 사격) + 전용 특성 효과·연출. 엔진과는 `SkillHost` 인터페이스로만 연결. 엔진 훅: `update / onFire / onMelee / onProjectileHit / modifyDamage / onHit / onKill / onHurt / tryRewind / onLand`, 수치 보정은 `skills.mods`.
   - rift·onepunch의 기존 고유 시스템(균열/붕괴, 특성 레벨/진화)은 engine3d에 유지, 특성으로 수치만 보정.
 - **레벨업 선택지(`rollChoices`)**: 전용 특성 최소 1장(55% 확률 2장) 보장 + 기존 무기/능력치.
-- **아이콘**: `app/_components/TraitIcons.tsx` — 특성 id별 SVG 일러스트(`TraitArt`). 강화 카드(`Game3D.tsx CardContent`)가 전용 특성이면 판 전체에 채움.
+- **아이콘**: `app/_components/TraitIcons.tsx` — 특성 id별 SVG 일러스트(`TraitArt`). 강화 카드(`UpgradeCards.tsx UpgradeCard`)의 팔각 메달리온에 채움. 전설(`_l_`) 일러스트는 배경 광선이 금빛.
 - **QA 라우트(dev 전용)**: `/fxdev?c=<캐릭터id>&lv=<특성레벨>&t=<테마>`(전 특성 부여 후 자동 전투), `/fxdev/icons`(일러스트 전체). 엔진 `devGrantTraits(lv)`.

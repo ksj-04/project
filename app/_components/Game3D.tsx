@@ -3,8 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Engine3D, type EngineOptions, type GameResult3D, type Hud3D, type ShopItem, type Upgrade3D } from "@/lib/game/engine3d";
 import { addGold, isAdminActive } from "@/lib/game/save3d";
-import { BuffIcon } from "./BuffIcons";
-import { TraitArt, hasTraitArt } from "./TraitIcons";
+import { UpgradeCard, RerollButton } from "./UpgradeCards";
 
 type Phase = "playing" | "levelup" | "paused" | "over";
 
@@ -14,21 +13,7 @@ function fmtTime(s: number) {
   return `${m}:${ss.toString().padStart(2, "0")}`;
 }
 
-// 등급별 색: 크리스탈 프레임(edge=밝은 테두리, deep=깊은 색), 외곽 글로우, 아이콘 보석판.
-type Rarity = { label: string; ring: string; plate: string; edge: string; deep: string; glow: string };
-// 보내준 프레임 에셋(투명 PNG). 등급별 전용 프레임 — legendary는 금빛 화염 프레임.
-const FRAME_SRC: Record<string, string> = {
-  common: "/ui/frame-common.webp",
-  rare: "/ui/frame-rare.png",
-  epic: "/ui/frame-epic.png",
-  legendary: "/ui/frame-legendary.png",
-};
-const RARITY: Record<string, Rarity> = {
-  common:    { label: "COMMON",    ring: "ring-slate-300/70",   plate: "linear-gradient(145deg,#aab6c6,#2b3444)", edge: "#cbd5e1", deep: "#334155", glow: "rgba(148,163,184,0.5)" },
-  rare:      { label: "RARE",      ring: "ring-sky-300/70",     plate: "linear-gradient(145deg,#56c7f8,#0b4f86)", edge: "#7dd3fc", deep: "#0c4a6e", glow: "rgba(56,189,248,0.6)" },
-  epic:      { label: "EPIC",      ring: "ring-fuchsia-300/70", plate: "linear-gradient(145deg,#ef7bf5,#7e1a93)", edge: "#e9a8ff", deep: "#581c87", glow: "rgba(192,132,252,0.6)" },
-  legendary: { label: "LEGENDARY", ring: "ring-amber-300/70",   plate: "linear-gradient(145deg,#ffd964,#a65a0b)", edge: "#fcd34d", deep: "#92400e", glow: "rgba(251,191,36,0.65)" },
-};
+const REROLL_MAX = 3; // 강화 선택 새로고침: 한 게임당 총 횟수(엔진 REROLLS_PER_GAME 과 동일)
 
 export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStageClear, onMiniKill }: { opts?: EngineOptions; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStageClear?: () => void; onMiniKill?: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -42,6 +27,8 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
   const [phase, setPhase] = useState<Phase>("playing");
   const [choices, setChoices] = useState<Upgrade3D[]>([]);
   const [rerolls, setRerolls] = useState(0);
+  const [rollSeq, setRollSeq] = useState(0); // 선택지가 새로 뽑힐 때마다 증가 → 카드 등장 애니메이션 재생
+  const rollShownAt = useRef(0);             // 선택지 표시 시각(단축키 오입력 방지)
   const [result, setResult] = useState<GameResult3D | null>(null);
   const [shopOpen, setShopOpen] = useState(false);
   const [shopItems, setShopItems] = useState<ShopItem[]>([]);
@@ -98,7 +85,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
 
     const engine = new Engine3D(host, {
       onHud: (h) => setHud(h),
-      onLevelUp: (c) => { setChoices(c); setRerolls(engine.getRerollsLeft()); setPhase("levelup"); },
+      onLevelUp: (c) => { setChoices(c); setRerolls(engine.getRerollsLeft()); setRollSeq((n) => n + 1); rollShownAt.current = performance.now(); setPhase("levelup"); },
       onGameOver: (r) => { setResult(r); setPhase("over"); },
       onPause: (paused) => setPhase(paused ? "paused" : "playing"),
       onMiniKill: () => onMiniKill?.(),
@@ -174,8 +161,21 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
     ctx.beginPath(); ctx.moveTo(c, c - 6); ctx.lineTo(c - 4.5, c + 4.5); ctx.lineTo(c + 4.5, c + 4.5); ctx.closePath(); ctx.fill();
   }, [hud]);
 
-  const pick = (id: string) => { engineRef.current?.chooseUpgrade(id); setPhase("playing"); };
+  // 먼저 playing 으로 돌린 뒤 엔진에 알린다 — 경험치가 넘쳐 연속 레벨업이면 엔진이 곧바로 onLevelUp 을 다시 호출해 levelup 으로 되돌린다.
+  const pick = (id: string) => { setPhase("playing"); engineRef.current?.chooseUpgrade(id); };
   const reroll = () => { engineRef.current?.rerollUpgrades(); };
+  // 강화 선택 단축키: 1·2·3 = 카드 선택, R = 새로고침 (표시 직후 0.4초는 오입력 방지로 무시)
+  useEffect(() => {
+    if (phase !== "levelup") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || performance.now() - rollShownAt.current < 400) return;
+      if (e.code === "KeyR") { reroll(); return; }
+      const i = ["Digit1", "Digit2", "Digit3"].indexOf(e.code);
+      if (i >= 0 && choices[i]) pick(choices[i].id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [phase, choices]);
   const resume = () => { engineRef.current?.resume(); setShopOpen(false); };
   const restart = () => setRunId((n) => n + 1);
   const openShop = () => { setShopItems(engineRef.current?.getShopItems() ?? []); setShopOpen(true); };
@@ -382,7 +382,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
         </>
       )}
 
-      {/* 레벨업 — 보내준 프레임/헤더/버튼 에셋으로 구성 */}
+      {/* 레벨업 — 코드로 그린 등급 카드(UpgradeCards.tsx) + 게임당 3회 새로고침 */}
       {phase === "levelup" && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center overflow-y-auto bg-black/70 px-4 py-6 backdrop-blur-md">
           <div className="flex w-full max-w-4xl flex-col items-center">
@@ -398,32 +398,15 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
                 className="h-auto w-full max-w-[520px] select-none drop-shadow-[0_4px_14px_rgba(0,0,0,0.6)]" />
             )}
 
-            {/* 강화 카드 3장 */}
-            <div className="mt-4 grid w-full grid-cols-3 gap-3 sm:mt-6 sm:gap-7">
-              {choices.map((o) => {
-                const r = RARITY[o.rarity];
-                const frame = FRAME_SRC[o.rarity] ?? FRAME_SRC.epic;
-                return (
-                  <button key={o.id} onClick={() => pick(o.id)}
-                    className="group relative block w-full transition-transform duration-150 hover:-translate-y-1.5 focus:outline-none active:scale-95">
-                    <div className="relative w-full aspect-[4/5]">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={frame} alt={r.label} draggable={false}
-                        className="absolute inset-0 h-full w-full select-none object-fill transition duration-200 group-hover:brightness-110" />
-                      <CardContent o={o} r={r} />
-                    </div>
-                  </button>
-                );
-              })}
+            {/* 강화 카드 3장 — key 에 rollSeq 를 넣어 새로 뽑힐 때마다 등장 애니메이션 재생 */}
+            <div className="ugc-grid mt-5 sm:mt-7">
+              {choices.map((o, i) => <UpgradeCard key={`${rollSeq}-${o.id}`} o={o} index={i} onPick={pick} />)}
             </div>
 
-            {/* 새로고침(리롤) 버튼 */}
-            <button onClick={reroll} disabled={rerolls <= 0} aria-label={`강화 선택 새로고침 · ${rerolls}회 남음`}
-              className="group relative mt-4 block transition-transform duration-150 hover:scale-[1.04] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 sm:mt-6">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/ui/btn-reroll.png" alt="새로고침" draggable={false}
-                className="h-auto w-[440px] max-w-[88vw] select-none drop-shadow-[0_4px_12px_rgba(0,0,0,0.55)] transition duration-150 group-hover:brightness-110 group-disabled:grayscale" />
-            </button>
+            {/* 새로고침(리롤) — 한 게임당 3회 */}
+            <div className="mt-5 sm:mt-7">
+              <RerollButton left={rerolls} max={REROLL_MAX} onClick={reroll} />
+            </div>
           </div>
         </div>
       )}
@@ -841,34 +824,6 @@ function GameOverPanel({ result, gold, onRestart, onExit }: { result: GameResult
           </div>
         </OrnatePanel>
       </div>
-    </div>
-  );
-}
-
-// 프레임 위에 올리는 카드 내용(아이콘·제목·구분선·설명) — 프레임 비율 기준 % 배치.
-function CardContent({ o, r }: { o: Upgrade3D; r: Rarity }) {
-  return (
-    <div className="absolute inset-0">
-      {/* 아이콘 보석판 — 캐릭터 전용 특성은 일러스트를 판 전체에 채운다 */}
-      {hasTraitArt(o.id) ? (
-        <span className={`absolute left-1/2 top-[19%] aspect-square w-[45%] -translate-x-1/2 overflow-hidden rounded-2xl ring-2 ${r.ring}`}
-          style={{ boxShadow: `0 0 18px ${r.glow}, 0 9px 16px rgba(0,0,0,0.6), inset 0 0 0 1px rgba(255,255,255,0.25)` }}>
-          <TraitArt id={o.id} className="h-full w-full" />
-        </span>
-      ) : (
-        <span className={`absolute left-1/2 top-[23%] flex aspect-square w-[36%] -translate-x-1/2 items-center justify-center rounded-2xl ring-2 ${r.ring}`}
-          style={{ backgroundImage: `radial-gradient(circle at 34% 26%, rgba(255,255,255,0.6), rgba(255,255,255,0) 52%), ${r.plate}`, boxShadow: "inset 0 3px 5px rgba(255,255,255,0.55), inset 0 -8px 14px rgba(0,0,0,0.5), 0 9px 16px rgba(0,0,0,0.6)" }}>
-          <BuffIcon o={o} className="h-[64%] w-[64%]" />
-        </span>
-      )}
-      {/* 제목 */}
-      <span className="absolute left-1/2 top-[60%] w-[90%] -translate-x-1/2 text-center font-black leading-tight text-white [text-shadow:_0_1px_3px_rgba(0,0,0,0.9)]"
-        style={{ fontSize: "clamp(13px,1.9vw,20px)" }}>{o.title}</span>
-      {/* 구분선 */}
-      <span className="absolute left-1/2 top-[73.5%] h-px w-[54%] -translate-x-1/2" style={{ background: `linear-gradient(90deg, transparent, ${r.edge}, transparent)`, opacity: 0.6 }} />
-      {/* 설명 */}
-      <span className="absolute left-1/2 top-[79%] w-[86%] -translate-x-1/2 text-center font-semibold leading-snug text-slate-200/95 [text-shadow:_0_1px_2px_rgba(0,0,0,0.9)]"
-        style={{ fontSize: "clamp(10px,1.35vw,13.5px)" }}>{o.description}</span>
     </div>
   );
 }
