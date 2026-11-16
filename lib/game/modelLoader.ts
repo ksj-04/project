@@ -164,6 +164,32 @@ function installRifleTuner(apply: (pos: Vec3, rot: Vec3, scale: number) => void,
   (window as unknown as { __rifle: typeof api }).__rifle = api;
 }
 
+// 현재 '포즈된'(스키닝 적용된) 발바닥이 지면(y=0)에 정확히 닿도록 root.y 를 미세 보정.
+// 정규화는 바인드 포즈(T/A 포즈) 기준이라, 실제 대기(idle) 포즈에선 발이 살짝 뜨거나 묻힐 수 있음 → 보정으로 자연스럽게 접지.
+function groundPosedToFloor(root: THREE.Object3D) {
+  root.updateWorldMatrix(true, true);
+  const box = new THREE.Box3();
+  const tmp = new THREE.Box3();
+  let found = false;
+  root.traverse((o) => {
+    const sm = o as THREE.SkinnedMesh;
+    if ((sm as unknown as { isSkinnedMesh?: boolean }).isSkinnedMesh && sm.geometry) {
+      try {
+        sm.computeBoundingBox(); // 현재 본 포즈(스키닝) 기준 바운딩 — three r151+ 지원
+        if (sm.boundingBox) { tmp.copy(sm.boundingBox).applyMatrix4(sm.matrixWorld); box.union(tmp); found = true; }
+      } catch { /* 무시 */ }
+    } else {
+      const m = o as THREE.Mesh;
+      if ((m as unknown as { isMesh?: boolean }).isMesh && m.geometry) {
+        if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+        if (m.geometry.boundingBox) { tmp.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld); box.union(tmp); found = true; }
+      }
+    }
+  });
+  // 안전장치: 비정상적으로 큰 보정은 무시(모델 손상 방지). 발바닥을 y=0 로.
+  if (found && isFinite(box.min.y) && Math.abs(box.min.y) < 0.6) root.position.y -= box.min.y;
+}
+
 export async function loadCharacterModel(charId: string, targetHeight = 2.3): Promise<LoadedCharModel | null> {
   if (typeof window === "undefined" || !charId) return null;
   const base = `/models/${encodeURIComponent(charId)}`;
@@ -187,16 +213,23 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
   const [runFile, attackFile, jumpFile, idleFile, deathClip] = await Promise.all([
     slotClip("run"), slotClip("attack"), slotClip("jump"), slotClip("idle"), slotClip("death"),
   ]);
+  // 이동/대기/점프/사망 성격의 클립 판별 — 나머지(=액션)를 공격 후보로 쓰기 위함
+  const isLoco = (c: THREE.AnimationClip) => /run|walk|걷기|jog|jump|점프|idle|wait|대기|death|die|사망/i.test(c.name);
   const runClip = runFile ?? (multi ? (byName(/run/i) ?? byName(/walk|걷기/i)) : null);
   const jumpClip = jumpFile ?? (multi ? byName(/jump|점프/i) : null);
-  const attackEmb = multi ? byName(/beam|fire|fir|deploy|attack|cast|shoot|spell|slash|punch|smash|slam|staff|cane|strike|combo|공격|발사/i) : null;
-  // 공격: 분리 attack.glb > 내장 공격류 클립 > (전용 idle.glb가 따로 있는 단일내장 모델이면) 내장 1번 클립
-  const attackClip = attackFile ?? attackEmb ?? (idleFile && !multi ? emb[0] : null) ?? null;
+  const attackEmb = multi ? byName(/beam|fire|fir|deploy|attack|cast|shoot|spell|slash|punch|kick|smash|slam|staff|cane|strike|combo|magic|공격|발사/i) : null;
+  // 공격: 분리 attack.glb > 내장 공격류 클립 > 이동/대기/점프가 아닌 '나머지' 액션 클립(Tripo 서술형 이름 대응) > 단일내장 폴백
+  const attackLeftover = multi ? (emb.find((c) => !isLoco(c)) ?? null) : null;
+  const attackClip = attackFile ?? attackEmb ?? attackLeftover ?? (idleFile && !multi ? emb[0] : null) ?? null;
   // 대기: 전용 idle.glb > 내장 idle/wait 클립 > (단일 내장이면) 그 클립
   let idleClip: THREE.AnimationClip | null = idleFile ?? (multi ? (byName(/idle/i) ?? byName(/wait|대기/i)) : emb[0]) ?? null;
-  // 전용 idle이 없으면 공격(또는 걷기) 모션을 복제해 0프레임에 정지 → 무기 자세 유지한 대기 포즈
+  // 전용 idle이 없으면 '중립' 모션(걷기/달리기)을 복제해 0프레임에 정지 → 서 있을 때 공격 포즈가 아닌 자연스러운 기립 자세.
+  // (공격/점프 클립은 서 있는 포즈로 부적합하므로 최후의 수단으로만 사용)
   let idleFrozen = false;
-  if (!idleClip) { const src = attackClip ?? runClip; if (src) { idleClip = src.clone(); idleFrozen = true; } }
+  if (!idleClip) {
+    const neutral = (multi ? (byName(/walk|걷기/i) ?? byName(/run|jog/i)) : null) ?? runClip ?? attackClip;
+    if (neutral) { idleClip = neutral.clone(); idleFrozen = true; }
+  }
   // 모든 클립에서 루트 모션(엉덩이 이동) 제거 → 공격/이동 시 캐릭터가 튀지 않게
   for (const c of [idleClip, runClip, attackClip, jumpClip, deathClip]) stripRootMotion(c);
 
@@ -236,9 +269,12 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
 
   let current: THREE.AnimationAction | null = idle ?? run ?? null;
   current?.play();
+  // 대기 포즈를 한 번 적용한 뒤, 그 '실제 포즈'의 발바닥을 지면에 정확히 맞춤 → 뜨거나 묻히지 않고 자연스럽게 접지.
+  mixer.update(0);
+  groundPosedToFloor(root);
   let moving = false, airborne = false, attackHold = 0;
 
-  const crossfade = (to: THREE.AnimationAction | null, dur = 0.3) => {
+  const crossfade = (to: THREE.AnimationAction | null, dur = 0.35) => {
     if (!to || to === current) return;
     if (current) current.fadeOut(dur);
     to.reset().setEffectiveWeight(1).fadeIn(dur).play();
