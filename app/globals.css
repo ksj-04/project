@@ -60,3 +60,25 @@ body {
 }
 .hudGlow { animation: hud-glow 3.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .hudGlow { animation: none; } }
+
+/* 최종보스 게이지: 채움 위로 흐르는 에너지 줄무늬 */
+@keyframes bar-flow { from { background-position: 0 0; } to { background-position: 40px 0; } }
+.barFlow {
+  background-image: linear-gradient(115deg, transparent 0 38%, rgba(255, 255, 255, 0.2) 38% 58%, transparent 58%);
+  background-size: 40px 100%;
+  animation: bar-flow 0.9s linear infinite;
+}
+@keyframes slow-spin { to { transform: rotate(360deg); } }
+.spinSlow { animation: slow-spin 14s linear infinite; }
+/* 게임 오버: 떠오르는 불씨 */
+@keyframes ember-rise {
+  0% { transform: translate(0, 0) scale(1); opacity: 0; }
+  12% { opacity: 0.9; }
+  100% { transform: translate(var(--dx, 20px), -78vh) scale(0.3); opacity: 0; }
+}
+.ember {
+  position: absolute; bottom: -12px; border-radius: 9999px;
+  background: radial-gradient(circle, #ffe2b0, #ff6a2a 55%, transparent 72%);
+  animation: ember-rise linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .barFlow, .spinSlow, .ember { animation: none; } }

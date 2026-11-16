@@ -430,6 +430,53 @@ const ENEMY_ATTACH: Record<string, AttachSpec[]> = {
   ],
 };
 
+// 본체 GLB에 "손 본 100% 스킨"으로 같이 들어있는 무기(예: reaper 낫)를 다시 쥐여주는 스펙.
+// 원본은 자루가 손가락 방향(=팔 연장선)으로 박혀 있어 주먹이 자루를 쥐지 않고 팔에서 막대가 뻗어 나온 꼴.
+// → 스킨 메시를 손 본 로컬 정적 메시로 굽고, 자루의 grip 지점을 손바닥(palm)으로 옮긴 뒤 rot(손 본 로컬, XYZ 오일러)로 재배치.
+// 단위는 손 본 로컬(Mixamo cm). rot은 idle에서 날이 머리 위·정면, attack에서 위로 들었다 앞쪽 아래로 베도록 탐색·튜닝한 값.
+interface RegripSpec { bone: string; grip: Vec3; palm: Vec3; rot: Vec3; scale: number; }
+const ENEMY_REGRIP: Record<string, RegripSpec> = {
+  reaper: { bone: "righthand", grip: [-3, 25, -2], palm: [0, 8, 3], rot: [Math.PI / 4, (-150 * Math.PI) / 180, Math.PI / 12], scale: 0.85 },
+};
+
+function regripSkinnedProps(root: THREE.Object3D, id: string) {
+  const spec = ENEMY_REGRIP[id];
+  if (!spec) return;
+  const hand = findBone(root, spec.bone) as THREE.Bone | null;
+  if (!hand || !(hand as THREE.Bone).isBone) return;
+  root.updateMatrixWorld(true);
+  const targets: THREE.SkinnedMesh[] = [];
+  root.traverse((o) => {
+    const sm = o as THREE.SkinnedMesh;
+    if (!sm.isSkinnedMesh) return;
+    const bi = sm.skeleton.bones.indexOf(hand);
+    if (bi < 0) return;
+    const si = sm.geometry.getAttribute("skinIndex"), sw = sm.geometry.getAttribute("skinWeight");
+    if (!si || !sw) return;
+    for (let i = 0; i < si.count; i++) if (si.getX(i) !== bi || sw.getX(i) < 0.99) return; // 손 본에 100% 묶인 메시만(=무기)
+    targets.push(sm);
+  });
+  const fix = new THREE.Matrix4()
+    .makeTranslation(spec.palm[0], spec.palm[1], spec.palm[2])
+    .multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(spec.rot[0], spec.rot[1], spec.rot[2])))
+    .multiply(new THREE.Matrix4().makeScale(spec.scale, spec.scale, spec.scale))
+    .multiply(new THREE.Matrix4().makeTranslation(-spec.grip[0], -spec.grip[1], -spec.grip[2]));
+  for (const sm of targets) {
+    const bi = sm.skeleton.bones.indexOf(hand);
+    // 바인드 공간 → 손 본 로컬: three 스키닝(bindMatrixInverse·boneWorld·boneInverse·bindMatrix)을 손 본 기준으로 풀어 씀
+    const toHand = new THREE.Matrix4().copy(hand.matrixWorld).invert()
+      .multiply(sm.matrixWorld).multiply(sm.bindMatrixInverse)
+      .multiply(hand.matrixWorld).multiply(sm.skeleton.boneInverses[bi]).multiply(sm.bindMatrix);
+    const g = sm.geometry.clone();
+    g.deleteAttribute("skinIndex"); g.deleteAttribute("skinWeight");
+    g.applyMatrix4(toHand).applyMatrix4(fix);
+    const mesh = new THREE.Mesh(g, sm.material);
+    mesh.name = `${sm.name}_held`; mesh.castShadow = true; mesh.frustumCulled = false;
+    hand.add(mesh);
+    sm.removeFromParent();
+  }
+}
+
 // 설정된 몬스터의 무기 프롭 GLB를 손 본에 부착(정규화·중심 조정 끝난 root에 대해 호출).
 async function attachEnemyProps(root: THREE.Object3D, base: string, id: string, gltf: GLTFLoader, outline: boolean) {
   const specs = ENEMY_ATTACH[id];
@@ -501,6 +548,7 @@ export async function loadEnemyTemplate(id: string, outline = false): Promise<En
     }
   });
   const root = new THREE.Group(); root.add(inner);
+  regripSkinnedProps(root, id);
   await attachEnemyProps(root, base, id, gltfL, outline);
   for (const c of emb) stripRootMotion(c); // 전체 내장 클립도 루트모션 제거(스킬용)
   return { root, clips: { idle: stripRootMotion(idle), run: stripRootMotion(run), attack: stripRootMotion(attack) }, anims: emb };

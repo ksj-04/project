@@ -1,0 +1,1011 @@
+import * as THREE from "three";
+import { Vfx, TEX_FLARE, TEX_GLOW, TEX_RING, TEX_SMOKE } from "./vfx";
+import { palOf, TRAIT_BY_ID, type FxPalette } from "./traits";
+
+// ---------------------------------------------------------------------------
+// 캐릭터 전용 스킬 런타임
+// - 각 캐릭터의 기본 능력 + 강화 특성(traits.ts)의 효과와 연출을 담당.
+// - 엔진(engine3d)은 SkillHost 인터페이스로 최소한의 기능만 노출한다.
+// ---------------------------------------------------------------------------
+
+export interface SkEnemy {
+  id: number; obj: THREE.Object3D; radius: number; isBoss: boolean; hp: number; maxHp: number; stun: number; slow: number;
+  burn?: number; burnDps?: number;
+}
+export interface SkillHost {
+  vfx: Vfx; player: THREE.Object3D;
+  enemies(): SkEnemy[];
+  angle(): number; moving(): boolean;
+  dmgMult(): number; ground(x: number, z: number): number;
+  /** dmg는 최종 피해(배율 포함). quiet=true면 타격 연출/특성 훅 생략(지속 피해용) */
+  hit(e: SkEnemy, dmg: number, kx: number, kz: number, quiet?: boolean): void;
+  heal(n: number): void; maxHp(): number;
+  shake(n: number): void;
+  sfx(freq: number, dur: number, type?: OscillatorType, gain?: number): void;
+  patch(x: number, z: number, r: number, life: number, dmg: number, slow: number, color: number): void;
+  refire(dx: number, dz: number): void;
+  mulFireRate(f: number): void;
+  addRift(x: number, z: number): void;
+  killStacks(): number;
+}
+
+type ShotKind = "orb" | "lance" | "wave" | "rocket" | "bat" | "phoenix" | "arrow" | "gale";
+interface Shot {
+  kind: ShotKind; x: number; z: number; h: number; vx: number; vz: number; speed: number; life: number; age: number;
+  r: number; dmg: number; pierce: number; knock: number; home: number; hit: Set<number>;
+  color: number; hot: number; size: number;
+  obj?: THREE.Object3D; fx?: ReturnType<Vfx["add"]>;
+  onHit?: (e: SkEnemy, s: Shot) => void; onEnd?: (s: Shot) => void; acc: number;
+}
+interface Zone { x: number; z: number; r: number; life: number; max: number; every: number; t: number; tick?: (zn: Zone) => void; upd?: (zn: Zone, dt: number) => void; end?: (zn: Zone) => void; data?: Record<string, number>; }
+interface Fall { t: number; dur: number; sx: number; sy: number; sz: number; tx: number; ty: number; tz: number; arc: number; size: number; color: number; hot: number; deep: number; smoke: boolean; onLand: () => void; }
+
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+const TAU = Math.PI * 2;
+
+export class SkillRuntime {
+  lv: Record<string, number> = {};
+  mods = { pierce: 0, ricochet: 0, crit: 0, dmgTaken: 1, bulletDmg: 1, arrowDmg: 1, meleeRange: 0, riftCount: 0, riftKills: 0, shatterMul: 1, shatterR: 0 };
+  private P: FxPalette;
+  private cd: Record<string, number> = {};
+  private tasks: { t: number; fn: () => void }[] = [];
+  private shots: Shot[] = []; private zones: Zone[] = []; private falls: Fall[] = [];
+  private mines: { x: number; z: number; y: number; arm: number; blink: number; fx: ReturnType<Vfx["add"]> }[] = [];
+  private drones: { grp: THREE.Group; fx: ReturnType<Vfx["add"]>; cd: number }[] = [];
+  private hands: { pivot: THREE.Group; fx: ReturnType<Vfx["add"]>; len: number; ang: number; spd: number }[] = [];
+  private touch = new Map<number, number>();
+  private inEcho = false; private chain = 0; private burnT = 0; private dronePhase = 0;
+
+  constructor(private h: SkillHost, private ability: string) { this.P = palOf(ability); }
+
+  L(id: string): number { return this.lv[id] ?? 0; }
+  /** 특성 1레벨 획득. 즉시 반영되는 수치(mods)를 갱신한다 */
+  add(id: string) {
+    if (!TRAIT_BY_ID[id]) return;
+    const n = (this.lv[id] = this.L(id) + 1);
+    const m = this.mods;
+    switch (id) {
+      case "kn_bulwark": m.dmgTaken = 1 - 0.08 * n; break;
+      case "so_ap": m.pierce = n; m.bulletDmg = 1 + 0.06 * n; break;
+      case "ar_ricochet": m.ricochet = n; m.arrowDmg = 1 + 0.05 * n; break;
+      case "ar_eagle": m.crit = 0.07 * n; break;
+      case "me_overclock": this.h.mulFireRate(1.08); break;
+      case "op_wave": m.meleeRange = 0.5 * n; break;
+      case "ri_fast": m.riftCount = n; break;
+      case "ri_collapse": m.riftKills = 4 * n; break;
+      case "ri_shatter": m.shatterMul = 1 + 0.2 * n; m.shatterR = 0.3 * n; break;
+      case "me_drone": this.buildDrones(); break;
+      case "ch_hands": this.buildHands(); break;
+    }
+    // 획득 연출
+    const p = this.h.player.position, gy = this.h.ground(p.x, p.z);
+    this.h.vfx.circle(p.x, gy, p.z, 3.2, this.P.c, { hot: this.P.hot, life: 0.9, spin: 2.4 });
+    this.h.vfx.motes(p.x, gy, p.z, 2.2, 18, this.P.hot, 5);
+  }
+
+  // ----- 유틸 -----
+  private after(t: number, fn: () => void) { this.tasks.push({ t, fn }); }
+  private tick(id: string, period: number, dt: number): boolean {
+    const t = (this.cd[id] ?? Math.min(period, 1.2 + Math.random())) - dt;
+    if (t <= 0) { this.cd[id] = Math.max(0.15, period); return true; }
+    this.cd[id] = t; return false;
+  }
+  private retry(id: string) { this.cd[id] = 0.3; }
+  private nearest(x: number, z: number, maxD: number, ex?: Set<number>): SkEnemy | null {
+    let best: SkEnemy | null = null, bd = maxD * maxD;
+    for (const e of this.h.enemies()) { if (ex?.has(e.id)) continue; const dx = e.obj.position.x - x, dz = e.obj.position.z - z; const d = dx * dx + dz * dz; if (d < bd) { bd = d; best = e; } }
+    return best;
+  }
+  private near(maxD: number): SkEnemy | null { const p = this.h.player.position; return this.nearest(p.x, p.z, maxD); }
+  private randoms(maxD: number, n: number): SkEnemy[] {
+    const p = this.h.player.position; const pool = this.h.enemies().filter((e) => { const dx = e.obj.position.x - p.x, dz = e.obj.position.z - p.z; return dx * dx + dz * dz <= maxD * maxD; });
+    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    return pool.slice(0, n);
+  }
+  /** 적이 가장 밀집한 지점(샘플링) */
+  private cluster(maxD: number): { x: number; z: number } | null {
+    const c = this.randoms(maxD, 6); if (c.length === 0) return null;
+    let best = c[0], bn = -1; const all = this.h.enemies();
+    for (const e of c) { let n = 0; for (const o of all) { const dx = o.obj.position.x - e.obj.position.x, dz = o.obj.position.z - e.obj.position.z; if (dx * dx + dz * dz < 36) n++; } if (n > bn) { bn = n; best = e; } }
+    return { x: best.obj.position.x, z: best.obj.position.z };
+  }
+  /** 원형 범위 피해. 맞은 수 반환 */
+  private area(x: number, z: number, r: number, dmg: number, knock: number, fn?: (e: SkEnemy) => void, quiet = false): number {
+    const arr = this.h.enemies(); let n = 0;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const e = arr[i]; if (!e) continue;
+      const dx = e.obj.position.x - x, dz = e.obj.position.z - z; const rr = r + e.radius; const d2 = dx * dx + dz * dz;
+      if (d2 > rr * rr) continue;
+      const d = Math.sqrt(d2) || 1; fn?.(e);
+      this.h.hit(e, dmg, (dx / d) * knock, (dz / d) * knock, quiet); n++;
+    }
+    return n;
+  }
+  /** 직선(캡슐) 범위 피해 */
+  private line(x: number, z: number, dx: number, dz: number, len: number, w: number, dmg: number, knock: number, fn?: (e: SkEnemy) => void): number {
+    const arr = this.h.enemies(); let n = 0;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const e = arr[i]; if (!e) continue;
+      const ex = e.obj.position.x - x, ez = e.obj.position.z - z; const t = ex * dx + ez * dz;
+      if (t < -e.radius || t > len + e.radius) continue;
+      const px = ex - dx * t, pz = ez - dz * t;
+      if (px * px + pz * pz > (w * 0.5 + e.radius) ** 2) continue;
+      fn?.(e); this.h.hit(e, dmg, dx * knock, dz * knock); n++;
+    }
+    return n;
+  }
+  private dm(v: number) { return v * this.h.dmgMult(); }
+  private gy(x: number, z: number) { return this.h.ground(x, z); }
+  private aim(maxD: number): { dx: number; dz: number; e: SkEnemy | null } {
+    const p = this.h.player.position; const e = this.near(maxD);
+    if (e) { const dx = e.obj.position.x - p.x, dz = e.obj.position.z - p.z; const d = Math.hypot(dx, dz) || 1; return { dx: dx / d, dz: dz / d, e }; }
+    const a = this.h.angle(); return { dx: Math.sin(a), dz: Math.cos(a), e: null };
+  }
+
+  private shoot(kind: ShotKind, x: number, z: number, dx: number, dz: number, o: Partial<Shot> & { speed: number; life: number; dmg: number }): Shot {
+    const s: Shot = { kind, x, z, h: 1.1, vx: dx * o.speed, vz: dz * o.speed, age: 0, r: 0.6, pierce: 0, knock: 6, home: 0, hit: new Set(), color: this.P.c, hot: this.P.hot, size: 0.4, acc: 0, ...o };
+    const v = this.h.vfx;
+    if (kind === "lance") {
+      const { mesh, entry } = v.fresMesh(v.geo.crystal, s.color, s.hot, 0.8, 1.9); mesh.scale.set(0.2 * s.size * 2.5, 0.2 * s.size * 2.5, 1.5 * s.size * 2.5);
+      s.obj = mesh; s.fx = v.add(mesh, 99, undefined, [entry]);
+    } else if (kind === "wave") {
+      s.fx = v.slash(x, this.gy(x, z) + s.h, z, Math.atan2(dx, dz), { radius: s.r * 1.15, arc: 1.9, width: 0.5, color: s.color, hot: s.hot, life: s.life + 0.1, still: true, sparks: 6, grow: 0.5, int: 1.7, body: 0.3 });
+      s.obj = s.fx.obj;
+    }
+    this.shots.push(s); return s;
+  }
+  private fall(tx: number, tz: number, dur: number, off: [number, number, number], size: number, col: [number, number, number], onLand: () => void, arc = 0, smoke = true, from?: [number, number, number]) {
+    const ty = this.gy(tx, tz);
+    const s = from ?? [tx + off[0], ty + off[1], tz + off[2]];
+    this.falls.push({ t: 0, dur, sx: s[0], sy: s[1], sz: s[2], tx, ty, tz, arc, size, color: col[0], hot: col[1], deep: col[2], smoke, onLand });
+  }
+
+  // =========================================================================
+  update(dt: number) {
+    const h = this.h, v = h.vfx, P = this.P, p = h.player.position;
+    const px = p.x, pz = p.z, py = p.y, gyp = this.gy(px, pz);
+
+    for (let i = this.tasks.length - 1; i >= 0; i--) { const t = this.tasks[i]; t.t -= dt; if (t.t <= 0) { this.tasks.splice(i, 1); t.fn(); } }
+    this.chain = 0;
+
+    switch (this.ability) {
+      case "knight": this.upKnight(dt, px, py, pz, gyp); break;
+      case "skiskel": this.upSoldier(dt, px, py, pz); break;
+      case "archer": this.upArcher(dt, px, py, pz); break;
+      case "frost": this.upFrost(dt, px, py, pz, gyp); break;
+      case "pyro": this.upPyro(dt, px, py, pz, gyp); break;
+      case "mechanic": this.upMechanic(dt, px, py, pz, gyp); break;
+      case "chrono": this.upChrono(dt, px, py, pz, gyp); break;
+      case "onepunch": this.upOnepunch(dt, px, py, pz, gyp); break;
+      case "bloodmage": this.upBlood(dt, px, py, pz, gyp); break;
+      case "rift": this.upRift(dt, px, py, pz); break;
+    }
+
+    // 화상 지속 피해
+    this.burnT -= dt;
+    if (this.burnT <= 0) {
+      this.burnT = 0.25; const arr = h.enemies(); let shown = 0;
+      for (let i = arr.length - 1; i >= 0; i--) {
+        const e = arr[i]; if (!e || !e.burn || e.burn <= 0) continue;
+        e.burn -= 0.25;
+        if (shown++ < 24) { const q = e.obj.position; v.flame(q.x + rnd(-0.4, 0.4), q.y + rnd(0.6, 1.6), q.z + rnd(-0.4, 0.4), 0, rnd(1.5, 3), 0, 0.9, 0xffd060, 0xff4a10, 0.45); }
+        h.hit(e, (e.burnDps ?? 0) * 0.25, 0, 0, true);
+      }
+    }
+    this.updateShots(dt); this.updateZones(dt); this.updateFalls(dt);
+    if (this.touch.size > 200) this.touch.clear();
+    void P;
+  }
+
+  private updateShots(dt: number) {
+    const v = this.h.vfx;
+    for (let i = this.shots.length - 1; i >= 0; i--) {
+      const s = this.shots[i]; s.age += dt; s.life -= dt; s.acc += dt;
+      if (s.home > 0) {
+        const t = this.nearest(s.x, s.z, 36, s.hit);
+        if (t) { const dx = t.obj.position.x - s.x, dz = t.obj.position.z - s.z; const d = Math.hypot(dx, dz) || 1; const k = Math.min(1, s.home * dt); s.vx += (dx / d * s.speed - s.vx) * k; s.vz += (dz / d * s.speed - s.vz) * k; }
+      }
+      s.x += s.vx * dt; s.z += s.vz * dt;
+      const y = this.gy(s.x, s.z) + s.h; const sp = Math.hypot(s.vx, s.vz) || 1; const dx = s.vx / sp, dz = s.vz / sp;
+      if (s.obj) { s.obj.position.set(s.x, y, s.z); s.obj.rotation.y = Math.atan2(dx, dz); }
+      this.drawShot(s, y, dx, dz, dt);
+      let dead = s.life <= 0;
+      if (!dead) {
+        const arr = this.h.enemies();
+        for (let j = arr.length - 1; j >= 0; j--) {
+          const e = arr[j]; if (!e || s.hit.has(e.id)) continue;
+          const ex = e.obj.position.x - s.x, ez = e.obj.position.z - s.z;
+          if (ex * ex + ez * ez > (e.radius + s.r) ** 2) continue;
+          s.hit.add(e.id);
+          if (s.dmg > 0) this.h.hit(e, s.dmg, dx * s.knock, dz * s.knock);
+          s.onHit?.(e, s);
+          if (s.pierce <= 0) { dead = true; break; } s.pierce--;
+        }
+      }
+      if (dead) { s.onEnd?.(s); if (s.fx) v.kill(s.fx); this.shots.splice(i, 1); }
+    }
+  }
+  private drawShot(s: Shot, y: number, dx: number, dz: number, dt: number) {
+    const v = this.h.vfx;
+    switch (s.kind) {
+      case "orb":
+        v.glow(s.x, y, s.z, s.size * 3.2, s.color, 1.6); v.glow(s.x, y, s.z, s.size * 1.4, s.hot, 2.6);
+        v.streak(s.x, y, s.z, dx, 0, dz, 1.7, s.size * 0.8, s.color, 0.2, s.hot);
+        break;
+      case "arrow":
+        v.streak(s.x, y, s.z, dx, 0, dz, 2.4, 0.14, s.color, 0.16, s.hot); v.glow(s.x, y, s.z, 0.7, s.hot, 2);
+        break;
+      case "lance":
+        v.streak(s.x, y, s.z, dx, 0, dz, 2.6, s.size * 0.9, s.color, 0.24, s.hot); v.glow(s.x + dx, y, s.z + dz, s.size * 2.4, s.hot, 2);
+        if (Math.random() < 0.6) v.emit(s.x, y, s.z, rnd(-1, 1), rnd(-0.5, 1.5), rnd(-1, 1), { tex: TEX_GLOW, life: 0.5, size: 0.2, size1: 0.02, color: s.hot, color1: s.color, hdr: 2, grav: 3 });
+        break;
+      case "wave":
+        if (Math.random() < 0.7) { const o = rnd(-s.r, s.r); v.emit(s.x - dz * o, y + rnd(-0.4, 0.4), s.z + dx * o, -dx * 4, rnd(0, 2), -dz * 4, { life: 0.3, size: 0.09, size1: 0.02, color: s.hot, color1: s.color, hdr: 2.6, stretch: 0.5 }); }
+        break;
+      case "rocket":
+        v.glow(s.x, y, s.z, 1.5, 0xffd9a0, 2.6); v.streak(s.x, y, s.z, dx, 0, dz, 1.4, 0.3, 0xdfe6ee, 0.08, 0xffffff);
+        v.flame(s.x - dx * 0.6, y, s.z - dz * 0.6, -dx * 5 + rnd(-1, 1), rnd(-0.5, 1), -dz * 5 + rnd(-1, 1), 0.7, 0xffe9a0, 0xff5a1a, 0.3);
+        if (s.acc > 0.05) { s.acc = 0; v.smoke(s.x - dx, y, s.z - dz, 1, 0.7, 0x3a3632, 0.8, 0.1); }
+        break;
+      case "bat": {
+        const f = Math.sin(s.age * 26) * 0.7;
+        v.glow(s.x, y + f * 0.2, s.z, 0.9, s.color, 1.6);
+        v.streak(s.x - dz * 0.35, y + f * 0.35, s.z + dx * 0.35, -dz, f, dx, 0.8, 0.22, s.color, 0.1, 0x3a0612);
+        v.streak(s.x + dz * 0.35, y + f * 0.35, s.z - dx * 0.35, dz, f, -dx, 0.8, 0.22, s.color, 0.1, 0x3a0612);
+        v.streak(s.x, y, s.z, dx, 0, dz, 1.2, 0.16, s.color, 0.18);
+        break; }
+      case "gale":
+        v.streak(s.x, y, s.z, dx, 0, dz, 4.5, 0.5, s.color, 0.26, s.hot); v.glow(s.x + dx, y, s.z + dz, 2.2, s.hot, 2.2);
+        if (s.acc > 0.045) { s.acc = 0; v.emit(s.x, y, s.z, -dx * 3, 0, -dz * 3, { tex: TEX_RING, life: 0.3, size: 0.8, size1: 3.4, color: s.color, hdr: 1.5, alpha: 0.7 }); }
+        for (let k = 0; k < 2; k++) { const a = s.age * 22 + k * Math.PI; v.emit(s.x - dz * Math.cos(a) * 1.1, y + Math.sin(a) * 1.1, s.z + dx * Math.cos(a) * 1.1, -dx * 6, 0, -dz * 6, { life: 0.28, size: 0.16, size1: 0.03, color: s.hot, color1: s.color, hdr: 2.2, stretch: 0.3 }); }
+        break;
+      case "phoenix": {
+        const flap = Math.sin(s.age * 13);
+        v.glow(s.x + dx * 1.4, y, s.z + dz * 1.4, 3, 0xffe9a0, 1.8); v.glow(s.x, y, s.z, 5, s.color, 0.7);
+        for (let k = 0; k < 3; k++) v.flame(s.x - dx * rnd(0, 2.2) + rnd(-0.5, 0.5), y + rnd(-0.4, 0.6), s.z - dz * rnd(0, 2.2) + rnd(-0.5, 0.5), -dx * 6, rnd(0, 2), -dz * 6, 1.7, 0xffd060, 0xff4a10, 0.42);
+        for (const sd of [-1, 1]) for (let w = 1; w <= 3; w++) {
+          const o = w * 1.05 * sd; v.flame(s.x - dz * o - dx * w * 0.5, y + 0.3 + flap * w * 0.45, s.z + dx * o - dz * w * 0.5, -dx * 4, rnd(0, 1.5), -dz * 4, 1.25 - w * 0.2, 0xffc040, 0xff4a10, 0.3);
+        }
+        v.streak(s.x, y, s.z, dx, 0, dz, 5, 0.7, 0xff7a22, 0.3, 0xffffff);
+        if (s.acc > 0.14) { s.acc = 0; this.h.patch(s.x, s.z, 2.2, 1.6, this.dm(8), 0, 0xff6a2a); }
+        void dt; break; }
+    }
+  }
+  private updateZones(dt: number) {
+    for (let i = this.zones.length - 1; i >= 0; i--) {
+      const zn = this.zones[i]; zn.life -= dt; zn.t -= dt;
+      zn.upd?.(zn, dt);
+      if (zn.t <= 0) { zn.t = zn.every; zn.tick?.(zn); }
+      if (zn.life <= 0) { zn.end?.(zn); this.zones.splice(i, 1); }
+    }
+  }
+  private zone(x: number, z: number, r: number, life: number, every: number, o: Pick<Zone, "tick" | "upd" | "end" | "data">) { const zn: Zone = { x, z, r, life, max: life, every, t: every, ...o }; this.zones.push(zn); return zn; }
+  private updateFalls(dt: number) {
+    const v = this.h.vfx;
+    for (let i = this.falls.length - 1; i >= 0; i--) {
+      const f = this.falls[i]; f.t += dt; const k = Math.min(1, f.t / f.dur);
+      const kk = f.arc > 0 ? k : k * k; // 낙하는 가속, 투척은 등속 + 포물선
+      const x = f.sx + (f.tx - f.sx) * kk, z = f.sz + (f.tz - f.sz) * kk, y = f.sy + (f.ty - f.sy) * kk + Math.sin(Math.PI * k) * f.arc;
+      const ddx = f.tx - f.sx, ddy = f.ty - f.sy, ddz = f.tz - f.sz; const dl = Math.hypot(ddx, ddy, ddz) || 1;
+      v.glow(x, y, z, f.size * 2.3, f.color, 1.3); v.glow(x, y, z, f.size * 1.1, f.hot, 2.2);
+      v.streak(x, y, z, ddx / dl, ddy / dl, ddz / dl, f.size * 5, f.size * 0.9, f.color, 0.22, f.hot);
+      for (let n = 0; n < 2; n++) v.flame(x + rnd(-0.3, 0.3) * f.size, y + rnd(-0.3, 0.3) * f.size, z + rnd(-0.3, 0.3) * f.size, rnd(-1, 1), rnd(0, 2), rnd(-1, 1), f.size * 1.3, f.hot, f.deep, 0.4);
+      if (f.smoke && Math.random() < 0.4) v.smoke(x, y, z, 1, f.size * 0.9, 0x2a2420, 1, 0.2);
+      if (k >= 1) { this.falls.splice(i, 1); f.onLand(); }
+    }
+  }
+
+  // ----- 공용 폭발 -----
+  private boom(x: number, z: number, r: number, dmg: number, col: [number, number, number], o: { knock?: number; fn?: (e: SkEnemy) => void; smoke?: boolean; decal?: boolean; shake?: number } = {}) {
+    const y = this.gy(x, z);
+    this.h.vfx.explosion(x, y, z, r, col[0], col[1], { deep: col[2], smoke: o.smoke, decal: o.decal });
+    this.area(x, z, r, dmg, o.knock ?? 12, o.fn);
+    this.h.shake(o.shake ?? Math.min(0.5, 0.08 + r * 0.035));
+    this.h.sfx(70 + Math.random() * 30, 0.22, "sawtooth", 0.05);
+  }
+  private pal3(): [number, number, number] { return [this.P.c, this.P.hot, this.P.deep]; }
+
+  // ========================= 수습 기사 =========================
+  private upKnight(dt: number, px: number, py: number, pz: number, gy: number) {
+    const v = this.h.vfx, P = this.P;
+    const G = this.L("kn_guard");
+    if (this.tick("kn_base", 3 - 0.25 * G, dt)) {
+      const r = 6 + 0.6 * G;
+      v.shockwave(px, gy, pz, r, P.c, { hot: P.hot, life: 0.55, int: 2.4 }); v.circle(px, gy, pz, r * 0.72, 0xffd98a, { life: 0.7, spin: 2 });
+      v.burst(px, gy + 0.5, pz, P.c, 14, 8, P.hot); v.flash(px, py + 1, pz, P.c, 26, 12);
+      this.area(px, pz, r, this.dm(16 * (1 + 0.4 * G)), 12); this.h.shake(0.12); this.h.sfx(220, 0.12, "square", 0.04);
+    }
+    let n = this.L("kn_whirl");
+    if (n && this.tick("kn_whirl", 4.2 - 0.3 * n, dt)) {
+      const r = 5 + 0.4 * n, d = this.dm(26 + 10 * n) * 0.5; const a = this.h.angle();
+      const cut = (flip: boolean, tilt: number) => { const q = this.h.player.position; v.slash(q.x, q.y + 1.1, q.z, a, { radius: r, arc: 6.1, width: 0.34, color: P.c, hot: P.hot, life: 0.34, flip, tilt, sparks: 16, int: 2.8 }); this.area(q.x, q.z, r, d, 14); this.h.sfx(300, 0.08, "sawtooth", 0.04); };
+      cut(false, 0.08); this.after(0.17, () => cut(true, -0.1)); this.h.shake(0.15);
+    }
+    n = this.L("kn_wave");
+    if (n && this.tick("kn_wave", 3.4 - 0.3 * n, dt)) {
+      const t = this.aim(30); if (!t.e) this.retry("kn_wave");
+      else {
+        const cnt = n >= 5 ? 3 : n >= 3 ? 2 : 1; const base = Math.atan2(t.dx, t.dz);
+        for (let i = 0; i < cnt; i++) { const a = base + (i - (cnt - 1) / 2) * 0.3; this.shoot("wave", px, pz, Math.sin(a), Math.cos(a), { speed: 26, life: 0.95, r: 2.3, dmg: this.dm(22 + 9 * n), pierce: 999, knock: 9 }); }
+        v.slash(px, py + 1.1, pz, base, { radius: 3, arc: 2.2, color: P.c, hot: P.hot, life: 0.22, tilt: 0.5 }); this.h.sfx(520, 0.1, "triangle", 0.05);
+      }
+    }
+    n = this.L("kn_quake");
+    if (n && this.tick("kn_quake", 6 - 0.5 * n, dt)) {
+      const t = this.aim(26); if (!t.e) this.retry("kn_quake");
+      else {
+        const cnt = 5 + n, d = this.dm(30 + 12 * n);
+        v.slash(px, py + 1, pz, Math.atan2(t.dx, t.dz), { radius: 3.4, arc: 1.6, color: 0xffd98a, hot: 0xffffff, life: 0.25, tilt: Math.PI / 2 });
+        for (let i = 0; i < cnt; i++) this.after(0.08 + i * 0.065, () => {
+          const x = px + t.dx * (2.6 + i * 2.5), z = pz + t.dz * (2.6 + i * 2.5), y = this.gy(x, z); const sc = 1 + i * 0.06;
+          v.spike(x, y, z, 3.2 * sc, 0.8 * sc, 0x6e573c, 0xffc878, { life: 1.2 });
+          for (let k = 0; k < 3; k++) v.spike(x + rnd(-1.2, 1.2), y, z + rnd(-1.2, 1.2), rnd(1.2, 2.2), rnd(0.35, 0.5), 0x5c4831, 0xffb866, { life: 1.0, tiltX: rnd(-0.6, 0.6), tiltZ: rnd(-0.6, 0.6) });
+          v.decal(x, y, z, 2.6, 0xff8a2a, 0xffe2a8, 2.2); v.smoke(x, y, z, 2, 1.4, 0x6b5a48, 2.4, 0.8); v.burst(x, y + 0.3, z, 0xffc070, 8, 7);
+          this.area(x, z, 2.8, d, 6, (e) => { if (!e.isBoss) e.stun = Math.max(e.stun, 0.6); }); this.h.shake(0.1);
+        });
+        this.h.sfx(90, 0.3, "sawtooth", 0.06);
+      }
+    }
+    n = this.L("kn_judgment");
+    if (n && this.tick("kn_judgment", 9 - 0.8 * n, dt)) {
+      const c = this.cluster(34); if (!c) this.retry("kn_judgment");
+      else {
+        const r = 6 + 0.5 * n, y = this.gy(c.x, c.z), sc = r / 6;
+        v.circle(c.x, y, c.z, r, 0xffd98a, { hot: 0xffffff, life: 1.25, spin: 1.6, int: 2.2 });
+        const grp = new THREE.Group(); const mats: ReturnType<Vfx["fresMesh"]>["entry"][] = [];
+        const part = (geo: THREE.BufferGeometry, sx: number, sy: number, sz: number, yy: number, col: number) => { const m = v.fresMesh(geo, col, 0xffffff, 0.8, 2.2); m.mesh.scale.set(sx, sy, sz); m.mesh.position.y = yy; grp.add(m.mesh); mats.push(m.entry); };
+        part(v.geo.crystal, 0.75, 4.6, 0.2, 4.6, 0xffe2a0); part(v.geo.box, 3, 0.36, 0.5, 9.3, 0xffc45a); part(v.geo.box, 0.36, 2, 0.36, 10.4, 0x9fd0ff); part(v.geo.crystal, 0.5, 0.5, 0.5, 11.6, 0xffe2a0);
+        grp.scale.setScalar(sc); grp.position.set(c.x, y + 46, c.z); grp.rotation.y = rnd(0, TAU);
+        v.add(grp, 1.25, (k) => {
+          const q = Math.min(1, Math.max(0, (k - 0.2) / 0.36)); grp.position.y = y + 46 * (1 - q * q) - 0.6 * q;
+          const out = k > 0.75 ? 1 - (k - 0.75) / 0.25 : 1; for (const m of mats) m.mat.uniforms.uT.value = out;
+          if (q < 1) v.streak(c.x, grp.position.y + 4, c.z, 0, -1, 0, 9, 1.2 * sc, 0xffe2a0, 0.2, 0xffffff);
+        }, mats);
+        this.after(1.25 * 0.56, () => {
+          this.boom(c.x, c.z, r, this.dm(80 + 35 * n), [0xffd98a, 0xffffff, P.c], { fn: (e) => { if (!e.isBoss) e.stun = Math.max(e.stun, 1); }, shake: 0.7, knock: 16 });
+          v.pillar(c.x, y, c.z, r * 0.42, 30, 0xffe9b0, { life: 0.9, int: 2.8 }); v.shockwave(c.x, y, c.z, r * 1.6, 0xffffff, { life: 0.7 });
+        });
+        this.h.sfx(880, 0.3, "triangle", 0.05);
+      }
+    }
+  }
+
+  // ========================= 군인 =========================
+  private upSoldier(dt: number, px: number, py: number, pz: number) {
+    const v = this.h.vfx; const col: [number, number, number] = [0xff9a2a, 0xfff0b8, 0xd43a0a];
+    if (this.tick("so_base", 3.5, dt)) {
+      const t = this.randoms(42, 1)[0] ?? this.near(64);
+      if (!t) this.retry("so_base");
+      else {
+        const tx = t.obj.position.x, tz = t.obj.position.z; const N = this.L("so_napalm"), C = this.L("so_cluster");
+        v.circle(tx, this.gy(tx, tz), tz, 5.5, 0xff5a2a, { life: 0.6, spin: 3, int: 1.3 });
+        this.fall(tx, tz, 0.5, [0, 0, 0], 0.35, [0xffcf4d, 0xffffff, 0xff7a2a], () => {
+          this.boom(tx, tz, 5.5, this.dm(42), col);
+          this.h.patch(tx, tz, 3.2 + 0.5 * N, 1.6 + 0.6 * N, this.dm(14 * (1 + 0.3 * N)), 0, 0xff8a2a);
+          for (let i = 0; i < (C ? C + 1 : 0); i++) {
+            const a = (i / (C + 1)) * TAU + rnd(0, 0.6), d = rnd(3.4, 5.2); const bx = tx + Math.cos(a) * d, bz = tz + Math.sin(a) * d;
+            this.fall(bx, bz, 0.3 + i * 0.05, [0, 0, 0], 0.22, [0xffcf4d, 0xffffff, 0xff7a2a], () => this.boom(bx, bz, 3, this.dm(18 + 6 * C), col, { shake: 0.08 }), 2.2, false, [tx, this.gy(tx, tz) + 0.6, tz]);
+          }
+        }, 5, false, [px, py + 1.4, pz]);
+        this.h.sfx(420, 0.08, "square", 0.04);
+      }
+    }
+    let n = this.L("so_rocket");
+    if (n && this.tick("so_rocket", 4.2 - 0.35 * n, dt)) {
+      if (!this.near(44)) this.retry("so_rocket");
+      else {
+        const a0 = this.h.angle();
+        for (let i = 0; i < (n >= 4 ? 2 : 1); i++) {
+          const a = a0 + (i ? -1 : 1) * 0.9; const L = n;
+          this.shoot("rocket", px, pz, Math.sin(a), Math.cos(a), { speed: 21, life: 3, r: 0.8, dmg: 0, home: 4.5, h: 1.5, onHit: (_e, s) => this.boom(s.x, s.z, 4, this.dm(50 + 20 * L), col), onEnd: (s) => { if (s.life <= 0) this.boom(s.x, s.z, 4, this.dm(50 + 20 * L), col); } });
+          v.muzzle(px + Math.sin(a), py + 1.5, pz + Math.cos(a), Math.sin(a), Math.cos(a), 0xff9a2a, 1.6); v.smoke(px - Math.sin(a), py + 1.4, pz - Math.cos(a), 3, 0.9, 0x55504a, 1, 0.3);
+        }
+        this.h.sfx(160, 0.25, "sawtooth", 0.05);
+      }
+    }
+    n = this.L("so_airstrike");
+    if (n && this.tick("so_airstrike", 10 - 0.8 * n, dt)) {
+      const c = this.cluster(40); if (!c) this.retry("so_airstrike");
+      else {
+        const cnt = 4 + n, a = rnd(0, TAU), ax = Math.cos(a), az = Math.sin(a), d = this.dm(55 + 18 * n);
+        for (let i = 0; i < cnt; i++) {
+          const o = (i - (cnt - 1) / 2) * 4.2; const x = c.x + ax * o + rnd(-1, 1), z = c.z + az * o + rnd(-1, 1);
+          v.circle(x, this.gy(x, z), z, 4.2, 0xff3a1a, { life: 0.55 + i * 0.11, spin: 4, int: 1.4 });
+          this.after(0.1 + i * 0.11, () => this.fall(x, z, 0.42, [-ax * 14, 42, -az * 14], 0.55, [0xffb23a, 0xffffff, 0xff4a0a], () => this.boom(x, z, 4.5, d, col, { shake: 0.28 })));
+        }
+        this.h.sfx(60, 0.6, "sawtooth", 0.05); this.h.sfx(1200, 0.5, "sine", 0.02);
+      }
+    }
+  }
+
+  // ========================= 견습 궁수 =========================
+  private upArcher(dt: number, px: number, py: number, pz: number) {
+    const v = this.h.vfx, P = this.P;
+    let n = this.L("ar_gale");
+    if (n && this.tick("ar_gale", 4 - 0.3 * n, dt)) {
+      const t = this.aim(34); if (!t.e) this.retry("ar_gale");
+      else {
+        this.shoot("gale", px, pz, t.dx, t.dz, { speed: 36, life: 1.1, r: 1.7, dmg: this.dm(40 + 16 * n), pierce: 999, knock: 16 });
+        v.muzzle(px + t.dx, py + 1.2, pz + t.dz, t.dx, t.dz, P.c, 2.2, P.hot); v.shockwave(px, this.gy(px, pz), pz, 3.5, P.c, { life: 0.35 });
+        this.h.sfx(700, 0.16, "triangle", 0.05);
+      }
+    }
+    n = this.L("ar_rain");
+    if (n && this.tick("ar_rain", 7 - 0.6 * n, dt)) {
+      const c = this.cluster(36); if (!c) this.retry("ar_rain");
+      else {
+        const r = 5 + 0.4 * n, y = this.gy(c.x, c.z), d = this.dm(10 + 5 * n);
+        v.circle(c.x, y, c.z, r, P.c, { hot: P.hot, life: 1.9, spin: 1.2 });
+        v.streak(px, py + 3, pz, 0, 1, 0, 6, 0.3, P.c, 0.3, P.hot);
+        this.after(0.35, () => this.zone(c.x, c.z, r, 1.35, 0.2, {
+          upd: (zn) => { for (let i = 0; i < 5; i++) { const a = rnd(0, TAU), q = Math.sqrt(Math.random()) * zn.r; v.emit(zn.x + Math.cos(a) * q - 1.2, y + rnd(9, 15), zn.z + Math.sin(a) * q, 4, -52, 0, { life: 0.26, size: 0.12, color: P.hot, color1: P.c, hdr: 2.6, stretch: 0.42 }); } },
+          tick: (zn) => {
+            this.area(zn.x, zn.z, zn.r, d, 3);
+            for (let i = 0; i < 6; i++) { const a = rnd(0, TAU), q = Math.sqrt(Math.random()) * zn.r; const hx = zn.x + Math.cos(a) * q, hz = zn.z + Math.sin(a) * q; v.hit(hx, this.gy(hx, hz) + 0.2, hz, P.c, 0.7, P.hot); }
+          },
+        }));
+        this.h.sfx(900, 0.2, "triangle", 0.04);
+      }
+    }
+  }
+
+  // ========================= 빙설의 소환사 =========================
+  private iceBurst(x: number, y: number, z: number, n: number, spd: number) {
+    const v = this.h.vfx;
+    for (let i = 0; i < n; i++) { const a = rnd(0, TAU), s = rnd(0.3, 1) * spd; v.emit(x, y, z, Math.cos(a) * s, rnd(1, 6), Math.sin(a) * s, { tex: Math.random() < 0.3 ? TEX_FLARE : TEX_GLOW, life: rnd(0.5, 1), size: rnd(0.14, 0.3), size1: 0.02, color: 0xffffff, color1: this.P.c, hdr: 2.2, drag: 2.4, grav: 4, spin: rnd(-4, 4) }); }
+    v.emit(x, y + 0.4, z, 0, 0.5, 0, { tex: TEX_SMOKE, life: 0.7, size: 1.2, size1: 2.8, color: 0xcfefff, hdr: 0.7, alpha: 0.16, add: 0.7 });
+  }
+  private upFrost(dt: number, px: number, py: number, pz: number, gy: number) {
+    const v = this.h.vfx, P = this.P; const N = this.L("fr_nova");
+    if (this.tick("fr_base", 6 - 0.5 * N, dt)) {
+      v.shockwave(px, gy, pz, 16, P.c, { hot: P.hot, life: 0.85, int: 2.2 }); v.circle(px, gy, pz, 7, P.c, { hot: P.hot, life: 1.1, spin: -1.4 });
+      for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU, rr = i % 2 ? 4.2 : 6.8; const x = px + Math.cos(a) * rr, z = pz + Math.sin(a) * rr; v.spike(x, this.gy(x, z), z, rnd(1.6, 3), rnd(0.4, 0.7), P.deep, P.hot, { delay: rr * 0.02, life: 1.1, tiltX: Math.sin(a) * 0.4, tiltZ: -Math.cos(a) * 0.4 }); }
+      this.iceBurst(px, py + 1, pz, 26, 12); v.flash(px, py + 1.5, pz, P.c, 40, 20, 0.4);
+      const d = N ? this.dm(14 * N) : 0; const arr = this.h.enemies();
+      for (let i = arr.length - 1; i >= 0; i--) {
+        const e = arr[i]; if (!e) continue; const dx = e.obj.position.x - px, dz = e.obj.position.z - pz; if (dx * dx + dz * dz > 256) continue;
+        e.slow = Math.max(e.slow, 3); if (!e.isBoss) e.stun = Math.max(e.stun, 1.2 + 0.2 * N);
+        if (d > 0) this.h.hit(e, d, 0, 0);
+      }
+      this.h.sfx(1400, 0.25, "sine", 0.04); this.h.sfx(200, 0.2, "triangle", 0.04);
+    }
+    let n = this.L("fr_lance");
+    if (n && this.tick("fr_lance", 2.2 - 0.2 * n, dt)) {
+      const cnt = 1 + Math.floor(n / 2); const ex = new Set<number>(); let any = false;
+      for (let i = 0; i < cnt; i++) {
+        const t = this.nearest(px, pz, 30, ex); if (!t) break; ex.add(t.id); any = true;
+        const dx = t.obj.position.x - px, dz = t.obj.position.z - pz, d = Math.hypot(dx, dz) || 1;
+        this.shoot("lance", px + dx / d, pz + dz / d, dx / d, dz / d, { speed: 32, life: 1.2, r: 0.9, dmg: this.dm(24 + 9 * n), pierce: 3, knock: 5, size: 0.42, onHit: (e, s) => { e.slow = Math.max(e.slow, 2); this.iceBurst(s.x, this.gy(s.x, s.z) + 1.1, s.z, 5, 5); } });
+        v.muzzle(px + dx / d, py + 1.2, pz + dz / d, dx / d, dz / d, P.c, 1.3, P.hot);
+      }
+      if (!any) this.retry("fr_lance"); else this.h.sfx(1100, 0.07, "triangle", 0.035);
+    }
+    n = this.L("fr_spikes");
+    if (n && this.tick("fr_spikes", 4.5 - 0.4 * n, dt)) {
+      const ts = this.randoms(30, 3 + n); if (ts.length === 0) this.retry("fr_spikes");
+      const d = this.dm(26 + 10 * n);
+      ts.forEach((t, i) => { const x = t.obj.position.x, z = t.obj.position.z; this.after(i * 0.07, () => this.iceSpikes(x, z, 2.4, d, 0.8)); });
+    }
+    n = this.L("fr_blizzard");
+    if (n) {
+      const r = 6 + 0.6 * n;
+      for (let i = 0; i < 4; i++) { const a = rnd(0, TAU), q = Math.sqrt(Math.random()) * r; v.emit(px + Math.cos(a) * q, py + rnd(0.2, 3.4), pz + Math.sin(a) * q, -Math.sin(a) * 9 - Math.cos(a) * 2, rnd(-1.5, 0.5), Math.cos(a) * 9 - Math.sin(a) * 2, { tex: Math.random() < 0.2 ? TEX_FLARE : TEX_GLOW, life: rnd(0.4, 0.8), size: rnd(0.1, 0.24), color: 0xffffff, color1: P.c, hdr: 2, stretch: Math.random() < 0.5 ? 0.12 : 0, drag: 0.5 }); }
+      if (this.tick("fr_bliz_t", 0.5, dt)) this.area(px, pz, r, this.dm(5 + 3 * n), 0, (e) => { e.slow = Math.max(e.slow, 1); }, true);
+      if (this.tick("fr_bliz_ring", 1.6, dt)) v.shockwave(px, gy, pz, r, P.c, { life: 0.9, int: 0.6, body: 0 });
+    }
+    n = this.L("fr_comet");
+    if (n && this.tick("fr_comet", 10 - 0.8 * n, dt)) {
+      const c = this.cluster(36); if (!c) this.retry("fr_comet");
+      else {
+        const r = 7 + 0.5 * n, y = this.gy(c.x, c.z), L = n;
+        v.circle(c.x, y, c.z, r, P.c, { hot: P.hot, life: 1.15, spin: -2, int: 2.2 });
+        this.after(0.3, () => this.fall(c.x, c.z, 0.7, [-16, 44, -9], 1.5, [P.c, 0xffffff, P.deep], () => {
+          this.boom(c.x, c.z, r, this.dm(90 + 40 * L), [P.c, 0xffffff, P.deep], { smoke: false, shake: 0.75, fn: (e) => { e.slow = Math.max(e.slow, 4); if (!e.isBoss) e.stun = Math.max(e.stun, 1.5); } });
+          for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU, rr = r * rnd(0.35, 0.8); const x = c.x + Math.cos(a) * rr, z = c.z + Math.sin(a) * rr; v.spike(x, this.gy(x, z), z, rnd(2.4, 4.6), rnd(0.6, 1), P.deep, P.hot, { life: 1.6, tiltX: Math.sin(a) * 0.5, tiltZ: -Math.cos(a) * 0.5 }); }
+          v.spike(c.x, y, c.z, 6.5, 1.5, P.c, 0xffffff, { life: 1.8 }); v.pillar(c.x, y, c.z, r * 0.3, 22, P.c, { hot: 0xffffff, life: 0.8 });
+          this.iceBurst(c.x, y + 1, c.z, 36, 16); this.h.patch(c.x, c.z, r * 0.7, 3, this.dm(6), 1, 0x8fd4ff);
+        }, 0, false));
+        this.h.sfx(1600, 0.4, "sine", 0.04);
+      }
+    }
+  }
+  private iceSpikes(x: number, z: number, r: number, dmg: number, stun: number) {
+    const v = this.h.vfx, P = this.P, y = this.gy(x, z);
+    v.spike(x, y, z, rnd(2.8, 3.6), 0.8, P.c, P.hot, { life: 1.15 });
+    for (let k = 0; k < 4; k++) { const a = (k / 4) * TAU + rnd(0, 0.8); v.spike(x + Math.cos(a) * 0.9, y, z + Math.sin(a) * 0.9, rnd(1.2, 2.1), rnd(0.35, 0.5), P.deep, P.hot, { life: 1.0, tiltX: Math.sin(a) * 0.55, tiltZ: -Math.cos(a) * 0.55 }); }
+    v.shockwave(x, y, z, r * 1.2, P.c, { life: 0.4 }); this.iceBurst(x, y + 0.6, z, 8, 6);
+    this.area(x, z, r, dmg, 4, (e) => { e.slow = Math.max(e.slow, 2); if (!e.isBoss) e.stun = Math.max(e.stun, stun); });
+    this.h.sfx(1300 + Math.random() * 300, 0.06, "triangle", 0.03);
+  }
+
+  // ========================= 화염술사 =========================
+  private upPyro(dt: number, px: number, py: number, pz: number, gy: number) {
+    const v = this.h.vfx, P = this.P, col = this.pal3(); const M = this.L("py_meteor");
+    if (this.tick("py_base", 2, dt)) {
+      const cnt = 1 + (M >= 2 ? 1 : 0) + (M >= 4 ? 1 : 0); const ts = this.randoms(34, cnt); if (ts.length === 0) { const t = this.near(60); if (t) ts.push(t); }
+      if (ts.length === 0) this.retry("py_base");
+      ts.forEach((t, i) => {
+        const x = t.obj.position.x, z = t.obj.position.z;
+        v.circle(x, this.gy(x, z), z, 5, P.c, { hot: P.hot, life: 0.62 + i * 0.14, spin: 2.5, int: 1.5 });
+        this.after(i * 0.14, () => this.fall(x, z, 0.46, [rnd(8, 13), 36, rnd(-6, 6)], 0.9, col, () => {
+          this.boom(x, z, 5, this.dm(26 * (1 + 0.2 * M)), col); this.h.patch(x, z, 3.6, 2.2, this.dm(10), 0, 0xff6a2a);
+        }));
+      });
+    }
+    let n = this.L("py_pillar");
+    if (n && this.tick("py_pillar", 3.6 - 0.3 * n, dt)) {
+      const ts = this.randoms(30, 2 + Math.floor(n / 2)); if (ts.length === 0) this.retry("py_pillar");
+      const d = this.dm(30 + 12 * n);
+      for (const t of ts) {
+        const x = t.obj.position.x, z = t.obj.position.z, y = this.gy(x, z);
+        v.circle(x, y, z, 2.8, P.c, { hot: P.hot, life: 0.8, spin: 5, int: 1.8 });
+        this.after(0.45, () => {
+          v.pillar(x, y, z, 2.3, 13, P.c, { hot: P.hot, life: 0.85, int: 2.6 }); v.pillar(x, y, z, 1.1, 16, P.hot, { hot: 0xffffff, life: 0.6, int: 3 });
+          v.burst(x, y + 0.4, z, P.c, 16, 9, P.hot); v.decal(x, y, z, 3, P.deep, P.hot, 2.4); v.flash(x, y + 2, z, P.c, 50, 16, 0.4);
+          for (let k = 0; k < 8; k++) v.flame(x + rnd(-1.4, 1.4), y + rnd(0, 2), z + rnd(-1.4, 1.4), 0, rnd(6, 14), 0, 1.6, P.hot, P.deep, 0.6);
+          this.area(x, z, 2.6, d, 5); this.h.shake(0.12); this.h.sfx(140, 0.18, "sawtooth", 0.045);
+        });
+      }
+    }
+    n = this.L("py_ring");
+    if (n && this.tick("py_ring", 5 - 0.4 * n, dt)) {
+      const R = 9 + n, d = this.dm(28 + 11 * n); const seen = new Set<number>();
+      v.shockwave(px, gy, pz, R, P.c, { hot: P.hot, life: 0.7, int: 3 }); v.flash(px, py + 1, pz, P.c, 40, 18, 0.5);
+      this.zone(px, pz, R, 0.6, 99, {
+        upd: (zn) => {
+          const cur = zn.r * (1 - Math.pow(zn.life / zn.max, 3));
+          for (let i = 0; i < 14; i++) { const a = rnd(0, TAU); const x = zn.x + Math.cos(a) * cur, z = zn.z + Math.sin(a) * cur; v.flame(x, this.gy(x, z) + rnd(0.1, 1.2), z, Math.cos(a) * 3, rnd(2, 6), Math.sin(a) * 3, 1.5, P.hot, P.deep, 0.45); }
+          const arr = this.h.enemies();
+          for (let i = arr.length - 1; i >= 0; i--) { const e = arr[i]; if (!e || seen.has(e.id)) continue; const dx = e.obj.position.x - zn.x, dz = e.obj.position.z - zn.z, dd = Math.hypot(dx, dz) || 1; if (dd <= cur + e.radius) { seen.add(e.id); this.h.hit(e, d, dx / dd * 10, dz / dd * 10); } }
+        },
+      });
+      this.h.sfx(180, 0.3, "sawtooth", 0.05);
+    }
+    n = this.L("py_breath");
+    if (n && this.tick("py_breath", 5 - 0.4 * n, dt)) {
+      const rng = 9 + n; const t = this.aim(rng + 4); if (!t.e) this.retry("py_breath");
+      else {
+        const d = this.dm(9 + 4 * n);
+        this.zone(px, pz, rng, 1.0, 0.2, {
+          data: { dx: t.dx, dz: t.dz },
+          upd: (zn, ddt) => {
+            const q = this.h.player.position; zn.x = q.x; zn.z = q.z; const D = zn.data!;
+            const a = this.near(rng + 4); if (a) { const ax = a.obj.position.x - q.x, az = a.obj.position.z - q.z, al = Math.hypot(ax, az) || 1; D.dx += (ax / al - D.dx) * Math.min(1, ddt * 3); D.dz += (az / al - D.dz) * Math.min(1, ddt * 3); const l = Math.hypot(D.dx, D.dz) || 1; D.dx /= l; D.dz /= l; }
+            for (let i = 0; i < 7; i++) { const s = rnd(-0.42, 0.42), sp = rnd(15, 24); const fx = D.dx + D.dz * s, fz = D.dz - D.dx * s; v.flame(q.x + D.dx * 1.2, q.y + 1.35, q.z + D.dz * 1.2, fx * sp, rnd(-1, 2.5), fz * sp, rnd(0.8, 1.7), i % 3 ? 0xffc850 : 0xffe9a0, 0xff4a10, rnd(0.34, 0.5)); }
+            v.glow(q.x + D.dx * 1.3, q.y + 1.35, q.z + D.dz * 1.3, 1.6, P.hot, 1.8);
+            if (Math.random() < 0.5) v.flash(q.x + D.dx * 4, q.y + 1.5, q.z + D.dz * 4, P.c, 24, 14, 0.2);
+          },
+          tick: (zn) => {
+            const D = zn.data!; const arr = this.h.enemies();
+            for (let i = arr.length - 1; i >= 0; i--) { const e = arr[i]; if (!e) continue; const ex = e.obj.position.x - zn.x, ez = e.obj.position.z - zn.z, el = Math.hypot(ex, ez) || 1; if (el > rng + e.radius) continue; if ((ex * D.dx + ez * D.dz) / el < 0.86 && el > 2.5) continue; this.h.hit(e, d, D.dx * 3, D.dz * 3); }
+          },
+        });
+        this.h.sfx(110, 0.9, "sawtooth", 0.04);
+      }
+    }
+    n = this.L("py_phoenix");
+    if (n && this.tick("py_phoenix", 11 - n, dt)) {
+      const t = this.aim(40); if (!t.e) this.retry("py_phoenix");
+      else {
+        const L = n;
+        this.shoot("phoenix", px, pz, t.dx, t.dz, { speed: 25, life: 1.6, r: 3.1, dmg: this.dm(70 + 30 * L), pierce: 999, knock: 7, h: 2, onEnd: (s) => this.boom(s.x, s.z, 5.5, this.dm(40 + 15 * L), col) });
+        v.circle(px, gy, pz, 4.5, P.c, { hot: P.hot, life: 0.9, spin: 4 }); v.burst(px, py + 1.5, pz, P.c, 26, 10, P.hot); v.flash(px, py + 2, pz, P.c, 60, 20, 0.5);
+        this.h.sfx(660, 0.5, "sawtooth", 0.05); this.h.shake(0.2);
+      }
+    }
+  }
+
+  // ========================= 기계공학자 =========================
+  private buildDrones() {
+    const v = this.h.vfx; for (const d of this.drones) v.kill(d.fx); this.drones = [];
+    const cnt = 1 + Math.floor(this.L("me_drone") / 2);
+    for (let i = 0; i < cnt; i++) {
+      const grp = new THREE.Group();
+      const a = v.fresMesh(v.geo.crystal, 0x3a4a5e, this.P.c, 0.95, 1.4); a.mesh.scale.set(0.42, 0.24, 0.42); grp.add(a.mesh);
+      const b = v.fresMesh(v.geo.sphere, this.P.c, 0xffffff, 0.6, 2.6); b.mesh.scale.setScalar(0.15); b.mesh.position.y = -0.16; grp.add(b.mesh);
+      this.drones.push({ grp, fx: v.add(grp, 1e9, undefined, [a.entry, b.entry]), cd: rnd(0, 0.8) });
+    }
+  }
+  private upMechanic(dt: number, px: number, py: number, pz: number, gy: number) {
+    const v = this.h.vfx, P = this.P; const M = this.L("me_missile"), O = this.L("me_overclock");
+    if (this.tick("me_base", 0.9 * Math.pow(0.92, O), dt)) {
+      if (!this.near(40)) this.retry("me_base");
+      else {
+        const cnt = 2 + (M >= 2 ? 1 : 0) + (M >= 4 ? 1 : 0);
+        for (let i = 0; i < cnt; i++) {
+          const a = rnd(0, TAU);
+          this.shoot("orb", px, pz, Math.cos(a), Math.sin(a), { speed: 23, life: 2.2, r: 0.55, dmg: this.dm(16 * (1 + 0.15 * M)), pierce: 1, home: 5.5, size: 0.3, h: 1.6,
+            onHit: M >= 3 ? (_e, s) => { v.explosion(s.x, this.gy(s.x, s.z) + 0.6, s.z, 1.8, P.c, P.hot, { deep: P.deep, smoke: false, decal: false }); this.area(s.x, s.z, 2, s.dmg * 0.4, 4, undefined, true); } : undefined });
+        }
+        v.muzzle(px, py + 1.8, pz, 0, 0, P.c, 1.1);
+      }
+    }
+    let n = this.L("me_tesla");
+    if (n && this.tick("me_tesla", 2.4 - 0.2 * n, dt)) {
+      let t = this.near(18); if (!t) this.retry("me_tesla");
+      else {
+        const d = this.dm(18 + 8 * n); const seen = new Set<number>(); let from = new THREE.Vector3(px, py + 1.6, pz);
+        for (let j = 0; j < 3 + n && t; j++) {
+          seen.add(t.id); const to = new THREE.Vector3(t.obj.position.x, t.obj.position.y + 1.1, t.obj.position.z);
+          v.lightning(from, to, P.c, { width: 0.42, jag: 0.7, branches: j === 0 ? 2 : 1 });
+          const cur: SkEnemy = t; if (!cur.isBoss) cur.stun = Math.max(cur.stun, 0.25);
+          this.h.hit(cur, d, 0, 0); from = to; t = this.nearest(to.x, to.z, 9, seen);
+        }
+        this.h.sfx(1800, 0.06, "square", 0.03); this.h.sfx(240, 0.1, "sawtooth", 0.03);
+      }
+    }
+    n = this.L("me_drone");
+    if (n) {
+      this.dronePhase += dt * 1.5;
+      this.drones.forEach((d, i) => {
+        const a = this.dronePhase + (i / this.drones.length) * TAU; const x = px + Math.cos(a) * 3.3, z = pz + Math.sin(a) * 3.3, y = py + 3.1 + Math.sin(this.dronePhase * 2 + i) * 0.2;
+        d.grp.position.set(x, y, z); d.grp.rotation.y += dt * 4; v.glow(x, y - 0.2, z, 0.9, P.c, 1.6);
+        d.cd -= dt;
+        if (d.cd <= 0) {
+          const t = this.nearest(x, z, 17);
+          if (!t) d.cd = 0.25;
+          else {
+            d.cd = 0.8; const to = new THREE.Vector3(t.obj.position.x, t.obj.position.y + 1, t.obj.position.z);
+            v.ribbon([new THREE.Vector3(x, y - 0.2, z), to], 0.34, P.c, { hot: 0xffffff, life: 0.14, int: 3.2 }); v.hit(to.x, to.y, to.z, P.c, 0.8);
+            this.h.hit(t, this.dm(10 + 4 * n), 0, 0, true);
+          }
+        }
+      });
+    }
+    n = this.L("me_mine");
+    if (n) {
+      if (this.mines.length < 6 + n && this.tick("me_mine", 2.2 - 0.2 * n, dt)) {
+        const s = v.fresMesh(v.geo.sphere, 0x2a3440, P.c, 0.95, 1.3); s.mesh.scale.set(0.42, 0.2, 0.42); s.mesh.position.set(px, gy + 0.18, pz);
+        this.mines.push({ x: px, z: pz, y: gy + 0.3, arm: 0.5, blink: 0, fx: v.add(s.mesh, 1e9, undefined, [s.entry]) });
+      }
+      const d = this.dm(40 + 15 * n);
+      for (let i = this.mines.length - 1; i >= 0; i--) {
+        const m = this.mines[i]; m.arm -= dt; m.blink -= dt;
+        if (m.blink <= 0) { m.blink = 0.5; v.emit(m.x, m.y + 0.2, m.z, 0, 0, 0, { tex: TEX_FLARE, life: 0.25, size: 0.9, color: 0xff3a2a, hdr: 2.6 }); }
+        if (m.arm > 0) continue;
+        if (this.nearest(m.x, m.z, 2.3)) { v.kill(m.fx); this.mines.splice(i, 1); this.boom(m.x, m.z, 4, d, [0xffb23a, 0xffffff, 0xe0480a]); }
+      }
+    }
+    n = this.L("me_orbital");
+    if (n && this.tick("me_orbital", 9 - 0.7 * n, dt)) {
+      const c = this.cluster(40); if (!c) this.retry("me_orbital");
+      else {
+        const d = this.dm(10 + 5 * n), L = n;
+        v.circle(c.x, this.gy(c.x, c.z), c.z, 3.4, P.c, { hot: 0xffffff, life: 2.2, spin: 6, int: 2 });
+        this.after(0.35, () => this.zone(c.x, c.z, 3, 1.8, 0.2, {
+          data: { acc: 0 },
+          upd: (zn, ddt) => {
+            const t = this.nearest(zn.x, zn.z, 16); if (t) { const dx = t.obj.position.x - zn.x, dz = t.obj.position.z - zn.z, l = Math.hypot(dx, dz) || 1; const st = Math.min(l, 7 * ddt); zn.x += dx / l * st; zn.z += dz / l * st; }
+            const y = this.gy(zn.x, zn.z); const D = zn.data!; D.acc += ddt;
+            if (D.acc > 0.07) { D.acc = 0; v.pillar(zn.x, y, zn.z, 1.0, 60, P.c, { hot: 0xffffff, life: 0.22, int: 3.4 }); v.pillar(zn.x, y, zn.z, 2.2, 60, P.deep, { hot: P.c, life: 0.26, int: 1.1 }); }
+            v.glow(zn.x, y + 0.5, zn.z, 6, P.c, 2); v.glow(zn.x, y + 0.5, zn.z, 3, 0xffffff, 3);
+            for (let i = 0; i < 3; i++) { const a = rnd(0, TAU), sp = rnd(6, 14); v.emit(zn.x, y + 0.3, zn.z, Math.cos(a) * sp, rnd(2, 9), Math.sin(a) * sp, { life: rnd(0.2, 0.45), size: 0.1, size1: 0.02, color: 0xffffff, color1: P.c, hdr: 2.8, drag: 2, grav: 12, stretch: 0.4 }); }
+            v.flash(zn.x, y + 2, zn.z, P.c, 36, 16, 0.15);
+          },
+          tick: (zn) => { this.area(zn.x, zn.z, zn.r, d, 2); v.decal(zn.x, this.gy(zn.x, zn.z), zn.z, 1.8, P.deep, 0xffffff, 1.6); this.h.shake(0.06); },
+          end: (zn) => this.boom(zn.x, zn.z, 4.5, this.dm(30 + 12 * L), [P.c, 0xffffff, P.deep]),
+        }));
+        this.h.sfx(2000, 0.5, "sine", 0.03); this.h.sfx(90, 1.2, "sawtooth", 0.035);
+      }
+    }
+  }
+
+  // ========================= 시공의 방랑자 =========================
+  private buildHands() {
+    const v = this.h.vfx; for (const hd of this.hands) v.kill(hd.fx); this.hands = [];
+    const n = this.L("ch_hands");
+    for (const [len, spd, w] of [[3.4 + 0.3 * n, 2.1, 0.34], [5 + 0.5 * n, -3.4, 0.22]] as [number, number, number][]) {
+      const pivot = new THREE.Group();
+      const b = v.fresMesh(v.geo.crystal, this.P.c, 0xffffff, 0.55, 2.2); b.mesh.scale.set(w, 0.07, len / 2); b.mesh.position.z = len / 2 + 0.6; pivot.add(b.mesh);
+      const t = v.fresMesh(v.geo.crystal, 0xffd98a, 0xffffff, 0.7, 2.4); t.mesh.scale.set(w * 1.5, 0.09, 0.7); t.mesh.position.z = len + 0.3; pivot.add(t.mesh);
+      this.hands.push({ pivot, fx: v.add(pivot, 1e9, undefined, [b.entry, t.entry]), len: len + 0.9, ang: rnd(0, TAU), spd });
+    }
+  }
+  private upChrono(dt: number, px: number, py: number, pz: number, gy: number) {
+    const v = this.h.vfx, P = this.P; const S = this.L("ch_stop"), C = this.L("ch_collapse");
+    if (this.tick("ch_base", 8 - 0.4 * S, dt)) {
+      const dur = 2.6 + 0.3 * S;
+      v.circle(px, gy, pz, 15, P.c, { hot: P.hot, life: 1.6, spin: -0.5, int: 2 }); v.circle(px, gy, pz, 6, 0xffd98a, { life: 1.6, spin: 1.2, int: 1.6 });
+      v.shockwave(px, gy, pz, 26, P.c, { hot: P.hot, life: 0.9, int: 1.8 }); v.motes(px, gy, pz, 12, 40, P.hot, 2, 0.2); v.flash(px, py + 2, pz, P.c, 50, 26, 0.6);
+      for (const e of this.h.enemies()) e.stun = Math.max(e.stun, e.isBoss ? 1.2 : dur);
+      this.h.sfx(120, 0.3, "sine", 0.06); this.h.sfx(1500, 0.5, "sine", 0.02);
+      if (C) this.after(dur * 0.85, () => {
+        const d = this.dm(30 + 15 * C); const arr = this.h.enemies(); let shown = 0;
+        for (let i = arr.length - 1; i >= 0; i--) {
+          const e = arr[i]; if (!e || e.stun <= 0) continue; const q = e.obj.position;
+          if (shown++ < 36) { v.emit(q.x, q.y + 1, q.z, 0, 0, 0, { tex: TEX_RING, life: 0.3, size: 4.5, size1: 0.3, color: P.c, hdr: 2.2 }); v.emit(q.x, q.y + 1, q.z, 0, 0, 0, { tex: TEX_FLARE, life: 0.22, size: 0.6, size1: 3.6, color: 0xffffff, color1: P.c, hdr: 3 }); }
+          this.h.hit(e, d, 0, 0, shown > 14);
+        }
+        this.h.shake(0.3); this.h.sfx(300, 0.2, "square", 0.05);
+      });
+    }
+    let n = this.L("ch_hands");
+    if (n) {
+      const d = this.dm(14 + 7 * n); const now = v.time;
+      for (const hd of this.hands) {
+        hd.ang += hd.spd * dt; hd.pivot.position.set(px, py + 1.0, pz); hd.pivot.rotation.y = hd.ang;
+        const sx = Math.sin(hd.ang), sz = Math.cos(hd.ang);
+        v.streak(px + sx * hd.len, py + 1, pz + sz * hd.len, sz * Math.sign(hd.spd), 0, -sx * Math.sign(hd.spd), 1.6, 0.3, P.c, 0.22, P.hot);
+        const arr = this.h.enemies();
+        for (let i = arr.length - 1; i >= 0; i--) {
+          const e = arr[i]; if (!e) continue; const ex = e.obj.position.x - px, ez = e.obj.position.z - pz; const t = ex * sx + ez * sz;
+          if (t < 0 || t > hd.len + e.radius) continue; const perp = Math.abs(ex * sz - ez * sx); if (perp > e.radius + 0.55) continue;
+          if ((this.touch.get(e.id) ?? 0) > now) continue; this.touch.set(e.id, now + 0.45);
+          this.h.hit(e, d, sz * Math.sign(hd.spd) * 6, -sx * Math.sign(hd.spd) * 6);
+        }
+      }
+    }
+    n = this.L("ch_field");
+    if (n && this.tick("ch_field", 6 - 0.4 * n, dt)) {
+      const c = this.cluster(30); if (!c) this.retry("ch_field");
+      else {
+        const r = 5 + 0.4 * n, y = this.gy(c.x, c.z), d = this.dm(8 + 4 * n);
+        v.circle(c.x, y, c.z, r, P.c, { hot: P.hot, life: 3.1, spin: -1.8, int: 1.7, body: 0.25 }); v.shockwave(c.x, y, c.z, r, P.c, { life: 0.5 });
+        this.zone(c.x, c.z, r, 3, 0.4, {
+          upd: (zn) => { for (let i = 0; i < 2; i++) { const a = rnd(0, TAU); v.emit(zn.x + Math.cos(a) * zn.r, y + rnd(0.2, 2.6), zn.z + Math.sin(a) * zn.r, -Math.cos(a) * 5 - Math.sin(a) * 5, 0.5, -Math.sin(a) * 5 + Math.cos(a) * 5, { tex: TEX_GLOW, life: 0.8, size: 0.22, size1: 0.03, color: P.hot, color1: P.c, hdr: 2.2, drag: 0.8 }); } },
+          tick: (zn) => this.area(zn.x, zn.z, zn.r, d, 0, (e) => { e.slow = Math.max(e.slow, 1); }, true),
+        });
+        this.h.sfx(260, 0.3, "sine", 0.04);
+      }
+    }
+  }
+
+  // ========================= 원펀맨 =========================
+  private upOnepunch(dt: number, px: number, py: number, pz: number, gy: number) {
+    const v = this.h.vfx, P = this.P;
+    let n = this.L("op_barrage");
+    if (n && this.tick("op_barrage", 4 - 0.3 * n, dt)) {
+      if (!this.near(12)) this.retry("op_barrage");
+      else {
+        const cnt = 8 + 2 * n, d = this.dm(30 + 10 * n);
+        for (let i = 0; i < cnt; i++) this.after(i * (0.8 / cnt), () => {
+          const q = this.h.player.position; const t = this.aim(12); const a = Math.atan2(t.dx, t.dz) + rnd(-0.6, 0.6), dist = rnd(2, 7);
+          const x = q.x + Math.sin(a) * dist, z = q.z + Math.cos(a) * dist, y = q.y + rnd(0.7, 2);
+          v.emit(x, y, z, 0, 0, 0, { tex: TEX_RING, life: 0.22, size: 0.6, size1: 4.6, color: P.hot, color1: P.c, hdr: 2.4 });
+          v.hit(x, y, z, P.c, 2.1); v.streak(q.x + Math.sin(a) * 1.2, y, q.z + Math.cos(a) * 1.2, Math.sin(a), 0, Math.cos(a), dist, 0.5, P.c, 0.14, 0xffffff);
+          this.area(x, z, 2.3, d, 14); this.h.shake(0.07); this.h.sfx(150 + Math.random() * 80, 0.05, "square", 0.04);
+        });
+      }
+    }
+    n = this.L("op_serious");
+    if (n && this.tick("op_serious", 12 - n, dt)) {
+      if (!this.near(40)) this.retry("op_serious");
+      else {
+        const L = n;
+        v.circle(px, gy, pz, 4.5, P.c, { hot: 0xffffff, life: 0.7, spin: 7, int: 2.4 });
+        this.zone(px, pz, 5, 0.5, 99, { upd: (zn) => { const q = this.h.player.position; for (let i = 0; i < 5; i++) { const a = rnd(0, TAU), r = rnd(3, 6); v.emit(q.x + Math.cos(a) * r, q.y + rnd(0, 3), q.z + Math.sin(a) * r, -Math.cos(a) * r * 3, 0, -Math.sin(a) * r * 3, { life: 0.3, size: 0.16, size1: 0.03, color: 0xffffff, color1: P.c, hdr: 2.6, stretch: 0.25 }); } void zn; } });
+        this.after(0.5, () => {
+          const q = this.h.player.position; const t = this.aim(44); const len = 36, w = 5.5; const y0 = q.y + 1.3;
+          const a = new THREE.Vector3(q.x + t.dx * 1.2, y0, q.z + t.dz * 1.2), b = new THREE.Vector3(q.x + t.dx * len, this.gy(q.x + t.dx * len, q.z + t.dz * len) + 1.3, q.z + t.dz * len);
+          v.ribbon([a, b], 7, P.c, { hot: 0xffffff, life: 0.45, int: 3, rep: 5, taper: false }); v.ribbon([a, b], 2.2, 0xffffff, { life: 0.3, int: 4, rep: 3 });
+          v.ribbon([a.clone().setY(y0 + 0.8), b.clone().setY(b.y + 2.4)], 3, P.deep, { hot: P.c, life: 0.5, int: 2, rep: 6 });
+          for (let i = 0; i < 7; i++) this.after(i * 0.035, () => { const x = q.x + t.dx * (3 + i * 5), z = q.z + t.dz * (3 + i * 5), gyy = this.gy(x, z); v.shockwave(x, gyy, z, 4 + i * 0.5, P.c, { life: 0.45, int: 2.4 }); v.burst(x, gyy + 0.6, z, P.c, 10, 10); v.smoke(x, gyy, z, 2, 1.6, 0x8a7a66, 3, 1.5); v.decal(x, gyy, z, 2.6, P.deep, 0xffffff, 2); });
+          v.flash(q.x + t.dx * 3, y0 + 1, q.z + t.dz * 3, 0xffffff, 120, 30, 0.5);
+          this.line(q.x, q.z, t.dx, t.dz, len, w, this.dm(200 + 80 * L), 30);
+          this.h.shake(1); this.h.sfx(60, 0.6, "sawtooth", 0.09); this.h.sfx(900, 0.2, "square", 0.05);
+        });
+      }
+    }
+    void py;
+  }
+  onMelee(yaw: number) {
+    const n = this.L("op_wave"); if (!n) return;
+    const p = this.h.player.position;
+    this.shoot("wave", p.x, p.z, Math.sin(yaw), Math.cos(yaw), { speed: 30, life: 0.35 + 0.05 * n, r: 2.2, dmg: this.dm(20 + 10 * n), pierce: 999, knock: 16 });
+  }
+  onLand() {
+    const n = this.L("op_leap"); if (!n) return;
+    const p = this.h.player.position, P = this.P, v = this.h.vfx, r = 6 + n, y = this.gy(p.x, p.z);
+    v.explosion(p.x, y, p.z, r * 0.6, P.c, 0xffffff, { deep: P.deep }); v.shockwave(p.x, y, p.z, r * 1.25, 0xffffff, { life: 0.6, int: 2.6 });
+    for (let i = 0; i < 9; i++) { const a = (i / 9) * TAU, rr = rnd(2, r * 0.7); const x = p.x + Math.cos(a) * rr, z = p.z + Math.sin(a) * rr; v.spike(x, this.gy(x, z), z, rnd(1.4, 2.8), rnd(0.45, 0.7), 0x6e573c, 0xffc878, { life: 0.9, tiltX: Math.sin(a) * 0.7, tiltZ: -Math.cos(a) * 0.7 }); }
+    this.area(p.x, p.z, r, this.dm(60 + 25 * n), 16, (e) => { if (!e.isBoss) e.stun = Math.max(e.stun, 0.8); });
+    this.h.shake(0.6); this.h.sfx(70, 0.35, "sawtooth", 0.08);
+  }
+
+  // ========================= 혈마법사 =========================
+  private bloodBurst(x: number, y: number, z: number, n: number, spd: number) {
+    const v = this.h.vfx;
+    for (let i = 0; i < n; i++) { const a = rnd(0, TAU), s = rnd(0.3, 1) * spd; v.emit(x, y, z, Math.cos(a) * s, rnd(2, 8), Math.sin(a) * s, { tex: TEX_GLOW, life: rnd(0.4, 0.8), size: rnd(0.16, 0.34), size1: 0.04, color: 0xff3a52, color1: 0x7a0a1e, hdr: 1.9, add: 0.55, drag: 1.5, grav: 16, stretch: 0.14 }); }
+  }
+  private upBlood(dt: number, px: number, py: number, pz: number, gy: number) {
+    const v = this.h.vfx, P = this.P; const B = this.L("bl_bolt");
+    if (this.tick("bl_base", 1.2, dt)) {
+      const ex = new Set<number>(); const cnt = 1 + (B >= 2 ? 1 : 0) + (B >= 4 ? 1 : 0);
+      for (let i = 0; i < cnt; i++) {
+        const t = this.nearest(px, pz, 40, ex) ?? this.near(40); if (!t) break; ex.add(t.id);
+        const dx = t.obj.position.x - px, dz = t.obj.position.z - pz, d = Math.hypot(dx, dz) || 1; const s = (i - (cnt - 1) / 2) * 0.5;
+        this.shoot("orb", px, pz, dx / d + dz / d * s, dz / d - dx / d * s, { speed: 24, life: 2.4, r: 0.6, dmg: this.dm(20 * (1 + 0.15 * B) * (1 + this.h.killStacks() * 0.02)), pierce: 2, home: 5, size: 0.36, onHit: (_e, sh) => this.bloodBurst(sh.x, this.gy(sh.x, sh.z) + 1.1, sh.z, 5, 5) });
+        v.muzzle(px + dx / d, py + 1.2, pz + dz / d, dx / d, dz / d, P.c, 1.1, P.hot);
+      }
+    }
+    let n = this.L("bl_lance");
+    if (n && this.tick("bl_lance", 3.5 - 0.3 * n, dt)) {
+      const t = this.aim(30); if (!t.e) this.retry("bl_lance");
+      else {
+        const cnt = 3 + n, base = Math.atan2(t.dx, t.dz);
+        for (let i = 0; i < cnt; i++) { const a = base + (i / (cnt - 1) - 0.5) * 0.95; this.shoot("lance", px, pz, Math.sin(a), Math.cos(a), { speed: 31, life: 0.9, r: 0.8, dmg: this.dm(22 + 9 * n), pierce: 4, knock: 5, size: 0.4, color: P.c, hot: P.hot, onHit: (_e, s) => this.bloodBurst(s.x, this.gy(s.x, s.z) + 1.1, s.z, 4, 5) }); }
+        v.slash(px, py + 1.1, pz, base, { radius: 2.6, arc: 1.8, color: P.c, hot: P.hot, life: 0.24 }); v.circle(px, gy, pz, 2.6, P.c, { life: 0.5, spin: 5 });
+        this.h.sfx(400, 0.12, "sawtooth", 0.04);
+      }
+    }
+    n = this.L("bl_pool");
+    if (n && this.tick("bl_pool", 6 - 0.4 * n, dt)) {
+      const r = 4.5 + 0.4 * n; const x = px, z = pz;
+      v.circle(x, gy, z, r, P.c, { hot: P.hot, life: 4.1, spin: 0.5, int: 1.5, body: 0.35 }); v.shockwave(x, gy, z, r, P.c, { life: 0.5 }); this.bloodBurst(x, gy + 0.4, z, 14, 6);
+      this.h.patch(x, z, r, 4, this.dm(7 + 3 * n), 0.4, 0x8a0a22);
+      this.zone(x, z, r, 4, 0.5, {
+        upd: (zn) => { if (Math.random() < 0.6) { const a = rnd(0, TAU), q = Math.sqrt(Math.random()) * zn.r; v.emit(zn.x + Math.cos(a) * q, gy + 0.1, zn.z + Math.sin(a) * q, 0, rnd(1, 3), 0, { tex: TEX_GLOW, life: rnd(0.5, 1), size: rnd(0.15, 0.35), size1: 0.03, color: 0xff3a52, color1: 0x7a0a1e, hdr: 1.8, add: 0.7 }); } },
+        tick: (zn) => { let inside = 0; for (const e of this.h.enemies()) { const dx = e.obj.position.x - zn.x, dz = e.obj.position.z - zn.z; if (dx * dx + dz * dz <= zn.r * zn.r) inside++; } if (inside > 0) { this.h.heal(this.h.maxHp() * 0.01); const q = this.h.player.position; v.motes(q.x, q.y, q.z, 0.8, 3, 0xff6a7a, 3); } },
+      });
+    }
+    n = this.L("bl_bats");
+    if (n && this.tick("bl_bats", 7 - 0.5 * n, dt)) {
+      if (!this.near(36)) this.retry("bl_bats");
+      else {
+        const cnt = 5 + 2 * n;
+        for (let i = 0; i < cnt; i++) this.after(i * 0.04, () => { const q = this.h.player.position; const a = rnd(0, TAU); this.shoot("bat", q.x + Math.cos(a), q.z + Math.sin(a), Math.cos(a), Math.sin(a), { speed: 17, life: 3.5, r: 0.7, dmg: this.dm(16 + 7 * n), pierce: 1, home: 6, h: rnd(1.2, 2.4), color: 0xc4183a, hot: 0xff8a9a, onHit: (_e, s) => { this.h.heal(1); this.bloodBurst(s.x, this.gy(s.x, s.z) + 1.2, s.z, 3, 4); } }); });
+        v.circle(px, gy, pz, 3, P.deep, { hot: P.c, life: 0.8, spin: -5 }); v.smoke(px, py + 1, pz, 4, 1.4, 0x2a060e, 2, 1); this.h.sfx(1900, 0.2, "square", 0.02);
+      }
+    }
+    n = this.L("bl_moon");
+    if (n && this.tick("bl_moon", 14 - n, dt)) {
+      const d = this.dm(12 + 6 * n);
+      const moon = v.fresMesh(v.geo.sphere, 0xa00a22, 0xff8a9a, 0.9, 2.2); moon.mesh.scale.setScalar(0.01);
+      const mfx = v.add(moon.mesh, 3.1, (k) => { const q = this.h.player.position; moon.mesh.position.set(q.x, q.y + 15 * Math.min(1, k * 5) + 2, q.z - 5); moon.mesh.scale.setScalar(3.2 * Math.min(1, k * 6) * (k > 0.85 ? (1 - k) / 0.15 : 1)); moon.mesh.rotation.y += 0.01; }, [moon.entry]);
+      void mfx;
+      v.shockwave(px, gy, pz, 24, P.c, { hot: P.hot, life: 1, int: 2 }); v.circle(px, gy, pz, 10, P.c, { hot: P.hot, life: 2.8, spin: 0.6, int: 1.6 });
+      this.h.sfx(80, 1.2, "sine", 0.06);
+      this.zone(px, pz, 24, 2.6, 0.5, {
+        upd: (zn) => { const q = this.h.player.position; zn.x = q.x; zn.z = q.z; v.glow(q.x, q.y + 17, q.z - 5, 15, 0xff1a3a, 1.3); },
+        tick: (zn) => {
+          const q = this.h.player.position; const top = new THREE.Vector3(q.x, q.y + 17, q.z - 5); const arr = this.h.enemies(); let beams = 0, any = false;
+          for (let i = arr.length - 1; i >= 0; i--) {
+            const e = arr[i]; if (!e) continue; const dx = e.obj.position.x - zn.x, dz = e.obj.position.z - zn.z; if (dx * dx + dz * dz > zn.r * zn.r) continue; any = true;
+            if (beams < 9 && Math.random() < 0.5) { beams++; const from = new THREE.Vector3(e.obj.position.x, e.obj.position.y + 1, e.obj.position.z); const mid = from.clone().lerp(top, 0.5); mid.y += 3; v.ribbon([from, mid, top], 0.5, 0xff2a4a, { hot: 0xffc0c8, life: 0.3, int: 2.4, taper: true }); this.bloodBurst(from.x, from.y, from.z, 3, 3); }
+            this.h.hit(e, d, 0, 0, true);
+          }
+          if (any) this.h.heal(this.h.maxHp() * 0.005);
+        },
+      });
+    }
+  }
+
+  // ========================= 차원파쇄자 =========================
+  private upRift(dt: number, px: number, py: number, pz: number) {
+    const v = this.h.vfx, P = this.P;
+    let n = this.L("ri_blade");
+    if (n && this.tick("ri_blade", 4 - 0.3 * n, dt)) {
+      const t = this.aim(30); if (!t.e) this.retry("ri_blade");
+      else {
+        const len = 18, ex = px + t.dx * len, ez = pz + t.dz * len;
+        const a = new THREE.Vector3(px + t.dx, py + 1.2, pz + t.dz), b = new THREE.Vector3(ex, this.gy(ex, ez) + 1.2, ez);
+        v.slash(px, py + 1.2, pz, Math.atan2(t.dx, t.dz), { radius: 4, arc: 2.6, color: P.c, hot: P.hot, life: 0.3, tilt: rnd(-0.5, 0.5), int: 3 });
+        v.ribbon([a, b], 3.4, P.c, { hot: 0xffffff, life: 0.4, int: 3, rep: 4, taper: true, body: 0.15 }); v.ribbon([a, b], 0.6, 0xffffff, { life: 0.5, int: 4, rep: 2 });
+        this.after(0.14, () => v.ribbon([a, b], 5.5, P.deep, { hot: P.c, life: 0.45, int: 1.6, rep: 7, taper: true }));
+        for (let i = 0; i < 16; i++) { const k = Math.random(); v.emit(a.x + (b.x - a.x) * k, a.y + rnd(-0.5, 0.8), a.z + (b.z - a.z) * k, rnd(-3, 3), rnd(0, 5), rnd(-3, 3), { tex: TEX_FLARE, life: rnd(0.3, 0.7), size: rnd(0.3, 0.7), size1: 0.03, color: 0xffffff, color1: P.c, hdr: 2.6, spin: rnd(-5, 5) }); }
+        this.line(px, pz, t.dx, t.dz, len, 3.4, this.dm(40 + 16 * n), 6);
+        this.h.addRift(ex, ez); this.h.shake(0.25); this.h.sfx(1300, 0.12, "square", 0.04); this.h.sfx(100, 0.25, "sawtooth", 0.05);
+      }
+    }
+    n = this.L("ri_storm");
+    if (n && this.tick("ri_storm", 8 - 0.6 * n, dt)) {
+      if (!this.near(16)) this.retry("ri_storm");
+      else {
+        const cnt = 5 + 2 * n, d = this.dm(28 + 11 * n);
+        for (let i = 0; i < cnt; i++) this.after(i * 0.1, () => {
+          const q = this.h.player.position; const t = this.randoms(13, 1)[0]; const a0 = rnd(0, TAU), r0 = rnd(2, 11);
+          const x = t ? t.obj.position.x : q.x + Math.cos(a0) * r0, z = t ? t.obj.position.z : q.z + Math.sin(a0) * r0, y = this.gy(x, z) + 1.2; const yaw = rnd(0, TAU);
+          v.slash(x - Math.sin(yaw) * 2, y, z - Math.cos(yaw) * 2, yaw, { radius: 3.6, arc: 2.4, color: P.c, hot: 0xffffff, life: 0.26, tilt: rnd(-1.2, 1.2), int: 3, sparks: 6 });
+          const o = new THREE.Vector3(Math.cos(yaw) * 4.2, rnd(-0.6, 0.6), -Math.sin(yaw) * 4.2);
+          v.ribbon([new THREE.Vector3(x, y, z).sub(o), new THREE.Vector3(x, y, z).add(o)], 0.5, 0xffffff, { hot: 0xffffff, life: 0.32, int: 3.4, taper: true });
+          this.area(x, z, 3, d, 5); this.h.sfx(900 + Math.random() * 600, 0.05, "square", 0.03);
+        });
+        this.h.shake(0.2);
+      }
+    }
+    n = this.L("ri_void");
+    if (n && this.tick("ri_void", 9 - 0.6 * n, dt)) {
+      const c = this.cluster(30); if (!c) this.retry("ri_void");
+      else {
+        const r = 9 + 0.6 * n, y = this.gy(c.x, c.z), d = this.dm(9 + 4 * n), L = n;
+        const core = v.fresMesh(v.geo.sphere, 0x08010f, P.c, 1, 2.4); core.mesh.position.set(c.x, y + 1.8, c.z);
+        v.add(core.mesh, 2.5, (k) => { core.mesh.scale.setScalar((1.2 + Math.sin(v.time * 14) * 0.12) * Math.min(1, k * 8) * (k > 0.92 ? (1 - k) / 0.08 : 1)); }, [core.entry]);
+        v.circle(c.x, y, c.z, r * 0.62, P.c, { hot: P.hot, life: 2.6, spin: 4.5, int: 1.8 });
+        this.zone(c.x, c.z, r, 2.5, 0.4, {
+          upd: (zn, ddt) => {
+            for (let i = 0; i < 5; i++) { const a = rnd(0, TAU), q = rnd(0.35, 1) * zn.r; v.emit(zn.x + Math.cos(a) * q, y + 1.8 + rnd(-1.5, 2.5), zn.z + Math.sin(a) * q, -Math.cos(a) * q * 2 - Math.sin(a) * 6, 0, -Math.sin(a) * q * 2 + Math.cos(a) * 6, { life: 0.45, size: 0.15, size1: 0.03, color: P.hot, color1: P.c, hdr: 2.4, stretch: 0.2 }); }
+            v.glow(zn.x, y + 1.8, zn.z, 5.5, P.c, 1.5); v.emit(zn.x, y + 1.8, zn.z, 0, 0, 0, { tex: TEX_RING, life: 0.08, size: 3.4, color: P.hot, hdr: 2, rot: v.time * 5 });
+            for (const e of this.h.enemies()) { if (e.isBoss) continue; const dx = zn.x - e.obj.position.x, dz = zn.z - e.obj.position.z, l = Math.hypot(dx, dz); if (l > zn.r || l < 0.8) continue; const st = Math.min(l - 0.6, 8 * ddt); e.obj.position.x += dx / l * st; e.obj.position.z += dz / l * st; }
+          },
+          tick: (zn) => this.area(zn.x, zn.z, zn.r * 0.6, d, 0, undefined, true),
+          end: (zn) => { this.boom(zn.x, zn.z, 6, this.dm(50 + 20 * L), [P.c, 0xffffff, P.deep], { smoke: false, shake: 0.5 }); v.shockwave(zn.x, y, zn.z, 10, 0xffffff, { life: 0.6 }); },
+        });
+        this.h.sfx(70, 1.6, "sawtooth", 0.05);
+      }
+    }
+  }
+
+  // ----- 엔진 훅 -----
+  /** 기본 무기 발사 시 */
+  onFire(dx: number, dz: number) {
+    const n = this.L("so_burst");
+    if (n && Math.random() < 0.12 * n) { this.after(0.07, () => this.h.refire(dx, dz)); this.after(0.14, () => this.h.refire(dx, dz)); }
+  }
+  /** 기본 투사체가 적에 명중 */
+  onProjectileHit(x: number, z: number, e: SkEnemy, dmg: number, isArrow: boolean, vx: number, vz: number) {
+    if (!isArrow) return;
+    let n = this.L("ar_split");
+    if (n && Math.random() < 0.2 * n) {
+      const base = Math.atan2(vx, vz);
+      for (const s of [-0.6, 0.6]) { const a = base + s; const sh = this.shoot("arrow", x, z, Math.sin(a), Math.cos(a), { speed: 28, life: 0.55, r: 0.5, dmg: dmg * 0.5, pierce: 0, knock: 4 }); sh.hit.add(e.id); }
+    }
+    n = this.L("ar_explosive");
+    if (n && Math.random() < 0.1 + 0.06 * n) this.boom(x, z, 3 + 0.2 * n, this.dm(20 + 10 * n), [0xffa63a, 0xfff0b8, 0xd43a0a], { shake: 0.08, smoke: false });
+  }
+  /** 피해 계산 전 보정 */
+  modifyDamage(e: SkEnemy, d: number): number {
+    const n = this.L("fr_shatter"); if (n && (e.slow > 0 || e.stun > 0)) d *= 1 + 0.1 * n;
+    if (this.ability === "chrono" && e.stun > 0) d *= 1 + 0.06 * this.L("ch_stop");
+    return d;
+  }
+  /** 피해 적용 후 (quiet 피해는 호출되지 않음) */
+  onHit(e: SkEnemy, d: number) {
+    let n = this.L("py_ignite");
+    if (n) { e.burn = 3; e.burnDps = this.dm(3 + 2 * n); }
+    n = this.L("ch_echo");
+    if (n && !this.inEcho && Math.random() < 0.1 * n) this.after(0.5, () => {
+      if (e.hp <= 0) return; const q = e.obj.position, v = this.h.vfx;
+      v.emit(q.x, q.y + 1, q.z, 0, 0, 0, { tex: TEX_RING, life: 0.25, size: 3.4, size1: 0.4, color: this.P.c, hdr: 2.2 }); v.hit(q.x, q.y + 1, q.z, this.P.c, 1.3, this.P.hot);
+      this.inEcho = true; this.h.hit(e, d * 0.6, 0, 0, true); this.inEcho = false;
+    });
+  }
+  onKill(e: SkEnemy) {
+    if (this.chain > 5) return;
+    const q = e.obj.position;
+    if (this.ability === "frost" && (e.slow > 0 || e.stun > 0)) {
+      this.chain++; const S = this.L("fr_shatter"); const r = 4.5 + 0.4 * S, y = this.gy(q.x, q.z);
+      this.h.vfx.shockwave(q.x, y, q.z, r, this.P.c, { hot: this.P.hot, life: 0.45 }); this.iceBurst(q.x, q.y + 0.8, q.z, 10, 8);
+      this.h.vfx.spike(q.x, y, q.z, 2.2, 0.6, this.P.c, this.P.hot, { life: 0.8 });
+      this.area(q.x, q.z, r, this.dm(18 * (1 + 0.25 * S)), 8);
+    }
+    const n = this.L("bl_nova");
+    if (n && !e.isBoss && Math.random() < 0.12 * n) {
+      this.chain++; const y = this.gy(q.x, q.z);
+      this.h.vfx.fireball(q.x, y + 1, q.z, 2.6, 0xff2a4a, 0xffc0c8, 0.36, 0.5); this.h.vfx.shockwave(q.x, y, q.z, 4, 0xff2a4a, { life: 0.4 });
+      this.bloodBurst(q.x, y + 1, q.z, 14, 9); this.h.vfx.decal(q.x, y, q.z, 2.4, 0x7a0a1e, 0xff2a4a, 2.4);
+      this.area(q.x, q.z, 3.5, this.dm(24 + 10 * n), 8);
+    }
+  }
+  /** 플레이어 피격 — 최종 피해 반환 */
+  onHurt(dmg: number): number {
+    const n = this.L("kn_bulwark");
+    if (n && (this.cd["kn_bul_cd"] ?? 0) <= this.h.vfx.time) {
+      this.cd["kn_bul_cd"] = this.h.vfx.time + 1; const p = this.h.player.position, y = this.gy(p.x, p.z);
+      this.h.vfx.shockwave(p.x, y, p.z, 5.5, 0xffd98a, { life: 0.4, int: 2.4 }); this.h.vfx.burst(p.x, p.y + 1, p.z, 0xffd98a, 12, 8);
+      this.h.vfx.emit(p.x, p.y + 1.2, p.z, 0, 0, 0, { tex: TEX_RING, life: 0.3, size: 2, size1: 6, color: 0xffe9b0, hdr: 2.4 });
+      this.area(p.x, p.z, 5, this.dm(20 + 10 * n), 16);
+    }
+    return dmg * this.mods.dmgTaken;
+  }
+  /** 치명상 시 되감기 — 회복 비율(0이면 발동 안 함) */
+  tryRewind(): number {
+    const n = this.L("ch_rewind"); if (!n) return 0;
+    if ((this.cd["ch_rw_cd"] ?? 0) > this.h.vfx.time) return 0;
+    this.cd["ch_rw_cd"] = this.h.vfx.time + [90, 75, 60][n - 1];
+    const p = this.h.player.position, y = this.gy(p.x, p.z), v = this.h.vfx;
+    v.circle(p.x, y, p.z, 8, this.P.c, { hot: 0xffffff, life: 1.4, spin: -6, int: 2.6 }); v.shockwave(p.x, y, p.z, 18, 0xffffff, { life: 0.8, int: 2.4 });
+    v.motes(p.x, y, p.z, 4, 40, this.P.hot, 7, 0.24); v.flash(p.x, p.y + 2, p.z, this.P.c, 90, 26, 0.7);
+    for (const e of this.h.enemies()) if (!e.isBoss) e.stun = Math.max(e.stun, 2);
+    this.h.sfx(1000, 0.5, "sine", 0.06);
+    return [0.4, 0.6, 0.8][n - 1];
+  }
+  /** 챕터 전환 등: 진행 중인 스킬 오브젝트 정리(레벨은 유지) */
+  reset() {
+    this.tasks = []; this.zones = []; this.falls = []; this.shots = []; this.mines = []; this.touch.clear();
+    this.drones = []; this.hands = [];
+  }
+  /** vfx.clear() 이후 지속형 오브젝트(드론/시계바늘) 재생성 */
+  rebuild() { if (this.L("me_drone")) this.buildDrones(); if (this.L("ch_hands")) this.buildHands(); }
+}
+
+export { TEX_SMOKE };

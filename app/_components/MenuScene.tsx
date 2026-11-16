@@ -7,6 +7,8 @@ import { useEffect, useRef, useState } from "react";
 // 타이틀 아래 동적 배지만 1:1 정렬로 올린다.
 // 생동감: 자동 드리프트 + 마우스 패럴럭스 + 숨쉬기 줌 + 불티 + 안개 + 화톳불 깜빡임.
 const STAGE_SCALE = 0.8;
+// 출전 영웅 배지 모양: 모서리만 살짝 깎은 명판
+const BADGE_CLIP = "polygon(0.5cqw 0, calc(100% - 0.5cqw) 0, 100% 0.5cqw, 100% calc(100% - 0.5cqw), calc(100% - 0.5cqw) 100%, 0.5cqw 100%, 0 calc(100% - 0.5cqw), 0 0.5cqw)";
 const MENU_VIDEO = "/main-bg.mp4";
 const MENU_IMAGE = "/main-bg.jpg";
 const STAGE_MASK = "linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(to bottom, transparent, #000 7%, #000 93%, transparent)";
@@ -109,14 +111,20 @@ export default function MenuScene({ heroImg, heroName, stageIcon, stageName }: {
 
             {/* 제목(팬더스)·부제는 아트/영상에 포함 — 오버레이 없음 */}
 
-            {/* 동적 배지 — 베이크 배지 위에 정확히 덮음(얼룩 없음) */}
+            {/* 출전 영웅 배지 — 장식 최소화: 어두운 남색 명판 + 얇은 테두리 한 줄. 애니메이션·글로우 없음. */}
             {heroName && (
               <div className="absolute left-1/2 top-[42.5%] -translate-x-1/2 -translate-y-1/2">
-                <div className="flex items-center rounded-[0.8cqw] border border-amber-400/70 bg-gradient-to-b from-[#312a19] to-[#0c0a06] shadow-[0_0.7cqw_2cqw_rgba(0,0,0,0.7)] ring-1 ring-black/70" style={{ gap: "1cqw", paddingLeft: "1.1cqw", paddingRight: "1.4cqw", paddingTop: "0.45cqw", paddingBottom: "0.45cqw" }}>
-                  {heroImg && <img src={heroImg} alt="" draggable={false} className="block max-w-none select-none object-cover object-top" style={{ width: "3.7cqw", height: "4.4cqw", filter: "drop-shadow(0 0.15cqw 0.3cqw rgba(0,0,0,0.7))" }} />}
-                  <div className="pr-[0.3cqw] text-left leading-tight">
-                    <div className="font-black text-amber-100" style={{ fontSize: "1.85cqw", textShadow: "0 0.12cqw 0.35cqw rgba(0,0,0,0.9)" }}>{heroName}</div>
-                    <div className="font-bold text-emerald-300" style={{ fontSize: "1.3cqw", marginTop: "0.15cqw" }}>{stageIcon} {stageName}</div>
+                <div style={{ clipPath: BADGE_CLIP, padding: "0.09cqw", background: "#7f9fd0", filter: "drop-shadow(0 0.35cqw 0.7cqw rgba(0,0,0,0.6))" }}>
+                  <div className="flex items-center" style={{ clipPath: BADGE_CLIP, gap: "0.7cqw", padding: "0.36cqw 1.7cqw 0.36cqw 1.35cqw", background: "linear-gradient(180deg,#16244a,#0a1228)" }}>
+                    {heroImg && (
+                      <span className="shrink-0 overflow-hidden" style={{ width: "2.5cqw", height: "2.5cqw", borderRadius: "0.3cqw", border: "0.07cqw solid #7f9fd0", background: "#060d22" }}>
+                        <img src={heroImg} alt="" draggable={false} className="block max-w-none select-none" style={{ width: "140%", marginLeft: "-20%", marginTop: "-12%" }} />
+                      </span>
+                    )}
+                    <div className="text-left" style={{ lineHeight: 1.15 }}>
+                      <div className="whitespace-nowrap font-black" style={{ fontSize: "1.35cqw", color: "#f1f6ff", textShadow: "0 0.08cqw 0.12cqw rgba(0,0,0,0.9)" }}>{heroName}</div>
+                      <div className="whitespace-nowrap font-bold" style={{ fontSize: "0.85cqw", marginTop: "0.1cqw", color: "#9ec3ee" }}>{stageIcon} {stageName}</div>
+                    </div>
                   </div>
                 </div>
               </div>

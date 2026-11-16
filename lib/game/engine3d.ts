@@ -7,6 +7,9 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { clone as skeletonClone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { buildCharacterModel } from "./charModel";
+import { Vfx, TEX_FLARE, TEX_RING } from "./vfx";
+import { SkillRuntime, type SkillHost } from "./skills";
+import { TRAIT_BY_ID, traitsFor, palOf, type FxPalette } from "./traits";
 import { loadCharacterModel, loadEnemyTemplate, loadEnvModel, loadTerrainModel, loadInstanceTemplate, loadMergedTemplate, type LoadedCharModel, type EnemyTemplate } from "./modelLoader";
 
 // 툰 외곽선(OutlineEffect)으로 씬을 렌더해 컴포저 버퍼에 쓰는 커스텀 패스.
@@ -75,15 +78,18 @@ interface Enemy {
   xp: number; gold: number; name: string;
   bossTimer: number; state: "chase" | "charge" | "slam" | "skill"; stateTime: number; chargeDir: THREE.Vector3; slammed: boolean; phase2: boolean;
   isMini: boolean; dropsKey: boolean; stun: number; slow: number;
+  reach?: number; // 접촉 공격 사거리 여유(반경에 더함, 기본 0.7)
   model?: { mixer: THREE.AnimationMixer; walk: THREE.AnimationAction | null; attack: THREE.AnimationAction | null; attacking: boolean; skill?: THREE.AnimationAction | null; skilling?: boolean };
   atkT?: number;  // 정적 모델 절차적 공격(돌진) 모션 남은 시간
   hitT?: number;  // 피격 리코일(움찔) 남은 시간
   skillCd?: number;   // 보스 스킬 쿨다운(초) 남은 시간
   skilled?: boolean;  // 이번 스킬 시전에서 효과 발동 여부
   bossKind?: string;  // 보스 서브종류(spirit/cleopatra/...) — kind는 "boss" 고정이라 별도 보관
+  burn?: number; burnDps?: number; // 화상(점화 특성) 남은 시간/초당 피해
+  dead?: boolean;     // 처치됨(지연 스킬이 죽은 적을 다시 때리지 않도록)
 }
 interface Chest { group: THREE.Group; x: number; z: number; kind: "silver" | "gold"; }
-interface Projectile { mesh: THREE.Mesh; vel: THREE.Vector3; damage: number; knockback: number; life: number; pierce: number; hit: Set<number>; age?: number; behavior?: "home" | "boom"; speed?: number; boomT?: number; ricochet?: number; isArrow?: boolean; }
+interface Projectile { mesh: THREE.Mesh; vel: THREE.Vector3; damage: number; knockback: number; life: number; pierce: number; hit: Set<number>; age?: number; behavior?: "home" | "boom"; speed?: number; boomT?: number; ricochet?: number; isArrow?: boolean; wtype?: WeaponType; col?: number; hot?: number; }
 interface Pickup { mesh: THREE.Mesh; kind: "xp" | "gold" | "heal" | "magnet"; value: number; float: number; magnetized: boolean; }
 interface Particle { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; maxLife: number; }
 interface Shock { mesh: THREE.Mesh; r: number; maxR: number; dmg: number; cx: number; cz: number; hit: boolean; }
@@ -242,10 +248,10 @@ export class Engine3D {
   private meteors: { mesh: THREE.Mesh; x: number; z: number; y: number; vy: number }[] = [];
   private demo = false; private demoDir = 0; private demoTurnCd = 0;
   private sun!: THREE.DirectionalLight; private hemi!: THREE.HemisphereLight; private ambient!: THREE.AmbientLight;
-  private patches: { mesh: THREE.Mesh; x: number; z: number; r: number; life: number; maxLife: number; dmg: number; slow: number; tick: number }[] = [];
+  private patches: { mesh: THREE.Mesh; x: number; z: number; r: number; life: number; maxLife: number; dmg: number; slow: number; tick: number; color: number }[] = [];
   private keyCount = 0;
   private chests: Chest[] = []; private chestKindNearby: "silver" | "gold" | null = null;
-  private nextMiniTime = 20; private nextSilverChest = 18; private enemyPowerMul = 1;
+  private nextMiniTime = 40; private nextSilverChest = 18; private enemyPowerMul = 1;
 
   private level = 1; private xp = 0; private xpToNext = 5; private kills = 0; private gold = 0; private pickupRange = 4.5;
   private damageMult = 1; private fireRateMult = 1; private extraProjectiles = 0; private projectileKnockback = 6;
@@ -287,6 +293,8 @@ export class Engine3D {
   private partGeo!: THREE.SphereGeometry; private partMats = new Map<number, THREE.MeshBasicMaterial>();
   private ringGeo!: THREE.RingGeometry; private discGeo!: THREE.CircleGeometry;
   private attackSwing = 0; private nextMagnetDrop = 35;
+  // 전투 VFX 엔진 + 캐릭터 전용 스킬/특성 런타임
+  private vfx!: Vfx; private skills!: SkillRuntime; private pal: FxPalette = palOf("none"); private meleeAlt = false;
 
   private shop: { id: string; title: string; icon: string; desc: string; base: number; level: number; max: number; apply: () => void }[] = [];
   private sfx = new Sfx();
@@ -372,6 +380,7 @@ export class Engine3D {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(50, host.clientWidth / host.clientHeight, 0.1, 600);
     this.setupPostFx(host.clientWidth, host.clientHeight);
+    this.vfx = new Vfx(this.scene, this.camera); this.pal = palOf(this.ability);
 
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x3a3630, 1.0);
     this.scene.add(this.hemi);
@@ -393,6 +402,7 @@ export class Engine3D {
     this.buildAura();
     this.player.position.y = this.terrainHeight(0, 0);
     this.scene.add(this.player);
+    this.skills = new SkillRuntime(this.makeSkillHost(), this.ability);
     if (!this.demo) { this.loadGoblinTemplate(); this.loadReaperTemplate(); this.loadBossTemplates(); }
 
     this.initSharedAssets();
@@ -453,6 +463,9 @@ export class Engine3D {
     this.ringGeo = new THREE.RingGeometry(0.6, 0.78, 28);
     this.discGeo = new THREE.CircleGeometry(1, 24);
     this.noOutline([this.boltMat, this.arrowMat, this.spreadMat, this.laserMat, this.flameMat, this.orbMat]);
+    // 캐릭터 팔레트로 회전 오브/기본 탄 색을 맞춘다
+    this.orbMat.color.setHex(this.pal.hot); this.orbMat.emissive.setHex(this.pal.c); this.orbMat.emissiveIntensity = 2.2;
+    this.boltMat.color.setHex(this.pal.hot); this.boltMat.emissive.setHex(this.pal.c); this.spreadMat.color.setHex(this.pal.hot); this.spreadMat.emissive.setHex(this.pal.c);
   }
   // 화살 지오메트리 — 자루 + 촉 + 깃 (궁수 투사체)
   private makeArrowGeo(): THREE.BufferGeometry {
@@ -2122,6 +2135,7 @@ export class Engine3D {
     this.statsEl?.remove(); this.statsEl = null;
     for (const n of this.fxNodes) n.remove(); this.fxNodes = [];
     for (const m of this.meteors) this.scene.remove(m.mesh); this.meteors = [];
+    this.vfx.dispose();
     this.composer.dispose();
     this.renderer.dispose(); el.remove();
   }
@@ -2198,6 +2212,8 @@ export class Engine3D {
     this.nextBossTime = this.time + 9999;
   }
 
+  /** DEV 전용: 현재 캐릭터의 전용 특성을 모두 lv까지 올린다(연출 검증용 — /fxdev) */
+  devGrantTraits(lv = 3) { for (const t of traitsFor(this.ability)) for (let i = this.skills.L(t.id); i < Math.min(lv, t.max); i++) this.skills.add(t.id); }
   chooseUpgrade(id: string) { if (this.mode !== "levelup") return; this.applyUpgrade(id); this.mode = "playing"; this.lastT = performance.now(); this.tryLevelUp(); if (this.mode === "playing") this.lockPointer(); this.pushHud(); }
   togglePause() {
     const now = performance.now(); if (now - this.lastPauseToggle < 200) return; this.lastPauseToggle = now;
@@ -2240,6 +2256,7 @@ export class Engine3D {
     this.updateProjectiles(dt); this.updateEnemies(dt); this.updateShocks(dt); this.updatePickups(dt);
     this.updatePortal(dt); this.updateChests(dt); this.updateParticles(dt); this.updateRings(dt); this.updateSlashes(dt); this.updateHitTexts(dt);
     this.updateAbilities(dt);
+    this.vfx.update(dt);
     if (this.cloudGroup) this.cloudGroup.rotation.y += dt * 0.004; // 구름 드리프트
     if (this.grWater) this.updateGrasslandWater(dt);               // 개울 물결/반짝임
     if (this.ambPts) this.updateThemeParticles(dt);               // 테마별 환경 파티클
@@ -2298,6 +2315,11 @@ export class Engine3D {
     }
     this.jumpQueued = false; this.velY -= this.gravity * dt; this.jumpY += this.velY * dt;
     if (this.jumpY <= 0) {
+      if (!this.grounded) { // 착지 먼지 + 낙하 강타 특성
+        const lx = this.player.position.x, lz = this.player.position.z, ly = this.terrainHeight(lx, lz);
+        this.vfx.shockwave(lx, ly, lz, 2.2, 0xe8dcc8, { life: 0.3, int: 0.7 }); this.vfx.smoke(lx, ly + 0.1, lz, 3, 0.8, 0x9a8f80, 1.2, 0.8);
+        this.skills.onLand();
+      }
       this.jumpY = 0; this.velY = 0; this.grounded = true; this.jumpsUsed = 0;
     }
     // 지형물 충돌: 수평 차단 + 바위 위 올라서기(support=상단 높이). footY=이전 프레임 발 높이
@@ -2382,7 +2404,7 @@ export class Engine3D {
   private updateSpawns(dt: number) {
     if (this.preview) { this.setupPreview(); return; } // DEV 프리뷰: 자동 스폰 대신 고정 배치
     if (!this.boss && !this.portal && this.time >= this.nextBossTime) { this.spawnBoss(); this.nextBossTime = this.time + 9999; }
-    if (this.time >= this.nextMiniTime && !this.portal) { this.spawnMiniBoss(); this.nextMiniTime = this.time + 20; }
+    if (this.time >= this.nextMiniTime && !this.portal) { this.spawnMiniBoss(); this.nextMiniTime = this.time + 40; }
     // 엘리트 고블린(실제 3D 모델) — 가끔 1마리씩, 최대 3마리
     if (this.goblinTpl && this.time >= this.nextGoblinTime && !this.portal && this.enemies.filter((e) => e.kind === "goblin_elite").length < 3) {
       this.spawnGoblinElite(); this.nextGoblinTime = this.time + 20 + Math.random() * 12;
@@ -2602,13 +2624,13 @@ export class Engine3D {
     obj.position.set(p.x, this.terrainHeight(p.x, p.z), p.z);
     obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
     this.scene.add(obj);
-    const hp = 420 * this.chapterMul() * (1 + this.time / 120);
+    const hp = 1200 * this.chapterMul() * (1 + this.time / 120); // 중간보스 체력(기존 420 → 약 2.9배)
     this.enemies.push({
       id: this.enemyUid++, obj, kind: "reaper", isBoss: false, isElite: true, scale, yOffset: 0,
       hp, maxHp: hp, speed: 2.7, radius: 0.6 * scale, damage: 18 * this.chapterMul(), contactCd: 0, orbitCd: 0,
       phase: 0, flash: 0, flashMats: mats, parts: {}, knock: new THREE.Vector3(), xp: 10, gold: 25, name: "사신 (중간보스)",
       bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
-      isMini: true, dropsKey: true, stun: 0, slow: 0, model,
+      isMini: true, dropsKey: true, stun: 0, slow: 0, model, reach: 2.4, // 낫 길이만큼 넓은 공격 범위(기본 0.7)
     });
     this.spawnBurst(obj.position, 0x9b4dff, 28, 8); this.spawnRing(obj.position.clone().setY(this.terrainHeight(p.x, p.z) + 0.2), 0x9b4dff, 11); this.sfx.blip(110, 0.35, "sawtooth", 0.08);
   }
@@ -2681,6 +2703,7 @@ export class Engine3D {
       const base = new THREE.Vector3().subVectors(target.obj.position, this.player.position); base.y = 0; base.normalize();
       const count = st.count + this.extraProjectiles; const start = -st.arc * (count - 1) * 0.5;
       for (let i = 0; i < count; i++) this.fire(w.type, base.clone().applyAxisAngle(UP, start + st.arc * i), st.damage, st.speed, st.life, st.pierce);
+      this.skills.onFire(base.x, base.z);
       if (this.shootSfxCd <= 0) { this.sfx.blip(w.type === "laser" ? 980 : w.type === "flame" ? 300 : w.type === "spread" ? 420 : 760, 0.05, "square", 0.03); this.shootSfxCd = 0.08; }
     }
   }
@@ -2701,18 +2724,29 @@ export class Engine3D {
     const mat = isArrow ? this.arrowMat : (type === "laser" ? this.laserMat : type === "flame" ? this.flameMat : type === "spread" ? this.spreadMat : this.boltMat);
     const mesh = new THREE.Mesh(geo, mat);
     if (isArrow) mesh.rotation.y = Math.atan2(dir.x, dir.z);
+    else if (type === "flame") mesh.visible = false; // 화염방사는 파티클로만 표현
+    else mesh.scale.setScalar(type === "laser" ? 0.5 : 0.62);
     const muzzle = new THREE.Vector3(this.player.position.x + dir.x * 0.8, this.player.position.y + 1.1, this.player.position.z + dir.z * 0.8);
     mesh.position.copy(muzzle);
     this.scene.add(mesh);
-    const proj: Projectile = { mesh, vel: dir.clone().multiplyScalar(speed), damage: damage * this.damageMult, knockback: this.projectileKnockback, life, pierce, hit: new Set(), age: 0, speed, isArrow };
-    if (this.ability === "archer") { proj.ricochet = 2; proj.pierce += 1; } // 견습 궁수: 도탄·관통
+    const M = this.skills.mods;
+    const dmgMod = isArrow ? M.arrowDmg : (type === "bolt" || type === "spread") ? M.bulletDmg : 1;
+    const col = type === "laser" ? 0xff5cf0 : type === "flame" ? 0xff7a1a : this.pal.c;
+    const hot = type === "laser" ? 0xffe0ff : type === "flame" ? 0xffe9a0 : this.pal.hot;
+    const proj: Projectile = { mesh, vel: dir.clone().multiplyScalar(speed), damage: damage * this.damageMult * dmgMod, knockback: this.projectileKnockback, life, pierce: pierce + (type === "flame" ? 0 : M.pierce), hit: new Set(), age: 0, speed, isArrow, wtype: type, col, hot };
+    if (this.ability === "archer") { proj.ricochet = 2 + M.ricochet; proj.pierce += 1; } // 견습 궁수: 도탄·관통
     this.projectiles.push(proj);
     // 발사 모션 + 총구 섬광
     this.attackSwing = 1; this.charAnim?.triggerAttack();
-    const flashCol = type === "laser" ? 0xff5cf0 : type === "flame" ? 0xff7a1a : type === "spread" ? 0xff9a3c : 0xffe14a;
-    this.spawnBurst(muzzle, flashCol, 4, 4);
+    if (type !== "flame") this.vfx.muzzle(muzzle.x, muzzle.y, muzzle.z, dir.x, dir.z, col, type === "laser" ? 1.5 : type === "spread" ? 0.8 : 1.1, hot);
     // 이동 중엔 이동 방향을 보게 두고, 정지 중에만 적 쪽으로 회전(튐/홱도는 현상 방지)
     if (!this.movingNow) { this.charRoot.rotation.y = Math.atan2(dir.x, dir.z); this.playerAngle = this.charRoot.rotation.y; }
+  }
+  // 점사 등 특성으로 인한 추가 발사(기본 원거리 무기 1발)
+  private refire(dx: number, dz: number) {
+    const w = this.weapons.find((x) => x.type !== "orbit" && x.type !== "melee"); if (!w) return;
+    const st = this.weaponStats(w.type, w.level);
+    this.fire(w.type, new THREE.Vector3(dx, 0, dz), st.damage, st.speed, st.life, st.pierce);
   }
   private updateOrbit(w: Weapon, dt: number) {
     const st = this.weaponStats("orbit", w.level);
@@ -2722,6 +2756,9 @@ export class Engine3D {
       const a = this.orbitPhase + (i / this.orbitMeshes.length) * Math.PI * 2;
       const ox = this.player.position.x + Math.cos(a) * dist, oz = this.player.position.z + Math.sin(a) * dist;
       this.orbitMeshes[i].position.set(ox, this.player.position.y + 1, oz);
+      // 오브 잔광 + 꼬리(공전 접선 방향)
+      this.vfx.glow(ox, this.player.position.y + 1, oz, 2.1, this.pal.c, 1.5); this.vfx.streak(ox, this.player.position.y + 1, oz, -Math.sin(a), 0, Math.cos(a), 2.4, 0.42, this.pal.c, 0.26, this.pal.hot);
+      if (Math.random() < 0.3) this.vfx.emit(ox, this.player.position.y + 1, oz, (Math.random() - 0.5) * 2, Math.random() * 2, (Math.random() - 0.5) * 2, { life: 0.5, size: 0.18, size1: 0.02, color: this.pal.hot, color1: this.pal.c, hdr: 2.2 });
       for (const e of this.enemies) { if (e.orbitCd > 0) continue; const dx = e.obj.position.x - ox, dz = e.obj.position.z - oz; if (dx * dx + dz * dz <= (e.radius + 0.42) ** 2) { this.damageEnemy(e, st.damage * this.damageMult, new THREE.Vector3(dx, 0, dz).normalize().multiplyScalar(this.projectileKnockback * 0.5)); e.orbitCd = 0.25; } }
     }
   }
@@ -2731,7 +2768,7 @@ export class Engine3D {
     w.timer -= dt; if (w.timer > 0) return;
     const interval = Math.max(0.35, 0.82 - w.level * 0.04);
     w.timer = interval / this.fireRateMult;
-    const range = 4.0 + w.level * 0.25, dmg = (16 + w.level * 7) * this.damageMult;
+    const range = 4.0 + w.level * 0.25 + this.skills.mods.meleeRange, dmg = (16 + w.level * 7) * this.damageMult;
     const x = this.player.position.x, z = this.player.position.z;
     // 가장 가까운 적을 향해 회전(정지 중일 때)
     let nearest: Enemy | null = null, bestD = Infinity;
@@ -2744,9 +2781,50 @@ export class Engine3D {
       if (d2 <= rr * rr) { const d = Math.sqrt(d2) || 1; this.damageEnemy(e, dmg, new THREE.Vector3(dx / d, 0, dz / d).multiplyScalar(this.projectileKnockback + 8)); hitAny = true; }
     }
     this.attackSwing = 1; this.charAnim?.triggerAttack(); // 계속 때리기(모델은 공격 애니메이션 반복)
-    this.spawnRing(new THREE.Vector3(x, this.terrainHeight(x, z) + 0.1, z), 0xffe14a, range);
-    this.spawnSlash(this.ability === "onepunch" ? 0xffd88a : 0xbfeeff); // 검기 궤적
+    this.meleeFx(x, z, range, hitAny);
+    this.skills.onMelee(this.playerAngle);
     if (hitAny) { this.tryHitText(new THREE.Vector3(x, this.player.position.y, z), false); if (this.shootSfxCd <= 0) { this.sfx.blip(170, 0.07, "square", 0.045); this.shootSfxCd = 0.08; } }
+  }
+  // 근접 공격 연출 — 캐릭터별(검기/주먹 충격/차원 참격)
+  private meleeFx(x: number, z: number, range: number, hitAny: boolean) {
+    const P = this.pal, v = this.vfx, yaw = this.playerAngle, y = this.player.position.y, gy = this.terrainHeight(x, z);
+    const fx = Math.sin(yaw), fz = Math.cos(yaw); const alt = (this.meleeAlt = !this.meleeAlt);
+    if (this.ability === "onepunch") {
+      const ix = x + fx * 2.2, iz = z + fz * 2.2;
+      v.emit(ix, y + 1.25, iz, 0, 0, 0, { tex: TEX_RING, life: 0.24, size: 0.8, size1: 6.5, color: P.hot, color1: P.c, hdr: 2.6 });
+      v.emit(ix, y + 1.25, iz, 0, 0, 0, { tex: TEX_FLARE, life: 0.16, size: 2.4, size1: 5.5, color: 0xffffff, color1: P.c, hdr: 3.2 });
+      v.streak(x + fx * 0.8, y + 1.25, z + fz * 0.8, fx, 0, fz, 3.4, 0.9, P.c, 0.14, 0xffffff);
+      for (let i = 0; i < 10; i++) { const s = (Math.random() - 0.5) * 1.6, sp = 10 + Math.random() * 14; v.emit(ix, y + 1.25, iz, (fx + fz * s) * sp, (Math.random() - 0.3) * 6, (fz - fx * s) * sp, { life: 0.22, size: 0.1, size1: 0.02, color: 0xffffff, color1: P.c, hdr: 2.8, drag: 4, stretch: 0.45 }); }
+      v.shockwave(x, gy, z, range * 1.05, P.c, { hot: 0xffffff, life: 0.36, int: 2 });
+      v.flash(ix, y + 1.4, iz, P.c, 30, 12, 0.18);
+    } else {
+      v.slash(x, y + 1.15, z, yaw, { radius: range * 0.98, arc: 3.5, color: P.c, hot: P.hot, tilt: alt ? 0.34 : -0.34, flip: alt, life: 0.3, int: 2.7, sparks: 12 });
+      if (this.ability === "rift") {
+        v.slash(x, y + 1.15, z, yaw, { radius: range * 0.8, arc: 3.0, color: P.deep, hot: P.c, tilt: alt ? -0.5 : 0.5, flip: !alt, life: 0.36, int: 1.6, body: 0.5, sparks: 0 });
+        v.ribbon([new THREE.Vector3(x - fz * range * 0.9 + fx * 1.4, y + (alt ? 2.2 : 0.4), z + fx * range * 0.9 + fz * 1.4), new THREE.Vector3(x + fz * range * 0.9 + fx * 1.4, y + (alt ? 0.4 : 2.2), z - fx * range * 0.9 + fz * 1.4)], 0.36, 0xffffff, { hot: 0xffffff, life: 0.3, int: 3.4, taper: true });
+      }
+      v.shockwave(x, gy, z, range, P.c, { life: 0.3, int: 0.9 });
+    }
+    if (hitAny) this.camShake = Math.min(0.8, this.camShake + (this.ability === "onepunch" ? 0.16 : 0.07));
+  }
+  // 스킬 런타임이 엔진을 조작하는 최소 인터페이스
+  private makeSkillHost(): SkillHost {
+    return {
+      vfx: this.vfx, player: this.player,
+      enemies: () => this.enemies,
+      angle: () => this.playerAngle, moving: () => this.movingNow,
+      dmgMult: () => this.damageMult, ground: (x, z) => this.terrainHeight(x, z),
+      hit: (e, dmg, kx, kz, quiet) => this.damageEnemy(e as Enemy, dmg, new THREE.Vector3(kx, 0, kz), quiet),
+      heal: (n) => { this.hp = Math.min(this.maxHp, this.hp + n); },
+      maxHp: () => this.maxHp,
+      shake: (n) => { this.camShake = Math.min(1.1, this.camShake + n); },
+      sfx: (f, d, t, g) => this.sfx.blip(f, d, t, g),
+      patch: (x, z, r, life, dmg, slow, color) => this.addPatch(x, z, r, life, dmg, slow, color),
+      refire: (dx, dz) => this.refire(dx, dz),
+      mulFireRate: (f) => { this.fireRateMult *= f; },
+      addRift: (x, z) => { if (this.ability === "rift") this.addRift(x, z); },
+      killStacks: () => this.killStacks,
+    };
   }
   // ===== 캐릭터 고유 능력 =====
   private updateAbilities(dt: number) {
@@ -2754,45 +2832,21 @@ export class Engine3D {
     this.updateMeteors(dt);
     if (this.abTimerA > 0) this.abTimerA -= dt;
     if (this.abTimerB > 0) this.abTimerB -= dt;
+    this.skills.update(dt); // 캐릭터 전용 기본 능력 + 강화 특성
     const p = this.player.position;
     const gy = () => this.terrainHeight(p.x, p.z) + 0.1;
     switch (this.ability) {
-      case "skiskel": // 군인: 주기적 수류탄 투척(폭발 + 화염 장판)
-        if (this.abTimerA <= 0) {
-          this.abTimerA = 3.5;
-          const t = this.randomEnemy(42) ?? this.nearestEnemy(64);
-          if (t) { this.playerBlast(t.obj.position.x, t.obj.position.z, 5.5, 42 * this.damageMult, 0xffcf4d); this.addPatch(t.obj.position.x, t.obj.position.z, 3.2, 1.6, 14 * this.damageMult, 0, 0xff8a2a); this.sfx.blip(90, 0.25, "sawtooth", 0.06); }
-        }
-        break;
-      case "knight": // 수호 강타: 주기적 충격파
-        if (this.abTimerA <= 0) { this.abTimerA = 3; this.playerBlast(p.x, p.z, 6, 16 * this.damageMult, 0x9fb3c8); }
-        break;
       case "herb": // 약초 치유: 주기 회복
         if (this.abTimerA <= 0) { this.abTimerA = 4; const b = this.hp; this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.05); if (this.hp > b) { this.spawnRing(new THREE.Vector3(p.x, gy(), p.z), 0x6fae55, 3); this.pushHud(); } }
         break;
       case "spirit": // 수호 정령: 오빗 무기 + 보조 충격파
         if (this.abTimerA <= 0) { this.abTimerA = 5; this.playerBlast(p.x, p.z, 5, 12 * this.damageMult, 0x7fd0ff); }
         break;
-      case "pyro": // 작열 강림: 메테오 + 화염진
-        if (this.abTimerA <= 0) { this.abTimerA = 2; const t = this.randomEnemy(34) ?? this.nearestEnemy(60); if (t) { this.playerBlast(t.obj.position.x, t.obj.position.z, 5, 26 * this.damageMult, 0xff7a2a); this.addPatch(t.obj.position.x, t.obj.position.z, 3.6, 2.2, 10 * this.damageMult, 0, 0xff6a2a); } }
-        break;
       case "plague": // 역병 전염: 독 장판
         if (this.abTimerA <= 0) { this.abTimerA = 1.2; this.addPatch(p.x, p.z, 3.2, 2.6, 7 * this.damageMult, 0.6, 0x7bb661); }
         break;
-      case "frost": // 빙설: 주기적 전체 빙결
-        if (this.abTimerA <= 0) { this.abTimerA = 6; this.spawnRing(new THREE.Vector3(p.x, gy(), p.z), 0x8fd4ff, 14); for (const e of this.enemies) { const dx = e.obj.position.x - p.x, dz = e.obj.position.z - p.z; if (dx * dx + dz * dz <= 16 * 16) { e.slow = Math.max(e.slow, 3); if (!e.isBoss) e.stun = Math.max(e.stun, 1.2); } } }
-        break;
-      case "mechanic": // 자동 포탑: 유도탄 연사
-        if (this.abTimerA <= 0) { this.abTimerA = 0.9; for (let i = 0; i < 2; i++) { const a = Math.random() * Math.PI * 2; this.fireSpecial(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), "home", 16 * this.damageMult, 0x8a94a0, 22, 2.2); } }
-        break;
-      case "chrono": // 시공의 방랑자: 시간 정지
-        if (this.abTimerA <= 0) { this.abTimerA = 8; this.spawnRing(new THREE.Vector3(p.x, gy(), p.z), 0x9b8cff, 24); for (const e of this.enemies) e.stun = Math.max(e.stun, e.isBoss ? 1.2 : 2.6); this.sfx.blip(120, 0.3, "sine", 0.06); }
-        break;
       case "paladin": // 신성 보호막 재생
         if (this.shield <= 0 && this.abTimerA <= 0) { this.abTimerA = 5; this.shield = 1; this.spawnRing(new THREE.Vector3(p.x, gy(), p.z), 0xffe6a3, 3.2); }
-        break;
-      case "bloodmage": // 피의 사격 (누적 강화)
-        if (this.abTimerA <= 0) { this.abTimerA = 1.2; const t = this.nearestEnemy(40); if (t) { const dir = new THREE.Vector3(t.obj.position.x - p.x, 0, t.obj.position.z - p.z).normalize(); this.fireSpecial(dir, "home", 20 * this.damageMult * (1 + this.killStacks * 0.02), 0xb4324a, 24, 2.4); } }
         break;
       case "void": // 종말의 현신: 블랙홀 게이지
         if (this.voidGauge >= 25) { this.voidGauge = 0; this.blackhole(); }
@@ -2816,17 +2870,23 @@ export class Engine3D {
           const rx = t ? t.obj.position.x : p.x + (Math.random() - 0.5) * 6;
           const rz = t ? t.obj.position.z : p.z + (Math.random() - 0.5) * 6;
           this.addRift(rx, rz);
-          if (this.riftMarks.length >= RIFT_SHATTER_COUNT) this.shatterRifts();
+          if (this.riftMarks.length >= RIFT_SHATTER_COUNT - this.skills.mods.riftCount) this.shatterRifts();
         }
         // 액티브 — 처치 누적 게이지가 가득 차면 차원 붕괴 발동
-        if (this.collapseGauge >= RIFT_ULT_KILLS) { this.collapseGauge = 0; this.dimensionCollapse(); }
+        if (this.collapseGauge >= RIFT_ULT_KILLS - this.skills.mods.riftKills) { this.collapseGauge = 0; this.dimensionCollapse(); }
         break;
     }
   }
   // 차원파쇄자 — 바닥에 찢어진 차원의 균열을 남긴다
   private addRift(x: number, z: number) {
-    const mat = new THREE.MeshBasicMaterial({ color: 0xb06bff, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false });
+    const mat = new THREE.MeshBasicMaterial({ color: 0xb06bff, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
     this.noOutline(mat);
+    { // 공간이 찢어지는 균열선 + 섬광
+      const gy0 = this.terrainHeight(x, z); const a = Math.random() * Math.PI * 2; const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 5; i++) pts.push(new THREE.Vector3(x + Math.cos(a) * (i - 2.5) * 0.5 + (Math.random() - 0.5) * 0.5, gy0 + 0.2 + i * 0.55, z + Math.sin(a) * (i - 2.5) * 0.5 + (Math.random() - 0.5) * 0.5));
+      this.vfx.ribbon(pts, 0.55, this.pal.c, { hot: 0xffffff, life: 0.45, int: 3, taper: true });
+      this.vfx.emit(x, gy0 + 1.5, z, 0, 0, 0, { tex: TEX_FLARE, life: 0.2, size: 1.4, size1: 3, color: 0xffffff, color1: this.pal.c, hdr: 3 });
+    }
     const mesh = new THREE.Mesh(this.ringGeo, mat);
     mesh.rotation.x = -Math.PI / 2; mesh.rotation.z = Math.random() * Math.PI;
     mesh.scale.setScalar(1.5 + Math.random() * 0.6);
@@ -2837,14 +2897,17 @@ export class Engine3D {
   // 모든 균열이 유리처럼 깨지며 연쇄 폭발 + 강력한 경직
   private shatterRifts() {
     if (this.riftMarks.length === 0) return;
-    const dmg = (34 + this.chapter * 5) * this.damageMult;
+    const dmg = (34 + this.chapter * 5) * this.damageMult * this.skills.mods.shatterMul; const sr = 5.2 + this.skills.mods.shatterR;
+    this.camShake = Math.min(1, this.camShake + 0.35);
     for (const r of this.riftMarks) {
       const gy = this.terrainHeight(r.x, r.z);
+      this.vfx.explosion(r.x, gy, r.z, sr * 0.8, this.pal.c, 0xffffff, { deep: this.pal.deep, smoke: false });
+      for (let k = 0; k < 4; k++) { const a = Math.random() * Math.PI * 2, d = Math.random() * sr * 0.6; this.vfx.spike(r.x + Math.cos(a) * d, gy, r.z + Math.sin(a) * d, 1.6 + Math.random() * 2.2, 0.35 + Math.random() * 0.3, this.pal.deep, this.pal.hot, { life: 0.9, tiltX: Math.sin(a) * 0.6, tiltZ: -Math.cos(a) * 0.6 }); }
       this.spawnRing(new THREE.Vector3(r.x, gy + 0.12, r.z), 0xd4a3ff, 5.5);
       this.spawnBurst(new THREE.Vector3(r.x, gy + 0.5, r.z), 0xb06bff, 14, 8);
-      for (const e of this.enemies) {
+      for (const e of [...this.enemies]) {
         const dx = e.obj.position.x - r.x, dz = e.obj.position.z - r.z; const d2 = dx * dx + dz * dz;
-        if (d2 <= 5.2 * 5.2) { const d = Math.sqrt(d2) || 1; this.damageEnemy(e, dmg, new THREE.Vector3(dx / d, 0, dz / d).multiplyScalar(e.isBoss ? 3 : 14)); if (!e.isBoss) e.stun = Math.max(e.stun, 1.4); else e.slow = Math.max(e.slow, 1.0); }
+        if (d2 <= sr * sr) { const d = Math.sqrt(d2) || 1; this.damageEnemy(e, dmg, new THREE.Vector3(dx / d, 0, dz / d).multiplyScalar(e.isBoss ? 3 : 14)); if (!e.isBoss) e.stun = Math.max(e.stun, 1.4); else e.slow = Math.max(e.slow, 1.0); }
       }
       this.scene.remove(r.mesh); (r.mesh.material as THREE.Material).dispose();
     }
@@ -2855,6 +2918,7 @@ export class Engine3D {
   private dimensionCollapse() {
     const p = this.player.position;
     this.screenCollapseFx();
+    { const gy0 = this.terrainHeight(p.x, p.z); this.vfx.circle(p.x, gy0, p.z, 22, this.pal.c, { hot: 0xffffff, life: 1.6, spin: -5, int: 2.6 }); this.vfx.pillar(p.x, gy0, p.z, 5, 60, this.pal.c, { hot: 0xffffff, life: 1.1, int: 3 }); this.vfx.explosion(p.x, gy0, p.z, 12, this.pal.c, 0xffffff, { deep: this.pal.deep, smoke: false }); this.vfx.shockwave(p.x, gy0, p.z, 60, 0xffffff, { life: 1.1, int: 2.4 }); this.camShake = 1.1; }
     this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.12, p.z), 0xffffff, 44);
     this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.12, p.z), 0xb06bff, 60);
     this.spawnBurst(new THREE.Vector3(p.x, p.y + 1, p.z), 0xb06bff, 64, 15);
@@ -2991,13 +3055,14 @@ export class Engine3D {
     for (let i = this.meteors.length - 1; i >= 0; i--) {
       const m = this.meteors[i];
       m.vy -= 36 * dt; m.y += m.vy * dt; m.mesh.position.y = m.y; m.mesh.rotation.x += dt * 8; m.mesh.rotation.z += dt * 6;
+      this.vfx.glow(m.x, m.y, m.z, 6, 0xff5a1a, 2.2); this.vfx.streak(m.x, m.y + 2, m.z, 0, -1, 0, 8, 1.6, 0xff5a1a, 0.24, 0xffe9a0);
+      for (let k = 0; k < 2; k++) this.vfx.flame(m.x + (Math.random() - 0.5), m.y + 1 + Math.random(), m.z + (Math.random() - 0.5), 0, 3, 0, 2.2, 0xffe9a0, 0xd4220a, 0.4);
       if (m.y <= this.terrainHeight(m.x, m.z) + 0.5) { this.meteorImpact(m.x, m.z); this.scene.remove(m.mesh); this.meteors.splice(i, 1); }
     }
   }
   private meteorImpact(x: number, z: number) {
     const gy = this.terrainHeight(x, z);
-    this.spawnRing(new THREE.Vector3(x, gy + 0.12, z), 0xff5a1a, 8);
-    this.spawnBurst(new THREE.Vector3(x, gy + 0.6, z), 0xff6a2a, 22, 11);
+    this.vfx.explosion(x, gy, z, 7, 0xff5a1a, 0xffe9a0, { deep: 0xd4220a }); this.camShake = Math.min(1, this.camShake + 0.25);
     for (const e of [...this.enemies]) { const dx = e.obj.position.x - x, dz = e.obj.position.z - z; if (dx * dx + dz * dz <= 7.5 * 7.5) this.damageEnemy(e, e.isBoss ? 300 * this.damageMult : 99999, new THREE.Vector3(0, 14, 0)); }
     this.sfx.blip(80, 0.25, "sawtooth", 0.06);
   }
@@ -3050,9 +3115,9 @@ export class Engine3D {
   }
   private playerBlast(x: number, z: number, radius: number, dmg: number, color: number) {
     const gy = this.terrainHeight(x, z);
-    this.spawnRing(new THREE.Vector3(x, gy + 0.12, z), color, radius);
-    this.spawnBurst(new THREE.Vector3(x, gy + 0.4, z), color, 16, 7);
-    for (const e of this.enemies) { const dx = e.obj.position.x - x, dz = e.obj.position.z - z; const d2 = dx * dx + dz * dz; if (d2 <= radius * radius) { const d = Math.sqrt(d2) || 1; this.damageEnemy(e, dmg, new THREE.Vector3(dx / d, 0, dz / d).multiplyScalar(e.isBoss ? 3 : 12)); } }
+    this.vfx.shockwave(x, gy, z, radius, color, { life: 0.5, int: 2.2 }); this.vfx.fireball(x, gy + radius * 0.2, z, radius * 0.5, color, 0xffffff, 0.34, 0.15);
+    this.vfx.burst(x, gy + 0.4, z, color, 18, 8); this.vfx.flash(x, gy + 1.2, z, color, 30, radius * 2.4, 0.28);
+    for (const e of [...this.enemies]) { const dx = e.obj.position.x - x, dz = e.obj.position.z - z; const d2 = dx * dx + dz * dz; if (d2 <= radius * radius) { const d = Math.sqrt(d2) || 1; this.damageEnemy(e, dmg, new THREE.Vector3(dx / d, 0, dz / d).multiplyScalar(e.isBoss ? 3 : 12)); } }
     this.sfx.blip(260, 0.1, "square", 0.04);
   }
   private radialShrapnel(count: number, dmg: number, color: number) {
@@ -3064,19 +3129,21 @@ export class Engine3D {
     const mesh = new THREE.Mesh(this.boltGeo, mat);
     mesh.position.set(this.player.position.x, this.player.position.y + 1.1, this.player.position.z);
     this.scene.add(mesh);
-    this.projectiles.push({ mesh, vel: dir.clone().multiplyScalar(speed), damage, knockback: this.projectileKnockback, life, pierce: 999, hit: new Set(), age: 0, behavior, speed, boomT: 0.85 });
+    this.projectiles.push({ mesh, vel: dir.clone().multiplyScalar(speed), damage, knockback: this.projectileKnockback, life, pierce: 999, hit: new Set(), age: 0, behavior, speed, boomT: 0.85, col: color, hot: 0xffffff });
   }
   private addPatch(x: number, z: number, r: number, life: number, dmg: number, slow: number, color: number) {
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false });
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
     this.noOutline(mat);
     const mesh = new THREE.Mesh(this.discGeo, mat); mesh.rotation.x = -Math.PI / 2; mesh.scale.setScalar(r); mesh.position.set(x, this.terrainHeight(x, z) + 0.08, z);
-    this.scene.add(mesh); this.patches.push({ mesh, x, z, r, life, maxLife: life, dmg, slow, tick: 0 });
+    this.scene.add(mesh); this.patches.push({ mesh, x, z, r, life, maxLife: life, dmg, slow, tick: 0, color });
   }
   private updatePatches(dt: number) {
     for (let i = this.patches.length - 1; i >= 0; i--) {
       const pt = this.patches[i]; pt.life -= dt; pt.tick -= dt;
       (pt.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.4 * (pt.life / pt.maxLife));
-      if (pt.tick <= 0) { pt.tick = 0.3; for (const e of this.enemies) { const dx = e.obj.position.x - pt.x, dz = e.obj.position.z - pt.z; if (dx * dx + dz * dz <= pt.r * pt.r) { this.damageEnemy(e, pt.dmg, new THREE.Vector3()); if (pt.slow > 0) e.slow = Math.max(e.slow, pt.slow); } } }
+      // 장판 위로 피어오르는 불꽃/기운
+      if (Math.random() < Math.min(1, pt.r * pt.r * 0.05)) { const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * pt.r; const fx = pt.x + Math.cos(a) * d, fz = pt.z + Math.sin(a) * d; this.vfx.flame(fx, this.terrainHeight(fx, fz) + 0.2, fz, 0, 1.5 + Math.random() * 3, 0, 0.9 + Math.random() * 0.6, 0xffffff, pt.color, 0.5); }
+      if (pt.tick <= 0) { pt.tick = 0.3; for (const e of [...this.enemies]) { const dx = e.obj.position.x - pt.x, dz = e.obj.position.z - pt.z; if (dx * dx + dz * dz <= pt.r * pt.r) { this.damageEnemy(e, pt.dmg, new THREE.Vector3(), true); if (pt.slow > 0) e.slow = Math.max(e.slow, pt.slow); } } }
       if (pt.life <= 0) { this.scene.remove(pt.mesh); (pt.mesh.material as THREE.Material).dispose(); this.patches.splice(i, 1); }
     }
   }
@@ -3093,15 +3160,23 @@ export class Engine3D {
       else if (p.behavior === "boom") { p.mesh.rotation.y += dt * 18; if (p.age > (p.boomT ?? 0.85)) { const dir = new THREE.Vector3(this.player.position.x - p.mesh.position.x, 0, this.player.position.z - p.mesh.position.z).normalize(); p.vel.copy(dir.multiplyScalar(p.speed ?? 20)); if (p.age > (p.boomT ?? 0.85) + 0.15 && p.mesh.position.distanceTo(this.player.position) < 1.4) p.life = 0; } }
       p.mesh.position.addScaledVector(p.vel, dt);
       p.mesh.position.y = this.terrainHeight(p.mesh.position.x, p.mesh.position.z) + 1.1; // 언덕 따라감
+      { // 투사체 잔광/꼬리
+        const m = p.mesh.position, sp = Math.hypot(p.vel.x, p.vel.z) || 1, ux = p.vel.x / sp, uz = p.vel.z / sp, c = p.col ?? this.pal.c, h = p.hot ?? this.pal.hot;
+        if (p.wtype === "flame") { for (let k = 0; k < 2; k++) this.vfx.flame(m.x, m.y + (Math.random() - 0.5) * 0.4, m.z, p.vel.x * 0.5 + (Math.random() - 0.5) * 3, Math.random() * 2, p.vel.z * 0.5 + (Math.random() - 0.5) * 3, 0.6 + (p.age ?? 0) * 2.6, (p.age ?? 0) < 0.12 ? 0xffe9a0 : 0xffb030, 0xff4a10, 0.28); }
+        else if (p.wtype === "laser") { this.vfx.streak(m.x, m.y, m.z, ux, 0, uz, 5.5, 0.34, c, 0.2, h); this.vfx.glow(m.x, m.y, m.z, 1.6, h, 2.6); }
+        else if (p.isArrow) { this.vfx.streak(m.x - ux * 0.6, m.y, m.z - uz * 0.6, ux, 0, uz, 2.6, 0.16, c, 0.18, h); if (Math.random() < 0.35) this.vfx.emit(m.x, m.y, m.z, (Math.random() - 0.5) * 2, Math.random() * 1.5, (Math.random() - 0.5) * 2, { life: 0.4, size: 0.14, size1: 0.02, color: h, color1: c, hdr: 2 }); }
+        else if (p.behavior) { this.vfx.glow(m.x, m.y, m.z, 1.9, c, 1.8); this.vfx.streak(m.x, m.y, m.z, ux, 0, uz, 1.8, 0.34, c, 0.22, h); }
+        else { this.vfx.streak(m.x, m.y, m.z, ux, 0, uz, p.wtype === "spread" ? 1.6 : 3.2, p.wtype === "spread" ? 0.2 : 0.24, c, 0.14, h); this.vfx.glow(m.x, m.y, m.z, p.wtype === "spread" ? 0.9 : 1.3, h, 2.2); }
+      }
       if (p.isArrow) p.mesh.rotation.y = Math.atan2(p.vel.x, p.vel.z); // 화살 진행 방향 정렬
       p.life -= dt;
       let dead = p.life <= 0;
-      if (!dead) for (const e of this.enemies) {
-        if (p.hit.has(e.id)) continue;
+      if (!dead) for (const e of [...this.enemies]) {
+        if (p.hit.has(e.id) || e.dead) continue;
         const dx = e.obj.position.x - p.mesh.position.x, dz = e.obj.position.z - p.mesh.position.z;
         if (dx * dx + dz * dz <= (e.radius + 0.3) ** 2) {
           this.damageEnemy(e, p.damage, p.vel.clone().setY(0).normalize().multiplyScalar(p.knockback)); p.hit.add(e.id);
-          this.spawnBurst(p.mesh.position.clone(), 0xfff2a0, 5, 5); // 타격 스파크
+          this.skills.onProjectileHit(p.mesh.position.x, p.mesh.position.z, e, p.damage, !!p.isArrow, p.vel.x, p.vel.z);
           if (Math.random() < 0.16) this.tryHitText(e.obj.position, e.isBoss || e.isMini); // 만화 타격 텍스트
           // 총잡이 도탄: 가까운 다른 적으로 튕김
           if (p.ricochet && p.ricochet > 0) { const nxt = this.nearestEnemyTo(p.mesh.position, 24, p.hit); if (nxt) { p.ricochet--; const dir = new THREE.Vector3(nxt.obj.position.x - p.mesh.position.x, 0, nxt.obj.position.z - p.mesh.position.z).normalize(); p.vel.copy(dir.multiplyScalar(p.speed ?? p.vel.length())); break; } }
@@ -3111,17 +3186,23 @@ export class Engine3D {
       if (dead) { this.scene.remove(p.mesh); this.projectiles.splice(i, 1); }
     }
   }
-  private damageEnemy(e: Enemy, dmg: number, knock: THREE.Vector3) {
+  private damageEnemy(e: Enemy, dmg: number, knock: THREE.Vector3, quiet = false) {
+    if (e.dead) return;
     let d = dmg; let crit = false;
+    if (!quiet) { d = this.skills.modifyDamage(e, d); if (this.skills.mods.crit > 0 && Math.random() < this.skills.mods.crit) { d *= 2; crit = true; } }
     if (this.ability === "assassin" && Math.random() < 0.28) { d *= 2.8; crit = true; } // 그림자 암살자 치명타
     if (this.ability === "brawler") d *= 1 + (1 - this.hp / this.maxHp) * 1.4; // 격투가: 체력 낮을수록 강함
-    if (this.ability === "onepunch" && !e.isBoss) { d = e.maxHp + 99999; crit = true; knock.multiplyScalar(2.6); this.spawnBurst(new THREE.Vector3(e.obj.position.x, e.obj.position.y + 1.3, e.obj.position.z), 0xfff2a0, 12, 13); } // 원펀맨: 펀치로 공중에 날려 삭제
+    if (this.ability === "onepunch" && !e.isBoss) { d = e.maxHp + 99999; crit = true; knock.multiplyScalar(2.6); } // 원펀맨: 펀치로 공중에 날려 삭제
     d *= this.abilityDmgMul;
     e.hp -= d; e.flash = 0.1; e.hitT = STATIC_HIT_DUR; // 피격 플래시 + 정적모델 움찔
     if (!e.isBoss) e.knock.add(knock); else e.knock.add(knock.multiplyScalar(0.04));
     if (this.ability === "bloodmage") this.hp = Math.min(this.maxHp, this.hp + d * 0.06); // 흡혈
     if (this.ability === "frost") e.slow = Math.max(e.slow, 1.8); // 빙설: 피격 둔화
     if (crit) this.tryHitText(e.obj.position, true);
+    if (!quiet) { // 타격 스파크 + 특성 훅(점화/메아리 등)
+      const q = e.obj.position; this.vfx.hit(q.x, q.y + Math.min(2.2, 0.9 + e.radius * 0.3), q.z, this.pal.c, e.isBoss ? 1.7 : crit ? 1.6 : 1, this.pal.hot);
+      this.skills.onHit(e, d);
+    }
     if (e.hp <= 0) this.killEnemy(e);
   }
 
@@ -3168,7 +3249,7 @@ export class Engine3D {
         e.obj.position.y = groundY + e.yOffset + bob;
       }
 
-      if (dist <= e.radius + 0.7 && e.contactCd <= 0 && this.invuln <= 0 && this.grounded) { // 공중(점프)엔 접촉 데미지 X
+      if (dist <= e.radius + (e.reach ?? 0.7) && e.contactCd <= 0 && this.invuln <= 0 && this.grounded) { // 공중(점프)엔 접촉 데미지 X
         this.hurtPlayer(e.damage); e.contactCd = 0.6;
         if (e.model?.attack && !e.model.attacking && !e.model.skilling) { e.model.attacking = true; e.model.walk?.fadeOut(0.1); e.model.attack.reset().fadeIn(0.1).play(); }
         else e.atkT = STATIC_ATK_DUR; // 정적/절차 모델 → 돌진 모션
@@ -3279,11 +3360,11 @@ export class Engine3D {
   private disposeEnemy(e: Enemy) { for (const m of e.flashMats) m.dispose(); if (e.model) { e.model.mixer.stopAllAction(); e.model.mixer.uncacheRoot(e.obj); } }
   private killEnemy(e: Enemy) {
     const idx = this.enemies.indexOf(e); if (idx < 0) return;
+    e.dead = true;
     this.enemies.splice(idx, 1); this.scene.remove(e.obj); this.disposeEnemy(e); this.kills++;
     if (e.isBoss) { this.boss = null; this.spawnBurst(e.obj.position, 0xffcc33, 70, 12); this.spawnRing(new THREE.Vector3(e.obj.position.x, this.terrainHeight(e.obj.position.x, e.obj.position.z) + 0.2, e.obj.position.z), 0xffd700, 20); this.sfx.blip(180, 0.4, "triangle", 0.08); this.spawnPortal(e.obj.position.x, e.obj.position.z); this.spawnChest("gold", e.obj.position.clone()); }
     else { this.spawnBurst(e.obj.position, e.isMini ? 0xffcc33 : e.isElite ? 0x00e5ff : 0xdddddd, e.isMini ? 30 : e.isElite ? 20 : 8, e.isMini ? 8 : 6); if (e.isMini || e.isElite) this.tryHitText(e.obj.position, true); if (e.isMini) this.cb.onMiniKill?.(); this.sfx.blip(220, 0.05, "square", 0.025); }
-    // 빙설: 빙결된 적 처치 시 광역 서리 폭발
-    if (this.ability === "frost" && (e.slow > 0 || e.stun > 0)) this.playerBlast(e.obj.position.x, e.obj.position.z, 4.5, 18 * this.damageMult, 0x9fe6ff);
+    this.skills.onKill(e); // 빙결 처치 폭발 / 선혈 폭발 등
     if (this.ability === "void" && !e.isBoss) this.voidGauge++; // 블랙홀 게이지 충전
     if (this.ability === "rift" && !e.isBoss) this.collapseGauge++; // 차원 붕괴 게이지 충전
     if (this.ability === "onepunch" && this.opEvolved && this.opUltTimer <= 0 && !e.isBoss) this.opUltGauge++; // 멸망의 주먹 게이지 충전(궁극기 중에는 정지)
@@ -3300,7 +3381,10 @@ export class Engine3D {
     // 성기사: 보호막이 피해를 막고 신성 폭발
     if (this.shield > 0) { this.shield = 0; this.invuln = 0.6; this.playerBlast(this.player.position.x, this.player.position.z, 6, 30 * this.damageMult, 0xffe6a3); this.spawnHitText(this.player.position.clone(), "방어!", "#ffe6a3"); this.abTimerA = 4; return; }
     if (this.ability === "assassin" && Math.random() < 0.24) { this.spawnHitText(this.player.position.clone(), "회피!", "#9fe6ff"); this.invuln = 0.25; return; } // 그림자 암살자 회피
-    this.hp -= dmg; this.invuln = 0.3; this.spawnBurst(new THREE.Vector3(this.player.position.x, this.player.position.y + 1, this.player.position.z), 0xff4444, 6, 4); this.sfx.blip(140, 0.12, "sawtooth", 0.05);
+    dmg = this.skills.onHurt(dmg); // 철벽(피해 감소·반격)
+    this.hp -= dmg; this.invuln = 0.3;
+    if (this.hp <= 0) { const rw = this.skills.tryRewind(); if (rw > 0) { this.hp = this.maxHp * rw; this.invuln = 2; this.announce("되감기", "#b9a8ff"); } }
+    this.spawnBurst(new THREE.Vector3(this.player.position.x, this.player.position.y + 1, this.player.position.z), 0xff4444, 6, 4); this.sfx.blip(140, 0.12, "sawtooth", 0.05);
     this.pushHud();
   }
 
@@ -3357,11 +3441,12 @@ export class Engine3D {
     for (const h of this.hitTexts) { this.scene.remove(h.sprite); (h.sprite.material as THREE.Material).dispose(); } this.hitTexts = [];
     for (const pt of this.patches) { this.scene.remove(pt.mesh); (pt.mesh.material as THREE.Material).dispose(); } this.patches = [];
     this.stealth = false; this.abilityDmgMul = 1; this.stillTime = 0; this.abTimerA = 1.5;
+    this.vfx.clear(); this.skills.reset(); this.skills.rebuild();
     for (const c of this.chests) this.scene.remove(c.group); this.chests = [];
     this.buildEnvironment();
     this.player.position.set(0, this.terrainHeight(0, 0), 0); this.jumpY = 0; this.velY = 0;
     this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.4);
-    this.nextBossTime = this.time + 300; this.spawnTimer = 1; this.nextMiniTime = this.time + 20; this.nextSilverChest = this.time + 15; this.nextMagnetDrop = this.time + 30;
+    this.nextBossTime = this.time + 300; this.spawnTimer = 1; this.nextMiniTime = this.time + 40; this.nextSilverChest = this.time + 15; this.nextMagnetDrop = this.time + 30;
     this.sfx.blip(520, 0.3, "triangle", 0.07);
     this.pushHud();
   }
@@ -3487,20 +3572,10 @@ export class Engine3D {
   }
 
   // ----- 파티클 -----
-  private spawnBurst(pos: THREE.Vector3, color: number, count: number, spd: number) {
-    let mat = this.partMats.get(color); if (!mat) { mat = new THREE.MeshBasicMaterial({ color }); this.noOutline(mat); this.partMats.set(color, mat); }
-    for (let i = 0; i < count; i++) { const mesh = new THREE.Mesh(this.partGeo, mat); mesh.position.copy(pos); this.scene.add(mesh); const a = Math.random() * Math.PI * 2; this.particles.push({ mesh, vel: new THREE.Vector3(Math.cos(a) * spd * Math.random(), 2 + Math.random() * spd, Math.sin(a) * spd * Math.random()), life: 0.5, maxLife: 0.5 }); }
-  }
+  private spawnBurst(pos: THREE.Vector3, color: number, count: number, spd: number) { this.vfx.burst(pos.x, pos.y, pos.z, color, count, spd); }
   private updateParticles(dt: number) { for (let i = this.particles.length - 1; i >= 0; i--) { const p = this.particles[i]; p.vel.y -= 18 * dt; p.mesh.position.addScaledVector(p.vel, dt); p.life -= dt; p.mesh.scale.setScalar(Math.max(0.01, p.life / p.maxLife)); if (p.life <= 0) { this.scene.remove(p.mesh); this.particles.splice(i, 1); } } }
   // 바닥에 퍼지는 링 이펙트 (타격/자석/시전)
-  private spawnRing(pos: THREE.Vector3, color: number, maxScale: number, up = false) {
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false });
-    this.noOutline(mat);
-    const mesh = new THREE.Mesh(this.ringGeo, mat);
-    if (up) mesh.rotation.x = 0; else mesh.rotation.x = -Math.PI / 2;
-    mesh.position.copy(pos); mesh.scale.setScalar(0.4); this.scene.add(mesh);
-    this.rings.push({ mesh, life: 0.4, maxLife: 0.4, maxScale });
-  }
+  private spawnRing(pos: THREE.Vector3, color: number, maxScale: number) { this.vfx.shockwave(pos.x, pos.y - 0.12, pos.z, maxScale * 0.8 + 0.4, color, { life: 0.5 }); }
   private updateRings(dt: number) {
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const r = this.rings[i]; r.life -= dt; const k = 1 - r.life / r.maxLife;
@@ -3579,11 +3654,19 @@ export class Engine3D {
       }
     }
     if (this.maxJumps < 3) pool.push({ id: "double_jump", title: this.maxJumps === 1 ? "2단 점프" : "3단 점프", description: "공중에서 한 번 더 점프", icon: "🪽", rarity: "epic" });
-    if (pool.length === 0) pool.push({ id: "leg_hp", title: "불멸의 심장", description: "최대 체력 +80 / 완전 회복", icon: "💗", rarity: "legendary" });
-    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-    return pool.slice(0, n);
+    // 캐릭터 전용 특성 — 매 선택지에 최소 1장(55% 확률로 2장) 보장
+    const traitPool: Upgrade3D[] = [];
+    for (const t of traitsFor(this.ability)) { const lv = this.skills.L(t.id); if (lv >= t.max) continue; traitPool.push({ id: t.id, title: lv > 0 ? `${t.title} Lv.${lv + 1}` : t.title, description: t.desc, icon: "✦", rarity: t.rarity }); }
+    if (pool.length === 0 && traitPool.length === 0) pool.push({ id: "leg_hp", title: "불멸의 심장", description: "최대 체력 +80 / 완전 회복", icon: "💗", rarity: "legendary" });
+    const shuffle = <T,>(a: T[]) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    shuffle(pool); shuffle(traitPool);
+    const want = Math.min(traitPool.length, n, Math.random() < 0.55 ? 2 : 1);
+    const picks = [...traitPool.slice(0, want), ...pool.slice(0, n - want)];
+    if (picks.length < n) picks.push(...traitPool.slice(want, want + n - picks.length));
+    return shuffle(picks);
   }
   private applyUpgrade(id: string) {
+    if (TRAIT_BY_ID[id]) { this.skills.add(id); this.sfx.blip(980, 0.14, "triangle", 0.05); return; } // 캐릭터 전용 특성
     if (id.startsWith("weapon_new_")) { const t = id.slice(11) as WeaponType; if (!this.weapons.find((w) => w.type === t)) this.weapons.push({ type: t, level: 1, timer: 0 }); return; }
     if (id.startsWith("weapon_up_")) { const t = id.slice(10) as WeaponType; const w = this.weapons.find((x) => x.type === t); if (w) w.level++; return; }
     switch (id) {
@@ -3633,7 +3716,7 @@ export class Engine3D {
       bossIn,
       portal: !!this.portal,
       ult: this.ability === "rift"
-        ? { charge: Math.min(this.collapseGauge, RIFT_ULT_KILLS), max: RIFT_ULT_KILLS, name: "차원 붕괴" }
+        ? { charge: Math.min(this.collapseGauge, RIFT_ULT_KILLS - this.skills.mods.riftKills), max: RIFT_ULT_KILLS - this.skills.mods.riftKills, name: "차원 붕괴" }
         : (this.ability === "onepunch" && this.opEvolved)
           ? { charge: Math.min(this.opUltGauge, ONEPUNCH_ULT_KILLS), max: ONEPUNCH_ULT_KILLS, name: "멸망의 주먹" }
           : null,

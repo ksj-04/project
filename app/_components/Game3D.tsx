@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Engine3D, type EngineOptions, type GameResult3D, type Hud3D, type ShopItem, type Upgrade3D } from "@/lib/game/engine3d";
 import { addGold, isAdminActive } from "@/lib/game/save3d";
 import { BuffIcon } from "./BuffIcons";
+import { TraitArt, hasTraitArt } from "./TraitIcons";
 
 type Phase = "playing" | "levelup" | "paused" | "over";
 
@@ -329,9 +330,9 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
 
       {/* 보스 / 중간보스 체력바 — 상단 중앙(고급 금장 바) */}
       {hud && (hud.boss || hud.mini) && (
-        <div className="pointer-events-none absolute left-1/2 top-[70px] z-10 flex w-[min(90vw,560px)] -translate-x-1/2 flex-col gap-1.5 sm:top-[84px]">
-          {hud.boss && <BossBar name={hud.boss.name} hp={hud.boss.hp} max={hud.boss.max} big />}
-          {hud.mini && <BossBar name={hud.mini.name} hp={hud.mini.hp} max={hud.mini.max} />}
+        <div className="pointer-events-none absolute left-1/2 top-[70px] z-10 flex w-[min(94vw,660px)] -translate-x-1/2 flex-col gap-2 sm:top-[84px]">
+          {hud.boss && <FinalBossBar name={hud.boss.name} hp={hud.boss.hp} max={hud.boss.max} />}
+          {hud.mini && <div className="mx-auto w-[84%]"><BossBar name={hud.mini.name} hp={hud.mini.hp} max={hud.mini.max} /></div>}
         </div>
       )}
 
@@ -505,46 +506,12 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
       )}
 
       {/* 게임 오버 */}
-      {phase === "over" && result && (
-        <Overlay>
-          <div className="text-center text-5xl">💀</div>
-          <h2 className="mt-2 text-center text-4xl font-black text-rose-400">게임 오버</h2>
-          <div className="mx-auto mt-6 grid max-w-md grid-cols-5 gap-2 text-center">
-            <Stat label="챕터" value={String(result.chapter)} />
-            <Stat label="레벨" value={String(result.level)} />
-            <Stat label="처치" value={String(result.kills)} />
-            <Stat label="골드" value={String(result.gold)} />
-            <Stat label="생존" value={fmtTime(result.time)} />
-          </div>
-          <div className="mx-auto mt-5 w-fit rounded-2xl bg-amber-500/15 px-6 py-3 text-center ring-1 ring-amber-500/40">
-            <div className="text-xs font-bold text-amber-200/80">획득 골드</div>
-            <div className="text-3xl font-black text-amber-300">🪙 {countSilver}</div>
-          </div>
-          <div className="mt-6 flex justify-center gap-3">
-            <MenuBtn onClick={restart} className="from-sky-500 to-cyan-400">다시 도전</MenuBtn>
-            <MenuBtn onClick={() => onExit?.()} className="from-slate-600 to-slate-500">메뉴로</MenuBtn>
-          </div>
-        </Overlay>
-      )}
+      {phase === "over" && result && <GameOverPanel result={result} gold={countSilver} onRestart={restart} onExit={() => onExit?.()} />}
     </div>
   );
 }
 
 // ===== 판타지 MMORPG HUD 공용 디자인 컴포넌트 =====
-// 다크 네이비 패널 + 금색 장식 테두리(모서리 금장 스터드)
-function Frame({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  const corners = ["-left-[3px] -top-[3px]", "-right-[3px] -top-[3px]", "-left-[3px] -bottom-[3px]", "-right-[3px] -bottom-[3px]"];
-  return (
-    <div className={`relative rounded-lg border-2 border-amber-600/70 bg-gradient-to-b from-[#13203c]/92 to-[#080e1c]/94 shadow-[0_6px_20px_rgba(0,0,0,0.55)] backdrop-blur-sm ${className}`}>
-      <span className="pointer-events-none absolute inset-0 rounded-[6px] ring-1 ring-inset ring-amber-300/25" />
-      {corners.map((p) => (
-        <span key={p} className={`pointer-events-none absolute h-[7px] w-[7px] rotate-45 border border-amber-200/80 bg-amber-400 shadow-[0_0_4px_rgba(251,191,36,0.8)] ${p}`} />
-      ))}
-      {children}
-    </div>
-  );
-}
-
 // 공용 스탯 바(체력/경험치/스태미나/궁극기) — 그라데이션 채움 + 상단 하이라이트 + 중앙 수치
 function StatBar({ pct, grad, h = "h-4", children }: { pct: number; grad: string; h?: string; children?: React.ReactNode }) {
   return (
@@ -615,23 +582,266 @@ function BossPanel({ time, urgent }: { time: string; urgent?: boolean }) {
   );
 }
 
-// 보스/중간보스 체력바 — 금장 프레임 + 눈금 + 붉은(보스)/금색(미니) 채움
-function BossBar({ name, hp, max, big = false }: { name: string; hp: number; max: number; big?: boolean }) {
-  const pct = Math.max(0, (hp / max) * 100);
+// 해골 문장(벡터) — 보스바 메달리온·게임오버 엠블럼 공용. eye=눈구멍 안광 색.
+function SkullIcon({ className = "", eye = "#ff4a3d" }: { className?: string; eye?: string }) {
   return (
-    <Frame className={`px-3 ${big ? "py-1.5" : "py-1"}`}>
-      <div className={`mb-0.5 text-center font-black tracking-wider ${big ? "text-[13px] text-rose-200" : "text-[11px] text-amber-200"}`}>
-        {big ? "👹 " : "⭐ "}{name}
-      </div>
-      <div className={`relative w-full overflow-hidden rounded border border-black/70 bg-[#05080f]/85 ${big ? "h-4" : "h-3"}`}>
-        <div className={`h-full bg-gradient-to-b ${big ? "from-rose-400 via-red-500 to-red-800" : "from-amber-300 to-amber-600"} transition-[width] duration-150`} style={{ width: `${pct}%` }} />
-        <span className="pointer-events-none absolute inset-0 top-0 h-1/2 bg-white/15" />
-        <div className="pointer-events-none absolute inset-y-0 left-0 flex w-full justify-evenly">
-          {[0, 1, 2, 3].map((i) => <span key={i} className="w-px bg-black/35" />)}
+    <svg viewBox="0 0 64 64" className={className} aria-hidden>
+      <defs>
+        <linearGradient id="skullBone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fffaf0" /><stop offset=".55" stopColor="#d9d2c2" /><stop offset="1" stopColor="#8f8676" /></linearGradient>
+      </defs>
+      <path d="M32 6C18 6 9 16 9 29c0 8 3.5 13 8 16.5V52a4 4 0 0 0 4 4h3v-5h4v5h8v-5h4v5h3a4 4 0 0 0 4-4v-6.5C51.5 42 55 37 55 29 55 16 46 6 32 6Z" fill="url(#skullBone)" stroke="#2a2118" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M15 20c3-6 9-9.5 17-9.5" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" opacity=".55" />
+      <ellipse cx="22.5" cy="30" rx="6.5" ry="7" fill="#150608" />
+      <ellipse cx="41.5" cy="30" rx="6.5" ry="7" fill="#150608" />
+      <circle cx="22.5" cy="31" r="2.6" fill={eye} style={{ filter: `drop-shadow(0 0 3px ${eye})` }} />
+      <circle cx="41.5" cy="31" r="2.6" fill={eye} style={{ filter: `drop-shadow(0 0 3px ${eye})` }} />
+      <path d="M32 37.5l-3.2 6.5h6.4Z" fill="#150608" />
+    </svg>
+  );
+}
+
+// 보스/중간보스 체력바 — 해골 메달리온 + 금장 베벨 프레임 + 잔상(피해 트레일) + 눈금 + 선단 글로우.
+// 중간보스 전용(보랏빛 영혼색) — 최종보스는 FinalBossBar. 체력 25% 이하면 채움이 맥동.
+const BOSS_BAR_THEME = {
+  mini: { tag: "중간보스", fill: "linear-gradient(180deg,#ecc8ff 0%,#b45cf7 36%,#7526cb 70%,#3a0f7c 100%)", glow: "180,92,247", name: "#f0e0ff", chip: "linear-gradient(180deg,#8f3fe0,#44137f)", eye: "#c98bff", plate: "radial-gradient(circle at 35% 30%,#3b1a63,#12071f 75%)", seg: 5 },
+} as const;
+function BossBar({ name, hp, max }: { name: string; hp: number; max: number }) {
+  const pct = Math.max(0, Math.min(100, (hp / max) * 100));
+  const low = pct <= 25;
+  const t = BOSS_BAR_THEME.mini;
+  const label = name.replace(/\s*\(.*?\)\s*/g, "").trim() || name; // "사신 (중간보스)" → "사신" (태그 칩이 대신 표시)
+  const gold = "linear-gradient(180deg,#ffe9a8 0%,#d4a742 28%,#7a5718 58%,#b98c33 82%,#f4d58a 100%)";
+  return (
+    <div className="animate-float relative flex items-center" style={{ filter: "drop-shadow(0 6px 14px rgba(0,0,0,0.6))" }}>
+      {/* 메달리온 */}
+      <div className={`relative z-10 -mr-2.5 shrink-0 rotate-45 rounded-[7px] p-[2px] h-10 w-10`}
+        style={{ backgroundImage: gold, boxShadow: `0 0 14px rgba(${t.glow},0.55), 0 0 0 1px rgba(0,0,0,0.8)` }}>
+        <div className="flex h-full w-full items-center justify-center rounded-[5px]" style={{ background: t.plate, boxShadow: "inset 0 2px 4px rgba(0,0,0,0.7), inset 0 0 0 1px rgba(0,0,0,0.6)" }}>
+          <SkullIcon className="h-[78%] w-[78%] -rotate-45" eye={t.eye} />
         </div>
-        {big && <span className="absolute inset-0 flex items-center justify-center text-[10px] font-black text-white [text-shadow:_0_1px_2px_#000]">{Math.ceil(hp)} / {max}</span>}
       </div>
-    </Frame>
+      <div className="min-w-0 flex-1">
+        {/* 이름줄: 태그 칩 + 이름 / 체력 수치 */}
+        <div className="mb-[3px] flex items-end justify-between gap-2 pl-4 pr-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 rounded-[3px] px-1.5 py-[1px] text-[9px] font-black leading-[14px] tracking-[0.12em] text-white"
+              style={{ background: t.chip, border: "1px solid rgba(255,225,160,0.55)", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.35)", textShadow: "0 1px 1px rgba(0,0,0,0.8)" }}>{t.tag}</span>
+            <span className={`truncate font-black tracking-wide text-[13px]`}
+              style={{ color: t.name, textShadow: `0 1px 2px #000, 0 0 10px rgba(${t.glow},0.7)` }}>{label}</span>
+          </div>
+          <span className="shrink-0 text-[11px] font-black tabular-nums text-white/90 [text-shadow:_0_1px_2px_#000]">
+            {Math.ceil(hp).toLocaleString()}<span className="text-white/45"> / {Math.round(max).toLocaleString()}</span>
+            <span className="ml-1.5" style={{ color: low ? "#ff6b5e" : "#ffe08a" }}>{Math.ceil(pct)}%</span>
+          </span>
+        </div>
+        {/* 게이지: 금장 베벨 → 트랙 */}
+        <div className="rounded-l-sm rounded-r-md p-[2px]" style={{ backgroundImage: gold, boxShadow: "0 0 0 1px rgba(0,0,0,0.85)" }}>
+          <div className={`relative overflow-hidden rounded-l-[1px] rounded-r-[4px] h-[13px]`}
+            style={{ background: "linear-gradient(180deg,#02040a,#0d1220)", boxShadow: "inset 0 2px 5px rgba(0,0,0,0.95), inset 0 0 0 1px rgba(0,0,0,0.9)" }}>
+            {/* 피해 잔상(늦게 따라 줄어듦) */}
+            <div className="absolute inset-y-0 left-0 transition-[width] delay-300 duration-700 ease-out" style={{ width: `${pct}%`, background: "linear-gradient(180deg,#fff6d8,#ffc46b)", opacity: 0.85 }} />
+            {/* 채움 */}
+            <div className={`absolute inset-y-0 left-0 overflow-hidden transition-[width] duration-150 ${low ? "animate-pulse" : ""}`}
+              style={{ width: `${pct}%`, background: t.fill, boxShadow: `0 0 12px rgba(${t.glow},0.8)` }}>
+              <span className="shine absolute inset-0" />
+            </div>
+            {/* 선단 글로우 */}
+            {pct > 0.5 && pct < 99.5 && (
+              <span className="absolute inset-y-0 w-[3px] -translate-x-1/2 transition-[left] duration-150" style={{ left: `${pct}%`, background: "#fff", boxShadow: `0 0 8px 2px rgba(${t.glow},1), 0 0 3px #fff` }} />
+            )}
+            {/* 상단 광택 + 하단 음영 */}
+            <span className="pointer-events-none absolute inset-x-0 top-0 h-[45%]" style={{ background: "linear-gradient(180deg,rgba(255,255,255,0.38),rgba(255,255,255,0.04))" }} />
+            <span className="pointer-events-none absolute inset-x-0 bottom-0 h-[30%] bg-black/25" />
+            {/* 눈금 */}
+            <span className="pointer-events-none absolute inset-0" style={{ backgroundImage: `repeating-linear-gradient(90deg, transparent 0, transparent calc(${100 / t.seg}% - 1.5px), rgba(0,0,0,0.6) calc(${100 / t.seg}% - 1.5px), rgba(0,0,0,0.6) ${100 / t.seg}%)` }} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// 최종보스 체력바 — 뿔 달린 해골 문장(회전 오라) + 화살촉형 금장 프레임 + 흐르는 에너지 채움
+// + 피해 잔상 + 선단 플레어 + 10칸 눈금 + 50% 각성 마커 + 페이즈 표시. 각성(이름에 "각성") 시 화염색으로 전환.
+function FinalBossBar({ name, hp, max }: { name: string; hp: number; max: number }) {
+  const pct = Math.max(0, Math.min(100, (hp / max) * 100));
+  const low = pct <= 25;
+  const enraged = name.includes("각성");
+  const label = name.replace(/\s*\(.*?\)\s*/g, "").trim() || name;
+  const glow = enraged ? "255,128,40" : "255,62,58";
+  const fill = enraged
+    ? "linear-gradient(180deg,#fff3c2 0%,#ffb53d 24%,#f4561d 56%,#8c1109 100%)"
+    : "linear-gradient(180deg,#ffbdb0 0%,#f5483b 30%,#b4121b 66%,#52050c 100%)";
+  const gold = "linear-gradient(180deg,#fff0bd 0%,#e0b34c 24%,#7a5718 55%,#c0923a 80%,#ffe9a8 100%)";
+  const arrow = "polygon(0 0, calc(100% - 15px) 0, 100% 50%, calc(100% - 15px) 100%, 0 100%)";
+  return (
+    <div className="animate-float relative" style={{ filter: "drop-shadow(0 8px 18px rgba(0,0,0,0.7))" }}>
+      {/* 이름줄 */}
+      <div className="mb-1.5 flex items-center justify-center gap-2.5 pl-12">
+        <span className="h-px flex-1" style={{ background: `linear-gradient(90deg,transparent,rgba(${glow},0.8))` }} />
+        <span className="shrink-0 rounded-[3px] px-2 py-[1px] text-[9px] font-black leading-[15px] tracking-[0.22em] text-white"
+          style={{ background: "linear-gradient(180deg,#e03a2e,#6f0a10)", border: "1px solid rgba(255,225,160,0.7)", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.4), 0 0 10px rgba(255,60,50,0.6)", textShadow: "0 1px 1px rgba(0,0,0,0.8)" }}>FINAL BOSS</span>
+        <span className="shrink-0 bg-clip-text text-[21px] font-black leading-none tracking-[0.08em] text-transparent"
+          style={{ backgroundImage: "linear-gradient(180deg,#fff6dc 10%,#ffd27a 48%,#e2622f 100%)", filter: `drop-shadow(0 2px 1px #000) drop-shadow(0 0 10px rgba(${glow},0.75))` }}>{label}</span>
+        {enraged && (
+          <span className="shrink-0 animate-pulse rounded-[3px] px-2 py-[1px] text-[10px] font-black leading-[15px] tracking-[0.18em]"
+            style={{ color: "#2a0d02", background: "linear-gradient(180deg,#ffe58a,#ff8a1f)", border: "1px solid #fff2c4", boxShadow: "0 0 12px rgba(255,150,40,0.9)" }}>각성</span>
+        )}
+        <span className="h-px flex-1" style={{ background: `linear-gradient(90deg,rgba(${glow},0.8),transparent)` }} />
+      </div>
+
+      <div className="relative flex items-center">
+        {/* 문장 */}
+        <div className="relative z-10 -mr-5 h-[62px] w-[62px] shrink-0">
+          <span aria-hidden className="spinSlow absolute -inset-2 rounded-full opacity-80" style={{ background: `conic-gradient(from 0deg, transparent 0 10%, rgba(${glow},0.9) 18%, transparent 30% 60%, rgba(${glow},0.9) 68%, transparent 80%)`, filter: "blur(5px)" }} />
+          <svg viewBox="0 0 64 30" aria-hidden className="absolute -top-[15px] left-1/2 w-[76px] -translate-x-1/2">
+            <defs><linearGradient id="hornG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fff2c9" /><stop offset=".5" stopColor="#d9a53e" /><stop offset="1" stopColor="#6b4610" /></linearGradient></defs>
+            <path d="M23 29C9 27 1 17 3 2c4 10 11 15 23 17z" fill="url(#hornG)" stroke="#2a1a05" strokeWidth="1.2" strokeLinejoin="round" />
+            <path d="M41 29c14-2 22-12 20-27-4 10-11 15-23 17z" fill="url(#hornG)" stroke="#2a1a05" strokeWidth="1.2" strokeLinejoin="round" />
+          </svg>
+          <div className="relative h-full w-full rounded-full p-[3px]" style={{ backgroundImage: "linear-gradient(150deg,#fff0bd,#d4a742 30%,#6e4f14 58%,#f4d58a)", boxShadow: `0 0 18px rgba(${glow},0.75), 0 0 0 1px rgba(0,0,0,0.85)` }}>
+            <div className="flex h-full w-full items-center justify-center rounded-full" style={{ background: "radial-gradient(circle at 38% 28%,#7a161d,#1c0508 72%)", boxShadow: "inset 0 3px 8px rgba(0,0,0,0.85), inset 0 0 0 1px rgba(0,0,0,0.7)" }}>
+              <SkullIcon className="h-[66%] w-[66%]" eye={enraged ? "#ffb02e" : "#ff4a3d"} />
+            </div>
+          </div>
+        </div>
+
+        {/* 게이지 */}
+        <div className="min-w-0 flex-1">
+          <div className="p-[3px]" style={{ backgroundImage: gold, clipPath: arrow }}>
+            <div className="p-[1.5px]" style={{ background: "#05070c", clipPath: arrow }}>
+              <div className="relative h-[24px] overflow-hidden" style={{ clipPath: arrow, background: "linear-gradient(180deg,#02040a,#111728)", boxShadow: "inset 0 3px 7px rgba(0,0,0,0.95)" }}>
+                {/* 피해 잔상 */}
+                <div className="absolute inset-y-0 left-0 transition-[width] delay-300 duration-700 ease-out" style={{ width: `${pct}%`, background: "linear-gradient(180deg,#fffbe6,#ffd27a)", opacity: 0.9 }} />
+                {/* 채움 + 흐르는 에너지 */}
+                <div className={`absolute inset-y-0 left-0 overflow-hidden transition-[width] duration-150 ${low ? "animate-pulse" : ""}`} style={{ width: `${pct}%`, background: fill, boxShadow: `0 0 16px rgba(${glow},0.9)` }}>
+                  <span className="barFlow absolute inset-0" />
+                  <span className="shine absolute inset-0" />
+                </div>
+                {/* 선단 플레어 */}
+                {pct > 0.5 && pct < 99.5 && (
+                  <span className="absolute inset-y-0 w-[4px] -translate-x-1/2 transition-[left] duration-150" style={{ left: `${pct}%`, background: "#fff", boxShadow: `0 0 14px 4px rgba(${glow},1), 0 0 4px 1px #fff` }} />
+                )}
+                {/* 광택 / 음영 / 눈금 */}
+                <span className="pointer-events-none absolute inset-x-0 top-0 h-[42%]" style={{ background: "linear-gradient(180deg,rgba(255,255,255,0.42),rgba(255,255,255,0.03))" }} />
+                <span className="pointer-events-none absolute inset-x-0 bottom-0 h-[28%] bg-black/30" />
+                <span className="pointer-events-none absolute inset-0" style={{ backgroundImage: "repeating-linear-gradient(90deg, transparent 0, transparent calc(10% - 1.5px), rgba(0,0,0,0.55) calc(10% - 1.5px), rgba(0,0,0,0.55) 10%)" }} />
+                {/* 50% 각성 마커 */}
+                {!enraged && <span className="pointer-events-none absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2" style={{ background: "linear-gradient(180deg,#fff2c4,#f0a92c)", boxShadow: "0 0 6px rgba(255,200,90,0.9)" }} />}
+                {/* 수치 */}
+                <span className="absolute inset-0 flex items-center justify-center pl-4 text-[12px] font-black tabular-nums tracking-wide text-white [text-shadow:_0_1px_2px_#000,_0_0_6px_rgba(0,0,0,0.9)]">
+                  {Math.ceil(hp).toLocaleString()}<span className="text-white/60">&nbsp;/ {Math.round(max).toLocaleString()}</span>
+                </span>
+              </div>
+            </div>
+          </div>
+          {/* 하단: 페이즈 / 퍼센트 */}
+          <div className="mt-1 flex items-center justify-between pl-7 pr-5 text-[10px] font-black tracking-[0.16em]">
+            <span className="flex items-center gap-1.5 text-amber-100/80 [text-shadow:_0_1px_2px_#000]">
+              PHASE
+              {[1, 2].map((n) => {
+                const on = n === 1 || enraged;
+                return <span key={n} className="h-[7px] w-[7px] rotate-45" style={{ background: on ? (n === 2 ? "#ff9a2e" : "#ff4a3d") : "rgba(255,255,255,0.15)", border: "1px solid rgba(255,225,160,0.7)", boxShadow: on ? `0 0 7px rgba(${glow},1)` : "none" }} />;
+              })}
+              {!enraged && <span className="ml-1 font-bold tracking-normal text-white/45">체력 50% 이하 각성</span>}
+            </span>
+            <span className="tabular-nums [text-shadow:_0_1px_2px_#000]" style={{ color: low ? "#ff6b5e" : "#ffe08a", fontSize: "13px" }}>{Math.ceil(pct)}%</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// 게임 오버 문장 좌우 날개(벡터 깃털 3장). flip=우측.
+function WingIcon({ flip = false, className = "" }: { flip?: boolean; className?: string }) {
+  return (
+    <svg viewBox="0 0 120 72" aria-hidden className={className} style={{ transform: flip ? "scaleX(-1)" : undefined, filter: "drop-shadow(0 3px 4px rgba(0,0,0,0.7))" }}>
+      <defs><linearGradient id="wingG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#fff3cf" /><stop offset=".45" stopColor="#dba941" /><stop offset="1" stopColor="#6b4610" /></linearGradient></defs>
+      <g fill="url(#wingG)" stroke="#2a1a05" strokeWidth="1.2" strokeLinejoin="round">
+        <path d="M118 38C88 36 46 28 3 3c24 24 58 42 115 49z" />
+        <path d="M118 49C92 50 58 46 20 30c24 19 56 30 98 31z" />
+        <path d="M118 59C98 62 72 61 44 51c20 14 46 20 74 17z" />
+      </g>
+    </svg>
+  );
+}
+
+const EMBERS = [
+  [6, 5, 7.5, 0, 30], [14, 3, 9, 2.2, -18], [23, 6, 6.5, 4.1, 24], [31, 4, 8.5, 1.1, -30], [40, 3, 10, 5.3, 14], [48, 5, 7, 3.2, -12],
+  [57, 4, 9.5, 0.6, 26], [65, 6, 6.8, 4.7, -22], [73, 3, 8.2, 2.8, 18], [81, 5, 7.6, 6.1, -26], [89, 4, 9.2, 1.7, 12], [95, 3, 8, 3.9, -16],
+] as const; // [left%, size px, 주기 s, 지연 s, 가로 흐름 px]
+
+// 게임 오버 — 불씨 배경 + 날개 달린 해골 문장(회전 광선) + 금장 패널(타이틀/전적/획득 골드/버튼).
+function GameOverPanel({ result, gold, onRestart, onExit }: { result: GameResult3D; gold: number; onRestart: () => void; onExit: () => void }) {
+  return (
+    <div className="absolute inset-0 z-20 flex items-center justify-center overflow-hidden p-4 backdrop-blur-md"
+      style={{ background: "radial-gradient(70% 60% at 50% 38%, rgba(110,12,20,0.62), rgba(8,2,4,0.93) 78%)" }}>
+      {EMBERS.map(([l, sz, dur, delay, dx]) => (
+        <span key={l} aria-hidden className="ember" style={{ left: `${l}%`, width: sz, height: sz, animationDuration: `${dur}s`, animationDelay: `${delay}s`, ["--dx" as string]: `${dx}px` }} />
+      ))}
+      <div className="animate-float relative w-full max-w-[540px] pt-[52px]">
+        {/* 문장: 회전 광선 + 날개 + 해골 */}
+        <div className="pointer-events-none absolute left-1/2 top-0 z-10 flex h-[104px] w-[104px] -translate-x-1/2 items-center justify-center">
+          <span aria-hidden className="spinSlow absolute -inset-16 rounded-full opacity-70"
+            style={{ background: "repeating-conic-gradient(from 0deg, rgba(255,90,70,0.5) 0deg 7deg, transparent 7deg 22deg)", WebkitMaskImage: "radial-gradient(circle, #000 18%, transparent 68%)", maskImage: "radial-gradient(circle, #000 18%, transparent 68%)" }} />
+          <WingIcon className="absolute right-[82%] top-[18%] w-[128px]" />
+          <WingIcon flip className="absolute left-[82%] top-[18%] w-[128px]" />
+          <div className="animate-pop relative h-full w-full rounded-full p-[4px]"
+            style={{ backgroundImage: "linear-gradient(150deg,#fff0bd,#d4a742 30%,#6e4f14 58%,#f4d58a)", boxShadow: "0 0 34px rgba(235,50,60,0.75), 0 10px 22px rgba(0,0,0,0.7), 0 0 0 1px rgba(0,0,0,0.8)" }}>
+            <div className="flex h-full w-full items-center justify-center rounded-full" style={{ background: "radial-gradient(circle at 38% 28%,#7d171f,#1c0508 72%)", boxShadow: "inset 0 4px 10px rgba(0,0,0,0.85), inset 0 0 0 2px rgba(0,0,0,0.6), inset 0 0 0 3px rgba(244,213,138,0.35)" }}>
+              <SkullIcon className="h-[62%] w-[62%]" />
+            </div>
+          </div>
+        </div>
+
+        <OrnatePanel className="px-5 pb-7 pt-[70px] sm:px-8">
+          <span aria-hidden className="pointer-events-none absolute -top-10 h-64 w-[130%] blur-2xl" style={{ background: "radial-gradient(50% 50% at 50% 50%, rgba(225,38,52,0.42), transparent 70%)" }} />
+          <div className="relative flex items-center gap-3 text-[10px] font-black tracking-[0.5em] text-rose-200/70">
+            <span className="h-px w-10" style={{ background: "linear-gradient(90deg,transparent,rgba(254,205,211,0.7))" }} />DEFEATED<span className="h-px w-10" style={{ background: "linear-gradient(90deg,rgba(254,205,211,0.7),transparent)" }} />
+          </div>
+          {/* 타이틀: 어두운 외곽선 레이어 + 금속 그라데이션 레이어 */}
+          <h2 className="relative mt-1 text-[58px] font-black leading-[1.1] tracking-[0.08em]">
+            <span aria-hidden className="absolute inset-0" style={{ color: "#1d0206", WebkitTextStroke: "9px #1d0206", filter: "drop-shadow(0 0 18px rgba(240,50,60,0.75))" }}>게임 오버</span>
+            <span aria-hidden className="absolute inset-0" style={{ color: "#f4d58a", WebkitTextStroke: "4px #c9963a" }}>게임 오버</span>
+            <span className="relative bg-clip-text text-transparent" style={{ backgroundImage: "linear-gradient(180deg,#fff1ec 8%,#ff8a80 36%,#e0202f 62%,#7a0b1a 100%)" }}>게임 오버</span>
+          </h2>
+          <div className="relative mt-1 text-[13px] font-bold tracking-[0.2em] text-slate-300/75">영웅이 쓰러졌습니다</div>
+          <OrnateDivider className="relative my-5" />
+          <div className="relative grid w-full grid-cols-4 gap-2 text-center">
+            <Stat icon="chapter" label="챕터" value={String(result.chapter)} delay={0.1} />
+            <Stat icon="level" label="레벨" value={String(result.level)} delay={0.18} />
+            <Stat icon="kills" label="처치" value={result.kills.toLocaleString()} delay={0.26} />
+            <Stat icon="time" label="생존" value={fmtTime(result.time)} delay={0.34} />
+          </div>
+          {/* 획득 골드 명판 */}
+          <div className="animate-float relative mt-5 w-full rounded-2xl p-[1.5px]" style={{ animationDelay: "0.45s", backgroundImage: "linear-gradient(160deg,#fff0bd,#b98c33 40%,#6e4f14 60%,#f4d58a)", boxShadow: "0 0 26px rgba(240,180,60,0.32), 0 6px 14px rgba(0,0,0,0.5)" }}>
+            <div className="relative flex items-center justify-center gap-4 overflow-hidden rounded-[14.5px] px-5 py-3.5" style={{ background: "linear-gradient(180deg,#3a2b11,#1a1307 55%,#0f0b05)", boxShadow: "inset 0 1px 0 rgba(255,236,176,0.3), inset 0 -4px 10px rgba(0,0,0,0.6)" }}>
+              <span aria-hidden className="pointer-events-none absolute inset-0" style={{ background: "radial-gradient(40% 120% at 34% 50%, rgba(255,200,90,0.28), transparent 70%)" }} />
+              <span className="shine pointer-events-none absolute inset-0" />
+              <CoinIcon className="relative h-12 w-12 shrink-0" />
+              <div className="relative text-left">
+                <div className="text-[11px] font-black tracking-[0.24em] text-amber-200/75">획득 골드</div>
+                <div className="text-[34px] font-black leading-none tabular-nums text-amber-300" style={{ textShadow: "0 0 16px rgba(255,200,90,0.7), 0 2px 2px rgba(0,0,0,0.9)" }}>+{gold.toLocaleString()}</div>
+              </div>
+            </div>
+          </div>
+          <div className="animate-float relative mt-6 flex w-full justify-center gap-3" style={{ animationDelay: "0.55s" }}>
+            <button onClick={onRestart} className="relative flex flex-1 items-center justify-center gap-2 overflow-hidden rounded-xl px-6 py-3.5 text-lg font-black tracking-wide transition-all hover:-translate-y-[1px] hover:brightness-110 active:translate-y-[1px] active:scale-[0.98]"
+              style={{ color: "#3a2204", background: "linear-gradient(180deg,#fff0b8 0%,#f7c545 38%,#e09a1c 72%,#a8650c 100%)", border: "1px solid #6e480c", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.75), inset 0 -3px 0 rgba(120,66,6,0.55), 0 6px 16px rgba(0,0,0,0.55), 0 0 20px rgba(247,197,69,0.4)", textShadow: "0 1px 0 rgba(255,244,200,0.7)" }}>
+              <span className="shine pointer-events-none absolute inset-0" />
+              <svg viewBox="0 0 24 24" className="relative h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 12a8 8 0 1 0 2.600-5.900M4 4v4.500h4.500" /></svg>
+              <span className="relative">다시 도전</span>
+            </button>
+            <button onClick={onExit} className="flex flex-1 items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-lg font-black tracking-wide text-amber-100 transition-all hover:-translate-y-[1px] hover:brightness-125 active:translate-y-[1px] active:scale-[0.98]"
+              style={{ background: "linear-gradient(180deg,#2a3857,#0e1626)", border: "1px solid rgba(255,214,130,0.55)", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.16), inset 0 -3px 0 rgba(0,0,0,0.45), 0 6px 16px rgba(0,0,0,0.55)", textShadow: "0 1px 2px rgba(0,0,0,0.9)" }}>
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 11l8-7 8 7M6.500 9.500V20h11V9.500" /></svg>
+              메뉴로
+            </button>
+          </div>
+        </OrnatePanel>
+      </div>
+    </div>
   );
 }
 
@@ -639,11 +849,18 @@ function BossBar({ name, hp, max, big = false }: { name: string; hp: number; max
 function CardContent({ o, r }: { o: Upgrade3D; r: Rarity }) {
   return (
     <div className="absolute inset-0">
-      {/* 아이콘 보석판 — 상단 등급 라벨 아래로 내려 배치 */}
-      <span className={`absolute left-1/2 top-[23%] flex aspect-square w-[36%] -translate-x-1/2 items-center justify-center rounded-2xl ring-2 ${r.ring}`}
-        style={{ backgroundImage: `radial-gradient(circle at 34% 26%, rgba(255,255,255,0.6), rgba(255,255,255,0) 52%), ${r.plate}`, boxShadow: "inset 0 3px 5px rgba(255,255,255,0.55), inset 0 -8px 14px rgba(0,0,0,0.5), 0 9px 16px rgba(0,0,0,0.6)" }}>
-        <BuffIcon o={o} className="h-[64%] w-[64%]" />
-      </span>
+      {/* 아이콘 보석판 — 캐릭터 전용 특성은 일러스트를 판 전체에 채운다 */}
+      {hasTraitArt(o.id) ? (
+        <span className={`absolute left-1/2 top-[19%] aspect-square w-[45%] -translate-x-1/2 overflow-hidden rounded-2xl ring-2 ${r.ring}`}
+          style={{ boxShadow: `0 0 18px ${r.glow}, 0 9px 16px rgba(0,0,0,0.6), inset 0 0 0 1px rgba(255,255,255,0.25)` }}>
+          <TraitArt id={o.id} className="h-full w-full" />
+        </span>
+      ) : (
+        <span className={`absolute left-1/2 top-[23%] flex aspect-square w-[36%] -translate-x-1/2 items-center justify-center rounded-2xl ring-2 ${r.ring}`}
+          style={{ backgroundImage: `radial-gradient(circle at 34% 26%, rgba(255,255,255,0.6), rgba(255,255,255,0) 52%), ${r.plate}`, boxShadow: "inset 0 3px 5px rgba(255,255,255,0.55), inset 0 -8px 14px rgba(0,0,0,0.5), 0 9px 16px rgba(0,0,0,0.6)" }}>
+          <BuffIcon o={o} className="h-[64%] w-[64%]" />
+        </span>
+      )}
       {/* 제목 */}
       <span className="absolute left-1/2 top-[60%] w-[90%] -translate-x-1/2 text-center font-black leading-tight text-white [text-shadow:_0_1px_3px_rgba(0,0,0,0.9)]"
         style={{ fontSize: "clamp(13px,1.9vw,20px)" }}>{o.title}</span>
@@ -793,11 +1010,20 @@ function Joystick({ onMove }: { onMove: (x: number, z: number) => void }) {
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+const STAT_ICONS: Record<string, React.ReactNode> = {
+  chapter: <path d="M6 21V4m0 1h11.500l-2.500 3.500 2.500 3.500H6" />,
+  level: <path d="M12 3.500l2.600 5.400 5.900.800-4.300 4.100 1 5.900-5.200-2.800-5.200 2.800 1-5.900-4.300-4.100 5.900-.800z" />,
+  kills: <path d="M4 4l11 11M20 4L9 15M12.500 17.500l5-5M6.500 12.500l5 5M16 16l4 4M8 16l-4 4" />,
+  time: <><circle cx="12" cy="12" r="8.500" /><path d="M12 7.500V12l3 2" /></>,
+};
+function Stat({ label, value, icon, delay = 0 }: { label: string; value: string; icon: keyof typeof STAT_ICONS; delay?: number }) {
   return (
-    <div className="rounded-2xl bg-white/5 p-3 ring-1 ring-white/5">
-      <div className="text-xl font-black text-white">{value}</div>
-      <div className="mt-1 text-xs font-bold text-slate-400">{label}</div>
+    <div className="animate-float relative overflow-hidden rounded-xl px-1 pb-2.5 pt-2"
+      style={{ animationDelay: `${delay}s`, background: "linear-gradient(180deg,rgba(44,58,94,0.8),rgba(10,16,30,0.92))", border: "1px solid rgba(243,201,110,0.3)", boxShadow: "inset 0 1px 0 rgba(255,236,182,0.18), inset 0 -8px 14px rgba(0,0,0,0.4), 0 4px 10px rgba(0,0,0,0.45)" }}>
+      <span aria-hidden className="pointer-events-none absolute inset-x-3 top-0 h-[2px]" style={{ background: "linear-gradient(90deg,transparent,#f4d58a,transparent)" }} />
+      <svg viewBox="0 0 24 24" className="mx-auto h-[18px] w-[18px]" fill="none" stroke="#f4cf7a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ filter: "drop-shadow(0 0 4px rgba(244,207,122,0.6))" }}>{STAT_ICONS[icon]}</svg>
+      <div className="mt-1.5 text-[26px] font-black leading-none tabular-nums text-white [text-shadow:_0_2px_2px_rgba(0,0,0,0.9)]">{value}</div>
+      <div className="mt-1.5 text-[11px] font-bold tracking-widest text-amber-200/70">{label}</div>
     </div>
   );
 }

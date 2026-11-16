@@ -59,3 +59,15 @@ bolt/spread/orbit/laser/flame/melee. 근접(melee)은 **항상 스윙**(계속 �
   · 신규 에셋: `public/ui-field.png`(장식 필드 틀), `public/ui-button.png`(장식 버튼).
 - **★ 회원가입 최종 = 이미지41을 아트로 사용**: 사용자가 "로그인 씬+장식 패널 안에 회원가입 폼"을 담은 목업(이미지41, 1024×572)을 제공 → 그대로 `public/login-ice-signup.webp`로 변환. 회원가입 모드 = 이 아트(선명 스테이지) + **완전 투명 컨트롤**(투명 input 4개/투명 submit/투명 돌아가기 버튼). 로그인과 완전히 동일한 방식. 아트의 베이크된 placeholder는 `ui-field.png`(빈 틀)를 4칸 위에 재합성해 지움(타이핑 겹침 방지) → 투명 input 자체 placeholder 사용. 좌표: SU_ID top38.5%/ NICK49.5%/ PW57.5%/ PWC67.5%(각 left37%/w25%/h5.5%), SU_BTN top77%, SU_BACK top84.5%. 로그인 아트엔 탭, 회원가입 아트엔 타이틀+돌아가기(탭 없음).
 - **회원가입 아트 마무리**: ① 입력 글자가 틀 안에서 위로 떠서 `suInputCls`에 `pt-[1cqw]`+leading-none로 수직 중앙 보정. ② "임시 폼…" 서브타이틀 sharp로 지움(패널 스톤 세로띠로 덮음). ③ 이미지41 목업이 유저이름↔비밀번호 칸을 너무 붙여(비밀번호 라벨 공간 없음) → 4칸을 고른 간격(틀 30px/피치 58px)으로 **재배치**: 필드영역을 우측여백 갈색 세로띠로 클리어 후, 라벨은 **글자만 투명마스크**(휘도 linear 3.5/-230)로 추출해 재배치. "비밀번호"는 "비밀번호 확인"에서 width 69로 떼어냄(확인 제외). 빈 틀은 ui-field.png(268×30). 좌표 갱신: SU_ID top37.4%/NICK47.6%/PW57.7%/PWC67.8%(각 left36.7%/w26.2%/h5.3%). CDP 검증: 4칸 라벨·중앙정렬·타이핑 겹침없음·가입(불일치 에러/일치 성공) OK.
+
+
+## 전투 VFX 엔진 / 캐릭터 전용 강화 특성 (2026-11-16)
+- **`lib/game/vfx.ts` (`Vfx`)**: 전투 이펙트 전용. 파티클은 단일 InstancedBufferGeometry(1 draw call, 최대 7000, 빌보드/속도 스트레치, 가산·알파 겸용 프리멀티 블렌딩). 메시 이펙트 = `slash`(초승달 검기) / `shockwave` / `circle`(마법진) / `pillar` / `fireball` / `ribbon`·`lightning` / `decal` / `spike` + 합성 `hit`·`burst`·`explosion`·`muzzle`·`streak`·`flame`. HDR 출력 → 기존 UnrealBloom이 발광 합성.
+  - **주의**: 모든 지오메트리에 `normal` + `outlineParameters.visible=false` 필수(OutlineEffect가 normal 없는 오브젝트를 외곽선 패스에서 한 번 더 그려 가산이 2배가 됨). 셰이더 `pow()` 밑은 반드시 clamp(보간 오차로 음수 → NaN → Bloom이 화면 전체를 검게 만듦).
+  - 엔진의 `spawnBurst`/`spawnRing`/`playerBlast`는 전부 Vfx로 위임(기존 호출부 그대로 고퀄 연출).
+- **`lib/game/traits.ts`**: 캐릭터별 전용 특성 58종(`TRAITS`, 캐릭터당 4~6개, 최대 Lv5/일부 Lv3) + 캐릭터 이펙트 팔레트 `FX_PAL`.
+- **`lib/game/skills.ts` (`SkillRuntime`)**: 10캐릭터의 기본 능력(수호강타/수류탄/빙결/메테오/포탑/시간정지/피의 사격) + 전용 특성 효과·연출. 엔진과는 `SkillHost` 인터페이스로만 연결. 엔진 훅: `update / onFire / onMelee / onProjectileHit / modifyDamage / onHit / onKill / onHurt / tryRewind / onLand`, 수치 보정은 `skills.mods`.
+  - rift·onepunch의 기존 고유 시스템(균열/붕괴, 특성 레벨/진화)은 engine3d에 유지, 특성으로 수치만 보정.
+- **레벨업 선택지(`rollChoices`)**: 전용 특성 최소 1장(55% 확률 2장) 보장 + 기존 무기/능력치.
+- **아이콘**: `app/_components/TraitIcons.tsx` — 특성 id별 SVG 일러스트(`TraitArt`). 강화 카드(`Game3D.tsx CardContent`)가 전용 특성이면 판 전체에 채움.
+- **QA 라우트(dev 전용)**: `/fxdev?c=<캐릭터id>&lv=<특성레벨>&t=<테마>`(전 특성 부여 후 자동 전투), `/fxdev/icons`(일러스트 전체). 엔진 `devGrantTraits(lv)`.
