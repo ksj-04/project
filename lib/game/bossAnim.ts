@@ -44,7 +44,10 @@ function makeRig(root: THREE.Object3D, map: Record<string, string>) {
 }
 
 const bake = (name: string, rest: Record<string, BoneRest>, duration: number, pose: PoseFn, loop: boolean) => bakeRaw(name, rest, duration, pose, loop);
-function bakeRaw(name: string, rest: Record<string, BoneRest>, duration: number, pose: PoseFn, loop: boolean, hold?: THREE.Object3D[]): THREE.AnimationClip {
+/** aim: 특정 오브젝트(예: 낫 피벗)의 "모델 공간 절대 회전"을 프레임마다 지정.
+ *  chain = 루트→부모 순 리그 키(이 키들의 델타가 누적돼 부모가 돈 만큼을 상쇄). target(t) = 원하는 모델 공간 회전. */
+interface AimSpec { key: string; chain: string[]; target: (t: number) => THREE.Quaternion }
+function bakeRaw(name: string, rest: Record<string, BoneRest>, duration: number, pose: PoseFn, loop: boolean, hold?: THREE.Object3D[], aims?: AimSpec[]): THREE.AnimationClip {
   const n = Math.max(2, Math.round(duration * FPS) + 1);
   const times = new Float32Array(n);
   const rotF = new Map<string, THREE.Quaternion[]>();
@@ -76,6 +79,15 @@ function bakeRaw(name: string, rest: Record<string, BoneRest>, duration: number,
       },
     };
     pose(t, P);
+    // 절대 방향 지정: W' = Rchain · R · W  →  R = Rchain⁻¹ · W* · W⁻¹
+    for (const a of aims ?? []) {
+      const r = rest[a.key]; if (!r) continue;
+      const chain = new THREE.Quaternion();
+      for (const k of a.chain) { const qk = rotF.get(k)?.[i]; if (qk) chain.multiply(qk); }
+      const R = chain.invert().multiply(a.target(t)).multiply(r.Winv);
+      let arr = rotF.get(a.key); if (!arr) { arr = []; rotF.set(a.key, arr); }
+      arr[i] = R;
+    }
   }
   const tracks: THREE.KeyframeTrack[] = [];
   const q = new THREE.Quaternion(), d = new THREE.Quaternion();
@@ -507,9 +519,157 @@ export function cutClip(clip: THREE.AnimationClip, spec: ClipSpec): THREE.Animat
   return c;
 }
 
+// ======================================================================
+// 사신 (중간보스, Mixamo 리그: 정면 +Z, 왼쪽 +X, 레스트 = T포즈)
+// 낫은 modelLoader.rigScythe 가 만든 "scythePivot"(로컬: 자루 +X, 날 −Z)을 aim 으로 절대 방향 지정.
+// 몸·낫 모두 키프레임(파라미터 묶음) 사이를 smoothstep 으로 보간 → 끊김 없는 연결.
+// ======================================================================
+const RP_MAP: Record<string, string> = {
+  hips: "mixamorigHips", sp: "mixamorigSpine", sp1: "mixamorigSpine1", sp2: "mixamorigSpine2", neck: "mixamorigNeck", head: "mixamorigHead",
+  shL: "mixamorigLeftShoulder", armL: "mixamorigLeftArm", foreL: "mixamorigLeftForeArm", handL: "mixamorigLeftHand",
+  shR: "mixamorigRightShoulder", armR: "mixamorigRightArm", foreR: "mixamorigRightForeArm", handR: "mixamorigRightHand",
+  upL: "mixamorigLeftUpLeg", legL: "mixamorigLeftLeg", footL: "mixamorigLeftFoot",
+  upR: "mixamorigRightUpLeg", legR: "mixamorigRightLeg", footR: "mixamorigRightFoot",
+  scy: "scythePivot",
+};
+const RP_CHAIN = ["hips", "sp", "sp1", "sp2", "shR", "armR", "foreR", "handR"];
+/** 사신 스킬 타이밍(엔진과 공유) */
+export const RP_WHIRL = { dur: 2.7, spinFrom: 0.55, spinTo: 2.15, turns: 3 };
+export const RP_HARVEST = { dur: 2.8, hit: 1.12 };
+export const RP_ATTACK_HIT = 0.42;
+
+interface RpPose {
+  lean: number; twist: number; roll: number; head: number; headYaw: number; drop: number;
+  rZ: number; rX: number; rY: number; rE: number; // 오른팔: 내림(z) · 앞으로(x, −=앞) · 수평 스윙(y) · 팔꿈치
+  lZ: number; lX: number; lY: number; lE: number;
+  legB: number; knee: number; toe: number; legS: number; // 다리: 뒤로 · 무릎 · 발끝 · 벌림
+  shaft: [number, number, number]; blade: [number, number, number]; // 낫: 자루(손→머리)·날 방향(모델 공간)
+}
+const RP_GLIDE: RpPose = {
+  lean: 0.2, twist: 0, roll: 0, head: 0.1, headYaw: 0, drop: 0,
+  rZ: 1.15, rX: -0.45, rY: 0.1, rE: 1.0,
+  lZ: 1.05, lX: -0.55, lY: -0.2, lE: 0.7,
+  legB: 0.18, knee: 0.4, toe: 0.55, legS: 0,
+  shaft: [-0.22, 1, 0.22], blade: [0, 0.05, 1],
+};
+const lerpN = (a: number, b: number, k: number) => a + (b - a) * k;
+function rpMix(a: RpPose, b: RpPose, k: number): RpPose {
+  const o = { ...a } as RpPose;
+  for (const key of Object.keys(a) as (keyof RpPose)[]) {
+    const va = a[key], vb = b[key];
+    if (Array.isArray(va)) (o as unknown as Record<string, unknown>)[key] = (va as number[]).map((x, i) => lerpN(x, (vb as number[])[i], k));
+    else (o as unknown as Record<string, number>)[key] = lerpN(va as number, vb as number, k);
+  }
+  return o;
+}
+/** 키프레임 [t, 포즈부분] 보간(부분 포즈는 RP_GLIDE 위에 덮어씀) */
+function rpTrack(keys: [number, Partial<RpPose>][]): (t: number) => RpPose {
+  const full = keys.map(([t, p]) => [t, { ...RP_GLIDE, ...p }] as [number, RpPose]);
+  return (t) => {
+    if (t <= full[0][0]) return full[0][1];
+    for (let i = 0; i < full.length - 1; i++) {
+      const [t0, p0] = full[i], [t1, p1] = full[i + 1];
+      if (t <= t1) { const u = (t - t0) / Math.max(1e-4, t1 - t0); return rpMix(p0, p1, u * u * (3 - 2 * u)); }
+    }
+    return full[full.length - 1][1];
+  };
+}
+/** 자루·날 방향 → 피벗 회전(로컬 자루 +X, 날 −Z 를 목표 방향으로) */
+function scytheQuat(shaft: number[], blade: number[], spinY = 0): THREE.Quaternion {
+  const s = new THREE.Vector3(shaft[0], shaft[1], shaft[2]).normalize();
+  const b = new THREE.Vector3(blade[0], blade[1], blade[2]); b.addScaledVector(s, -b.dot(s));
+  if (b.lengthSq() < 1e-6) b.set(0, 0, 1).addScaledVector(s, -s.z); b.normalize();
+  const m1 = new THREE.Matrix4().makeBasis(s, b, new THREE.Vector3().crossVectors(s, b));
+  const s0 = new THREE.Vector3(1, 0, 0), b0 = new THREE.Vector3(0, 0, -1);
+  const m0 = new THREE.Matrix4().makeBasis(s0, b0, new THREE.Vector3().crossVectors(s0, b0));
+  const q = new THREE.Quaternion().setFromRotationMatrix(m1.multiply(m0.transpose()));
+  if (spinY) q.premultiply(new THREE.Quaternion().setFromAxisAngle(AX.y, spinY));
+  return q;
+}
+
+function reaperClips(root: THREE.Object3D): BossProcClips | null {
+  const R = makeRig(root, RP_MAP);
+  if (!R.hips || !R.armR || !R.scy) return null;
+  const hold: THREE.Object3D[] = []; root.traverse((o) => { if ((o as THREE.Bone).isBone) hold.push(o); });
+  const apply = (P: PoseCtx, p: RpPose, spinY = 0) => {
+    P.rot("sp", "x", p.lean * 0.35); P.rot("sp1", "x", p.lean * 0.35); P.rot("sp2", "x", p.lean * 0.3);
+    P.rot("sp", "z", p.roll * 0.5); P.rot("sp1", "z", p.roll * 0.5);
+    P.rot("sp", "y", p.twist * 0.3); P.rot("sp1", "y", p.twist * 0.35); P.rot("sp2", "y", p.twist * 0.35);
+    P.rot("neck", "x", p.head * 0.5); P.rot("head", "x", p.head * 0.5); P.rot("head", "y", p.headYaw);
+    P.rot("armR", "z", p.rZ); P.rot("armR", "x", p.rX); P.rot("armR", "y", p.rY); P.rot("foreR", "y", p.rE);
+    P.rot("armL", "z", -p.lZ); P.rot("armL", "x", p.lX); P.rot("armL", "y", p.lY); P.rot("foreL", "y", -p.lE);
+    for (const [up, leg, foot, sd] of [["upL", "legL", "footL", 1], ["upR", "legR", "footR", -1]] as const) {
+      P.rot(up, "x", p.legB); P.rot(up, "z", sd * p.legS); P.rot(leg, "x", p.knee); P.rot(foot, "x", p.toe);
+    }
+    if (spinY) P.rot("hips", "y", spinY);
+    if (p.drop) P.move("hips", 0, -p.drop, 0);
+  };
+  const clip = (name: string, dur: number, loop: boolean, at: (t: number) => { p: RpPose; spin?: number }) =>
+    bakeRaw(name, R, dur, (t, P) => { const { p, spin } = at(t); apply(P, p, spin ?? 0); }, loop, hold,
+      [{ key: "scy", chain: RP_CHAIN, target: (t) => { const { p, spin } = at(t); return scytheQuat(p.shaft, p.blade, spin ?? 0); } }]);
+
+  // ----- 부유 이동(2.4초 루프): 몸을 앞으로 기울여 미끄러지듯, 로브·다리는 뒤로 흩날림 -----
+  const GL = 2.4;
+  const walk = clip("Proc_Walk", GL, true, (t) => {
+    const w = (t / GL) * Math.PI * 2, s = Math.sin(w), c = Math.cos(w);
+    const p: RpPose = { ...RP_GLIDE,
+      lean: RP_GLIDE.lean + s * 0.03, roll: Math.sin(w + 0.6) * 0.05, twist: Math.sin(w) * 0.06, head: 0.08 + c * 0.04, headYaw: Math.sin(w * 0.5) * 0.08,
+      lX: RP_GLIDE.lX + s * 0.12, lE: RP_GLIDE.lE + c * 0.15, lY: RP_GLIDE.lY + Math.sin(w + 1) * 0.1, // 왼손: 허공을 더듬는 갈퀴손
+      legB: RP_GLIDE.legB + 0.06 + s * 0.06, knee: RP_GLIDE.knee + Math.sin(w + 0.8) * 0.1,
+      shaft: [RP_GLIDE.shaft[0] + s * 0.04, 1, RP_GLIDE.shaft[2] + c * 0.04], blade: RP_GLIDE.blade };
+    return { p };
+  });
+
+  // ----- 공격(1.15초): 낫을 오른쪽 뒤로 크게 젖혔다가 → 오른쪽에서 왼쪽으로 수평 베기 → 원위치 -----
+  const atk = rpTrack([
+    [0, {}],
+    [0.3, { twist: -0.75, lean: 0.05, rZ: 0.55, rX: -0.25, rY: -0.9, rE: 0.5, lZ: 0.7, lX: -1.0, lY: -0.5, lE: 1.2, head: -0.05, headYaw: 0.25,
+      shaft: [-0.75, 0.45, -0.5], blade: [0.2, 0.9, 0.1] }],                                                  // 와인드업
+    [RP_ATTACK_HIT, { twist: 0.15, lean: 0.3, rZ: 0.35, rX: -1.15, rY: 0.0, rE: 0.15, lZ: 0.6, lX: -1.1, lY: 0.2, lE: 0.9,
+      shaft: [-0.1, -0.05, 1], blade: [1, 0, 0.1], drop: 0.02 }],                                             // 정면 통과(타격)
+    [0.62, { twist: 0.75, lean: 0.32, rZ: 0.5, rX: -0.9, rY: 0.9, rE: 0.25, lZ: 1.0, lX: -0.4, lY: 0.5, lE: 0.6, headYaw: -0.2,
+      shaft: [0.8, 0.0, 0.55], blade: [0.5, 0.05, -0.85] }],                                                  // 팔로스루
+    [1.15, {}],
+  ]);
+  const attack = clip("Proc_Attack", 1.15, false, (t) => ({ p: atk(t) }));
+
+  // ----- 스킬1: 칠흑의 낫폭풍 — 낫을 옆으로 뻗고 3회전하며 돌진 -----
+  const W = RP_WHIRL;
+  const whirlPose: Partial<RpPose> = { lean: 0.12, twist: 0, rZ: 0.25, rX: -0.2, rY: -0.2, rE: 0.1, lZ: 0.35, lX: -0.3, lY: 0.4, lE: 0.3, legB: 0.35, knee: 0.6, legS: 0.12,
+    shaft: [-1, -0.08, 0.15], blade: [0, 0.05, -1], head: 0.15 };
+  const wh = rpTrack([
+    [0, {}],
+    [W.spinFrom, { twist: -0.9, lean: 0.35, drop: 0.04, rZ: 0.6, rX: -0.1, rY: -0.7, rE: 0.4, lZ: 0.6, lX: -0.9, lE: 1.0,
+      shaft: [-0.7, -0.35, -0.6], blade: [0.3, 0.2, -0.9] }],                                                 // 몸을 비틀어 힘 모으기
+    [W.spinFrom + 0.12, whirlPose], [W.spinTo - 0.1, whirlPose],
+    [W.dur, {}],
+  ]);
+  // 회전각: 시작·끝에서 속도 0(가속→등속→감속) — u − sin(2πu)/2π
+  const spinAt = (t: number) => { const u = clamp01((t - W.spinFrom) / (W.spinTo - W.spinFrom)); return -(u - Math.sin(2 * Math.PI * u) / (2 * Math.PI)) * Math.PI * 2 * W.turns; };
+  const whirl = clip("Proc_Skill_Whirl", W.dur, false, (t) => ({ p: wh(t), spin: t > W.spinFrom ? spinAt(t) : 0 }));
+
+  // ----- 스킬2: 영혼 수확 — 낫을 하늘로 치켜들어 혼을 모은 뒤 땅에 내리꽂음 -----
+  const H = RP_HARVEST;
+  const hv = rpTrack([
+    [0, {}],
+    [0.75, { lean: -0.25, head: -0.45, rZ: -0.35, rX: -0.6, rY: 0.1, rE: 0.2, lZ: -0.3, lX: -0.7, lY: -0.2, lE: 0.3, legB: 0.05, knee: 0.2, legS: 0.1,
+      shaft: [0.05, 1, 0.05], blade: [0, 0, 1] }],                                                            // 낫을 하늘로
+    [0.95, { lean: -0.3, head: -0.5, rZ: -0.45, rX: -0.75, rE: 0.25, lZ: -0.4, lX: -0.8, lE: 0.35, shaft: [0.05, 1, -0.15], blade: [0, -0.2, 1] }],
+    [H.hit, { lean: 0.65, head: 0.25, drop: 0.08, rZ: 0.5, rX: -1.3, rY: 0.15, rE: 0.1, lZ: 0.45, lX: -1.25, lY: -0.1, lE: 0.25, legB: 0.45, knee: 0.8,
+      shaft: [-0.05, -0.45, 1], blade: [0, -1, -0.2] }],                                                      // 내리꽂기
+    [1.75, { lean: 0.6, head: 0.2, drop: 0.07, rZ: 0.5, rX: -1.25, rY: 0.15, rE: 0.1, lZ: 0.45, lX: -1.2, lE: 0.25, legB: 0.45, knee: 0.8,
+      shaft: [-0.05, -0.5, 1], blade: [0, -1, -0.15] }],
+    [H.dur, {}],
+  ]);
+  const harvest = clip("Proc_Skill_Harvest", H.dur, false, (t) => ({ p: hv(t) }));
+
+  return { walk, attack, skills: [whirl, harvest] };
+}
+
 /** 절차적 클립을 쓰는 보스 템플릿 id → 빌더 (root = 정규화(키 1)된 템플릿 루트, 레스트 포즈 상태) */
 export function buildBossProcClips(id: string, root: THREE.Object3D, emb: THREE.AnimationClip[] = []): BossProcClips | null {
   if (id === "boss_scorpion") return scorpionClips(root, emb[0] ?? null);
+  if (id === "reaper") return reaperClips(root);
   if (id === "boss_dragon") return dragonClips(root);
   if (id === "boss_zombieking") return zombieKingClips(root);
   return null;

@@ -8,7 +8,12 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { clone as skeletonClone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { buildCharacterModel } from "./charModel";
 import { Vfx, TEX_FLARE, TEX_RING } from "./vfx";
-import { DRAGON_BREATH, DRAGON_METEOR, ZK_PLAGUE, ZK_GRAVES, SC_VENOM, SC_BURROW, dragonBreathYaw, zkPlagueYaw } from "./bossAnim";
+import { DRAGON_BREATH, DRAGON_METEOR, ZK_PLAGUE, ZK_GRAVES, SC_VENOM, SC_BURROW, RP_WHIRL, RP_HARVEST, dragonBreathYaw, zkPlagueYaw } from "./bossAnim";
+// 중간보스(사신) 스킬 — 클립은 bossAnim reaperClips(Proc_Skill_Whirl / Proc_Skill_Harvest)
+const REAPER_SKILLS = [
+  { clip: /Proc_Skill_Whirl/, name: "칠흑의 낫폭풍", color: 0x9b4dff, cast: RP_WHIRL.dur },
+  { clip: /Proc_Skill_Harvest/, name: "영혼 수확", color: 0xb06bff, cast: RP_HARVEST.dur },
+];
 import { SkillRuntime, type SkillHost } from "./skills";
 import { TRAIT_BY_ID, traitsFor, skillTraitsFor, legendTraitsFor, palOf, type FxPalette } from "./traits";
 import { loadCharacterModel, loadEnemyTemplate, loadEnvModel, loadTerrainModel, loadInstanceTemplate, loadMergedTemplate, type LoadedCharModel, type EnemyTemplate } from "./modelLoader";
@@ -102,6 +107,8 @@ interface Enemy {
   leapFrom?: THREE.Vector3; leapTo?: THREE.Vector3; // 도약 스킬 시작/착지 지점
   burrowed?: boolean; // 땅속(무적·비표시)
   slamHit?: number;   // 슬램 클립 기준 타격 시점
+  scyPivot?: THREE.Object3D; trailPrev?: THREE.Vector3; // 사신 낫 피벗 / 궤적 직전 날 끝
+  marks?: { x: number; z: number }[]; // 영혼 수확 표식 위치
   skillIdx?: number;  // 다음에 쓸 보스 스킬 번호(여러 스킬 번갈아 사용)
   curSkill?: number;  // 현재 시전 중인 스킬 번호
   lockYaw?: number;   // 브레스류 시전 중 고정 방향(플레이어를 계속 따라 돌지 않게)
@@ -2688,10 +2695,13 @@ export class Engine3D {
     const scale = 2.7; // 중간보스 크게(기존 절차적 사신급)
     // Blender 리깅 사신이 로드돼 있으면 애니 인스턴스로, 아니면 절차적 buildReaper 폴백
     let obj: THREE.Group, mats: THREE.MeshStandardMaterial[], model: Enemy["model"];
+    let scyPivot: THREE.Object3D | undefined;
     if (this.reaperTpl) {
-      const a = this.makeAnimatedClone(this.reaperTpl);
+      const tpl = this.reaperTpl;
+      const a = this.makeAnimatedClone(tpl, REAPER_SKILLS.map((s) => tpl.anims.find((c) => s.clip.test(c.name)) ?? null));
       obj = a.obj; mats = a.mats; model = a.model;
       obj.scale.setScalar(scale * REAPER_MODEL_HEIGHT);
+      scyPivot = obj.getObjectByName("scythePivot") ?? undefined;
     } else {
       const c = this.buildReaper(); obj = c.obj; mats = c.mats;
       obj.scale.setScalar(scale);
@@ -2707,6 +2717,7 @@ export class Engine3D {
       phase: 0, flash: 0, flashMats: mats, parts: {}, knock: new THREE.Vector3(), xp: 10, gold: 25, name: "사신 (중간보스)",
       bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
       isMini: true, dropsKey: true, stun: 0, slow: 0, model, reach: 2.4, // 낫 길이만큼 넓은 공격 범위(기본 0.7)
+      skillCd: 4.5, skillIdx: 0, scyPivot,
     });
     this.spawnBurst(obj.position, 0x9b4dff, 28, 8); this.spawnRing(obj.position.clone().setY(this.terrainHeight(p.x, p.z) + 0.2), 0x9b4dff, 11); this.sfx.blip(110, 0.35, "sawtooth", 0.08);
   }
@@ -3257,6 +3268,108 @@ export class Engine3D {
       if (dead) { this.scene.remove(p.mesh); this.projectiles.splice(i, 1); }
     }
   }
+  // ===================== 중간보스(사신) AI =====================
+  // 추적 중 9초마다 스킬: 칠흑의 낫폭풍(회전 돌진) ↔ 영혼 수확(표식 → 망령 낫 강타). 각 스킬은 클립 타이밍과 동기.
+  private updateReaperAI(e: Enemy, dt: number, dist: number): number {
+    const m = e.model!; if (e.skillCd != null) e.skillCd -= dt;
+    if (e.state === "chase") {
+      if ((e.skillCd ?? 0) <= 0 && dist < 45 && !m.attacking) {
+        const idx = (e.skillIdx ?? 0) % REAPER_SKILLS.length; const sk = REAPER_SKILLS[idx];
+        const act = m.skills?.[idx]; if (!act) return e.speed;
+        e.curSkill = idx; e.skillIdx = idx + 1; e.state = "skill"; e.stateTime = sk.cast; e.skilled = false; e.chanTick = 0; e.skillCd = 9;
+        m.skill = act; m.skilling = true; (m.loco ?? m.walk)?.fadeOut(0.18); m.attack?.fadeOut(0.1); act.reset().setEffectiveWeight(1).fadeIn(0.18).play();
+        this.announce(sk.name, "#" + sk.color.toString(16).padStart(6, "0"));
+        const gy = this.terrainHeight(e.obj.position.x, e.obj.position.z);
+        this.vfx.circle(e.obj.position.x, gy, e.obj.position.z, 5, sk.color, { hot: 0xe8d0ff, life: 0.9, spin: -3, int: 2 });
+        this.vfx.smoke(e.obj.position.x, gy + 0.5, e.obj.position.z, 6, 2.4, 0x14081e, 2, 2);
+        if (idx === 1) this.harvestMarks(e, sk.color);
+        this.sfx.blip(95, 0.4, "sawtooth", 0.08);
+        return 0;
+      }
+      return e.speed;
+    }
+    e.stateTime -= dt;
+    const sk = REAPER_SKILLS[e.curSkill ?? 0]; const el = sk.cast - e.stateTime;
+    let spd = 0;
+    if (e.curSkill === 0) spd = this.whirlTick(e, el, dt);
+    else if (!e.skilled && el >= RP_HARVEST.hit) { e.skilled = true; this.harvestStrike(e); }
+    if (e.stateTime <= 0) { e.state = "chase"; e.marks = undefined; }
+    return spd;
+  }
+  // 낫폭풍: 회전 구간 동안 플레이어 쪽으로 돌진 + 0.22초마다 원형 베기 판정 + 보랏빛 참격/연기 소용돌이
+  private whirlTick(e: Enemy, el: number, dt: number): number {
+    const W = RP_WHIRL; if (el < W.spinFrom || el > W.spinTo) return 0;
+    const x = e.obj.position.x, z = e.obj.position.z, gy = this.terrainHeight(x, z), H = e.obj.scale.x;
+    const R = H * 0.95; // 낫 끝 반경(모델 키 대비)
+    e.chanTick = (e.chanTick ?? 0) - dt;
+    if (e.chanTick <= 0) {
+      e.chanTick = 0.22;
+      this.hitAt(x, z, R, e.damage * 0.55);
+      const yaw = Math.random() * Math.PI * 2;
+      this.vfx.slash(x, gy + H * 0.45, z, yaw, { radius: R, color: 0x9b4dff, hot: 0xf0e0ff, arc: 2.6, width: 0.35, tilt: 0.12, life: 0.3, int: 2.6, sparks: 6, grow: 0.1 });
+      this.vfx.shockwave(x, gy, z, R * 0.9, 0x6a2aaa, { hot: 0xd0b0ff, life: 0.35, int: 1.2 });
+      this.camShake = Math.min(0.6, this.camShake + 0.12); this.sfx.blip(180 + Math.random() * 60, 0.06, "sawtooth", 0.035);
+    }
+    for (let k = 0; k < 3; k++) { const a = Math.random() * Math.PI * 2, d = R * (0.4 + Math.random() * 0.6); this.vfx.emit(x + Math.cos(a) * d, gy + 0.4 + Math.random() * H * 0.5, z + Math.sin(a) * d, -Math.sin(a) * 12, 1.5, Math.cos(a) * 12, { tex: 2, life: 0.5, size: 1.6, size1: 3, color: 0x2a1040, color1: 0x0a0410, hdr: 1, alpha: 0.6, add: 0, drag: 2.5 }); }
+    return e.phase2 ? 12 : 10; // 돌진 속도
+  }
+  // 영혼 수확 1단계: 플레이어 위치·진행 방향 앞에 사신의 표식 3개(예고)
+  private harvestMarks(e: Enemy, color: number) {
+    const p = this.player.position; const fx = Math.sin(this.playerAngle), fz = Math.cos(this.playerAngle);
+    e.marks = [{ x: p.x, z: p.z }, { x: p.x + fx * 7 + fz * 4, z: p.z + fz * 7 - fx * 4 }, { x: p.x + fx * 7 - fz * 4, z: p.z + fz * 7 + fx * 4 }];
+    for (const mk of e.marks) {
+      const gy = this.terrainHeight(mk.x, mk.z);
+      this.vfx.circle(mk.x, gy, mk.z, 4, color, { hot: 0xf0e0ff, life: RP_HARVEST.hit + 0.35, spin: 2.2, int: 2.4 });
+      this.vfx.decal(mk.x, gy, mk.z, 3.6, 0x12061c, 0x9b4dff, RP_HARVEST.hit + 2);
+    }
+  }
+  // 영혼 수확 2단계: 낫을 내리꽂는 순간 각 표식에서 거대한 망령의 낫이 솟아 베고, 뜯겨나온 혼이 사신에게 흡수
+  private harvestStrike(e: Enemy) {
+    const x = e.obj.position.x, z = e.obj.position.z, gy = this.terrainHeight(x, z), H = e.obj.scale.x;
+    const fx = Math.sin(e.obj.rotation.y), fz = Math.cos(e.obj.rotation.y);
+    // 낫이 꽂힌 지점: 어두운 균열 + 충격파(밝은 폭발 대신 — 블룸 과포화 방지)
+    const ix = x + fx * H * 0.6, iz = z + fz * H * 0.6;
+    this.vfx.shockwave(ix, gy, iz, 9, 0x7a3acc, { hot: 0xd8c0ff, life: 0.6, int: 1.6 });
+    this.vfx.decal(ix, gy, iz, 4, 0x0c0414, 0x9b4dff, 3);
+    this.spikeBurst(ix, iz, 7, 2.2, 3, 0.45, 0x1a0a28, 0x9b4dff);
+    this.vfx.smoke(ix, gy + 0.4, iz, 6, 2.6, 0x12061c, 2.4, 2);
+    this.camShake = Math.min(1.1, this.camShake + 0.7); this.sfx.blip(60, 0.5, "sawtooth", 0.1);
+    (e.marks ?? []).forEach((mk, i) => this.after(i * 0.14, () => {
+      const my = this.terrainHeight(mk.x, mk.z); const yaw = Math.atan2(mk.x - x, mk.z - z);
+      // 땅에서 솟아 내리긋는 거대한 망령의 낫(세로 초승달 2겹: 밝은 날 + 어두운 잔상)
+      this.vfx.slash(mk.x, my + 3.2, mk.z, yaw, { radius: 5.2, color: 0x8a3ae0, hot: 0xe8d8ff, arc: 2.9, width: 0.38, tilt: Math.PI / 2, life: 0.45, int: 1.9, sparks: 10, grow: 0.22 });
+      this.vfx.slash(mk.x, my + 3.2, mk.z, yaw + 0.25, { radius: 4.6, color: 0x3a1066, hot: 0x9b6bd0, arc: 2.6, width: 0.5, tilt: Math.PI / 2, life: 0.55, int: 1.1, sparks: 0, flip: true });
+      this.vfx.pillar(mk.x, my, mk.z, 2.4, 12, 0x6a2aaa, { hot: 0xc8a8ff, life: 0.5, int: 1.2 });
+      this.spikeBurst(mk.x, mk.z, 8, 3, 3.6, 0.45, 0x2a1040, 0xb06bff);
+      this.vfx.smoke(mk.x, my + 0.4, mk.z, 5, 2.4, 0x14081e, 2.6, 1.6);
+      const hit = this.hitAt(mk.x, mk.z, 4, e.damage * 1.5);
+      // 혼 흡수: 표식에서 사신 쪽으로 날아가는 영혼 입자
+      for (let k = 0; k < 10; k++) { const dx = x - mk.x, dz = z - mk.z, d = Math.hypot(dx, dz) || 1, sp = 9 + Math.random() * 6; this.vfx.emit(mk.x + (Math.random() - 0.5) * 3, my + 1 + Math.random() * 3, mk.z + (Math.random() - 0.5) * 3, dx / d * sp, 2 + Math.random() * 2, dz / d * sp, { tex: 0, life: Math.min(1.6, d / sp), size: 0.5, size1: 0.15, color: 0xf0e0ff, color1: 0x9b4dff, hdr: 2.4, stretch: 0.6, drag: 0.2 }); }
+      if (hit) { e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.04); this.spawnHitText(e.obj.position.clone().setY(e.obj.position.y + H * 1.1), "흡혼", "#d9a8ff"); }
+      this.camShake = Math.min(1, this.camShake + 0.25); this.sfx.blip(120 - i * 15, 0.25, "sawtooth", 0.07);
+    }));
+  }
+  // 낫 궤적: 공격·스킬 중 날 끝을 따라 보랏빛 리본 잔상
+  private scytheTrail(e: Enemy) {
+    const m = e.model!; const pv = e.scyPivot!; const tipA = pv.userData.tip as number[] | undefined;
+    if (!tipA || !(m.attacking || m.skilling)) { e.trailPrev = undefined; return; }
+    e.obj.updateMatrixWorld(true);
+    const tip = pv.localToWorld(new THREE.Vector3(tipA[0], tipA[1], tipA[2]));
+    const prev = e.trailPrev;
+    if (prev && prev.distanceToSquared(tip) > 0.04) {
+      // 사신 중심 기준 극좌표(각도·반경·높이)로 보간 → 프레임 간격이 커도 휘두른 궤적이 원호로 매끄럽게
+      const c = e.obj.position;
+      const a0 = Math.atan2(prev.z - c.z, prev.x - c.x), a1 = Math.atan2(tip.z - c.z, tip.x - c.x);
+      let da = a1 - a0; while (da > Math.PI) da -= Math.PI * 2; while (da < -Math.PI) da += Math.PI * 2;
+      const r0 = Math.hypot(prev.x - c.x, prev.z - c.z), r1 = Math.hypot(tip.x - c.x, tip.z - c.z);
+      const nSeg = Math.min(16, Math.max(2, Math.ceil(Math.abs(da) / 0.07)));
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= nSeg; i++) { const u = i / nSeg, a = a0 + da * u, r = r0 + (r1 - r0) * u; pts.push(new THREE.Vector3(c.x + Math.cos(a) * r, prev.y + (tip.y - prev.y) * u, c.z + Math.sin(a) * r)); }
+      this.vfx.ribbon(pts, e.obj.scale.x * 0.16, 0x9b4dff, { hot: 0xf0e0ff, life: 0.26, int: 2.4, body: 0.15 });
+      if (Math.random() < 0.5) this.vfx.emit(tip.x, tip.y, tip.z, (Math.random() - 0.5) * 2, -1, (Math.random() - 0.5) * 2, { life: 0.5, size: 0.25, size1: 0.04, color: 0xf0e0ff, color1: 0x9b4dff, hdr: 2.4 });
+    }
+    e.trailPrev = tip;
+  }
   // 적 발밑 지면 높이 — 몸집 큰 보스(전갈·삼두룡·좀비왕 등)는 중심 한 점만 쓰면 비탈에서 다리가 뜨므로
   // 몸 아래 5점(중심 + 앞뒤좌우)의 평균을 사용
   private groundUnder(e: Enemy): number {
@@ -3329,6 +3442,7 @@ export class Engine3D {
       if (dist > this.despawnDist && !e.isBoss) { this.scene.remove(e.obj); this.disposeEnemy(e); this.enemies.splice(i, 1); continue; }
       let spd = e.speed;
       if (e.isBoss) spd = this.updateBossAI(e, dt, toX / dist, toZ / dist);
+      else if (e.isMini && e.model?.skills?.some(Boolean)) spd = this.updateReaperAI(e, dt, dist);
       if (e.stun > 0) spd = 0; // 기절 중 이동 정지
       else if (e.slow > 0) spd *= 0.4; // 빙결/감속
       if (this.stealth && !e.isBoss) spd *= 0.3; // 수풀 은신 중 접근 둔화
@@ -3346,6 +3460,7 @@ export class Engine3D {
         if (e.isBoss && e.model.walkSpeed) this.bossLoco(e, spd);
         e.model.mixer.update(dt);
         if (e.model.props) this.updateBossProps(e, dt);
+        if (e.scyPivot) this.scytheTrail(e);
         if (e.model.walk || e.model.attack) {
           // 스켈레탈 애니 보유 모델
           const floatY = e.kind === "reaper" ? 0.5 + Math.sin(e.phase * 0.8) * 0.25 : 0;

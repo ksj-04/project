@@ -25,6 +25,17 @@ export default function BossFight() {
     const liteTimer = window.setInterval(lite, 1000);
     if (q.get("bt")) d.themeIndex = Number(q.get("bt")); // 배경은 t 테마 그대로, 보스 종류만 bt 테마 것으로
     const timer = window.setTimeout(async () => {
+      if (q.get("mini")) { // 중간보스(사신) 검증: 소환 후 boss 슬롯에 연결(캡처 스크립트 공용) — 템플릿 로드 대기
+        const m = dev as unknown as { reaperTpl: unknown; spawnMiniBoss(): void; enemies: { isMini: boolean }[]; boss: unknown };
+        for (let i = 0; i < 100 && !m.reaperTpl; i++) await new Promise((r) => setTimeout(r, 100));
+        m.spawnMiniBoss();
+        const r = m.enemies.find((x) => x.isMini) as unknown as NonNullable<Dev["boss"]> | undefined; if (!r) { document.title = "NOMINI"; return; }
+        m.boss = null; (window as unknown as { __mini: unknown }).__mini = r;
+        d.camDist = Number(q.get("cd") ?? "30"); d.camPitch = 0.5;
+        const p = dev.player.position; r.obj.position.x = p.x; r.obj.position.z = p.z - Number(q.get("d") ?? "14");
+        if (q.get("walk")) r.skillCd = 999; else { r.skillIdx = s; r.skillCd = 0.3; }
+        document.title = "CAST"; return;
+      }
       await dev.spawnBossNow();
       d.camDist = Number(q.get("cd") ?? "48"); d.camPitch = 0.62; // 보스+스킬 전체가 보이게
       const b = dev.boss; if (!b) { document.title = "NOBOSS"; return; }

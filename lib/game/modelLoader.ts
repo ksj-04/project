@@ -501,8 +501,54 @@ const ENEMY_ATTACH: Record<string, AttachSpec[]> = {
 // 단위는 손 본 로컬(Mixamo cm). rot은 idle에서 날이 머리 위·정면, attack에서 위로 들었다 앞쪽 아래로 베도록 탐색·튜닝한 값.
 interface RegripSpec { bone: string; grip: Vec3; palm: Vec3; rot: Vec3; scale: number; }
 const ENEMY_REGRIP: Record<string, RegripSpec> = {
-  reaper: { bone: "righthand", grip: [-3, 25, -2], palm: [0, 8, 3], rot: [Math.PI / 4, (-150 * Math.PI) / 180, Math.PI / 12], scale: 0.85 },
+  // (reaper 는 rigScythe 로 대체 — 낫 방향을 애니 클립이 직접 제어)
 };
+
+// 사신 낫 리그: 손에 100% 스킨된 낫 메시를 정적 메시로 굽고, 오른손 아래 "scythePivot"에 붙인다.
+// 피벗은 바인드 포즈에서 월드(=모델 공간) 회전이 단위행렬이고 위치는 그립(손 위치를 자루 축에 투영한 점).
+// → 피벗 로컬 좌표계 = 바인드 모델 좌표계: 자루(손잡이→머리) = +X, 날 방향 = −Z.
+//   bossAnim 의 사신 클립이 매 프레임 피벗 회전을 계산해 "자루·날 방향"을 모델 공간에서 정확히 지정한다.
+export const SCYTHE_SCALE = 0.85;
+function rigScythe(root: THREE.Object3D) {
+  const hand = findBone(root, "righthand") as THREE.Bone | null;
+  if (!hand) return;
+  root.updateMatrixWorld(true);
+  let target: THREE.SkinnedMesh | null = null;
+  root.traverse((o) => {
+    const sm = o as THREE.SkinnedMesh;
+    if (target || !sm.isSkinnedMesh) return;
+    const bi = sm.skeleton.bones.indexOf(hand); if (bi < 0) return;
+    const si = sm.geometry.getAttribute("skinIndex"), sw = sm.geometry.getAttribute("skinWeight");
+    for (let i = 0; i < si.count; i += 37) if (si.getX(i) !== bi || sw.getX(i) < 0.99) return;
+    target = sm;
+  });
+  if (!target) return;
+  const sm = target as THREE.SkinnedMesh;
+  sm.skeleton.update();
+  // 바인드 포즈 월드(템플릿 루트 공간) 정점
+  const src = sm.geometry; const pos = src.getAttribute("position"); const n = pos.count;
+  const world = new Float32Array(n * 3); const v = new THREE.Vector3();
+  for (let i = 0; i < n; i++) { sm.getVertexPosition(i, v); v.applyMatrix4(sm.matrixWorld); world[i * 3] = v.x; world[i * 3 + 1] = v.y; world[i * 3 + 2] = v.z; }
+  // 자루 축 = 모델 X. 그립 = 손 월드 위치의 x, 자루 중심선의 y/z(손잡이 쪽 구간 평균)
+  const hw = hand.getWorldPosition(new THREE.Vector3());
+  let sy = 0, sz = 0, cnt = 0;
+  for (let i = 0; i < n; i++) { const x = world[i * 3]; if (Math.abs(x - hw.x) < 0.08) { sy += world[i * 3 + 1]; sz += world[i * 3 + 2]; cnt++; } }
+  const grip = new THREE.Vector3(hw.x, cnt ? sy / cnt : hw.y, cnt ? sz / cnt : hw.z);
+  const g = src.clone(); g.deleteAttribute("skinIndex"); g.deleteAttribute("skinWeight");
+  const p2 = g.getAttribute("position") as THREE.BufferAttribute;
+  for (let i = 0; i < n; i++) p2.setXYZ(i, (world[i * 3] - grip.x) * SCYTHE_SCALE, (world[i * 3 + 1] - grip.y) * SCYTHE_SCALE, (world[i * 3 + 2] - grip.z) * SCYTHE_SCALE);
+  p2.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingBox(); g.computeBoundingSphere();
+  // 날 끝(가장 −Z 인 점)·자루 머리(가장 +X) — 궤적 이펙트용
+  let tip = new THREE.Vector3(0, 0, 1e9), head = new THREE.Vector3(-1e9, 0, 0);
+  for (let i = 0; i < n; i++) { const x = p2.getX(i), y = p2.getY(i), z = p2.getZ(i); if (z < tip.z) tip = new THREE.Vector3(x, y, z); if (x > head.x) head = new THREE.Vector3(x, y, z); }
+  const mesh = new THREE.Mesh(g, sm.material); mesh.name = "scytheMesh"; mesh.castShadow = true; mesh.frustumCulled = false;
+  // 피벗: 월드 = T(grip) (회전·스케일 없음, 템플릿 루트 공간) → 손 로컬로 환산
+  const pivot = new THREE.Object3D(); pivot.name = "scythePivot";
+  new THREE.Matrix4().copy(hand.matrixWorld).invert().multiply(new THREE.Matrix4().makeTranslation(grip.x, grip.y, grip.z)).decompose(pivot.position, pivot.quaternion, pivot.scale);
+  pivot.userData.tip = tip.toArray(); pivot.userData.head = head.toArray();
+  pivot.add(mesh); hand.add(pivot);
+  sm.removeFromParent();
+}
 
 function regripSkinnedProps(root: THREE.Object3D, id: string) {
   const spec = ENEMY_REGRIP[id];
@@ -623,6 +669,7 @@ export async function loadEnemyTemplate(id: string, outline = false): Promise<En
   const root = new THREE.Group(); root.add(inner);
   // 절차적 본 애니(삼두룡/좀비왕): GLB 클립이 정지 포즈라 걷기/공격/스킬 클립을 코드로 구워 교체.
   // 레스트 포즈 상태에서 만들어야 하므로 소품 부착/믹서 적용 전에 호출.
+  if (id === "reaper") rigScythe(root); // 낫을 피벗으로 분리(절차적 클립이 피벗 방향 제어)
   const proc = buildBossProcClips(id, root, emb);
   regripSkinnedProps(root, id);
   await attachEnemyProps(root, base, id, gltfL, outline);
