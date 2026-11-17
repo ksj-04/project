@@ -1,0 +1,516 @@
+// 보스 절차적 본 애니메이션 — GLB에 쓸만한 클립이 없는 리깅 보스(삼두룡/좀비왕)용.
+// 원본 GLB 클립은 사실상 정지 포즈(삼두룡: 키 2개·변화량 0, 좀비왕: 숨쉬기 수준)라 걷기/공격이 안 보였다.
+// → 레스트 포즈 기준으로 "모델 공간" 회전(정면 +Z, 위 +Y, 좌 +X)을 본마다 계산해 AnimationClip으로 굽는다.
+//
+// 원리: 본의 레스트 월드 회전 W 에 모델 공간 회전 R 을 적용하려면 로컬을 L' = L · (W⁻¹ R W) 로 둔다.
+//       부모가 R_p 만큼 돌면 자식은 R_p · R_c 로 합성 → 일반 FK와 동일하게 자연스럽게 따라간다.
+import * as THREE from "three";
+
+type Axis = "x" | "y" | "z";
+const AX: Record<Axis, THREE.Vector3> = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) };
+const FPS = 30;
+
+const norm = (s: string) => s.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+const smooth = (a: number, b: number, x: number) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+/** 구간 [a,b]에서 0→1, [c,d]에서 1→0 으로 가는 부드러운 엔벨로프 */
+const env = (t: number, a: number, b: number, c: number, d: number) => smooth(a, b, t) * (1 - smooth(c, d, t));
+
+interface PoseCtx {
+  rot(key: string, axis: Axis, angle: number): void;
+  /** 모델 공간 이동(정규화 키=1 단위) — 루트/엉덩이 본 전용 */
+  move(key: string, dx: number, dy: number, dz: number): void;
+  /** 피벗(모델 공간 좌표) 기준 회전 — 루트 본을 뒷다리 축으로 들어올릴 때 */
+  rotAbout(key: string, axis: Axis, angle: number, pivot: THREE.Vector3): void;
+}
+type PoseFn = (t: number, P: PoseCtx) => void;
+
+interface BoneRest { bone: THREE.Object3D; L: THREE.Quaternion; W: THREE.Quaternion; Winv: THREE.Quaternion; pos: THREE.Vector3; parentLin: THREE.Matrix3; world: THREE.Vector3 }
+
+function makeRig(root: THREE.Object3D, map: Record<string, string>) {
+  root.updateMatrixWorld(true);
+  const byNorm = new Map<string, THREE.Object3D>();
+  root.traverse((o) => { if (o.name) { const k = norm(o.name); if (!byNorm.has(k)) byNorm.set(k, o); } });
+  const rest: Record<string, BoneRest> = {};
+  for (const [key, name] of Object.entries(map)) {
+    const bone = byNorm.get(norm(name));
+    if (!bone) continue;
+    const W = new THREE.Quaternion(); bone.getWorldQuaternion(W);
+    const parentInv = bone.parent ? bone.parent.matrixWorld.clone().invert() : new THREE.Matrix4();
+    const world = new THREE.Vector3(); bone.getWorldPosition(world);
+    rest[key] = { bone, L: bone.quaternion.clone(), W, Winv: W.clone().invert(), pos: bone.position.clone(), parentLin: new THREE.Matrix3().setFromMatrix4(parentInv), world };
+  }
+  return rest;
+}
+
+const bake = (name: string, rest: Record<string, BoneRest>, duration: number, pose: PoseFn, loop: boolean) => bakeRaw(name, rest, duration, pose, loop);
+function bakeRaw(name: string, rest: Record<string, BoneRest>, duration: number, pose: PoseFn, loop: boolean, hold?: THREE.Object3D[]): THREE.AnimationClip {
+  const n = Math.max(2, Math.round(duration * FPS) + 1);
+  const times = new Float32Array(n);
+  const rotF = new Map<string, THREE.Quaternion[]>();
+  const posF = new Map<string, THREE.Vector3[]>();
+  const tmpQ = new THREE.Quaternion();
+  for (let i = 0; i < n; i++) {
+    const t = loop ? (i / (n - 1)) * duration : Math.min(duration, i / FPS);
+    times[i] = t;
+    const P: PoseCtx = {
+      rot(key, axis, angle) {
+        if (!rest[key] || angle === 0) return;
+        let arr = rotF.get(key); if (!arr) { arr = []; rotF.set(key, arr); }
+        const q = arr[i] ?? (arr[i] = new THREE.Quaternion());
+        tmpQ.setFromAxisAngle(AX[axis], angle);
+        q.premultiply(tmpQ); // 나중 호출이 바깥(모델 공간)에서 적용
+      },
+      move(key, dx, dy, dz) {
+        if (!rest[key]) return;
+        let arr = posF.get(key); if (!arr) { arr = []; posF.set(key, arr); }
+        const v = arr[i] ?? (arr[i] = new THREE.Vector3());
+        v.x += dx; v.y += dy; v.z += dz;
+      },
+      rotAbout(key, axis, angle, pivot) {
+        const r = rest[key]; if (!r || angle === 0) return;
+        P.rot(key, axis, angle);
+        const rel = r.world.clone().sub(pivot);
+        const d = rel.clone().applyAxisAngle(AX[axis], angle).sub(rel);
+        P.move(key, d.x, d.y, d.z);
+      },
+    };
+    pose(t, P);
+  }
+  const tracks: THREE.KeyframeTrack[] = [];
+  const q = new THREE.Quaternion(), d = new THREE.Quaternion();
+  for (const [key, arr] of rotF) {
+    const r = rest[key]; const vals = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const R = arr[i] ?? new THREE.Quaternion();
+      d.copy(r.Winv).multiply(R).multiply(r.W);       // W⁻¹ R W
+      q.copy(r.L).multiply(d);                          // L' = L · (W⁻¹ R W)
+      if (i > 0 && q.dot(new THREE.Quaternion(vals[(i - 1) * 4], vals[(i - 1) * 4 + 1], vals[(i - 1) * 4 + 2], vals[(i - 1) * 4 + 3])) < 0) { q.x = -q.x; q.y = -q.y; q.z = -q.z; q.w = -q.w; }
+      vals.set([q.x, q.y, q.z, q.w], i * 4);
+    }
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${r.bone.name}.quaternion`, times, vals));
+  }
+  for (const [key, arr] of posF) {
+    const r = rest[key]; const vals = new Float32Array(n * 3); const v = new THREE.Vector3();
+    for (let i = 0; i < n; i++) {
+      v.copy(arr[i] ?? new THREE.Vector3()).applyMatrix3(r.parentLin).add(r.pos); // 모델 공간 → 부모 로컬
+      vals.set([v.x, v.y, v.z], i * 3);
+    }
+    tracks.push(new THREE.VectorKeyframeTrack(`${r.bone.name}.position`, times, vals));
+  }
+  // hold: 이 클립이 건드리지 않는 본도 '기준 포즈'로 고정(안 그러면 재생 시 바인드 포즈로 되돌아감)
+  if (hold?.length) {
+    const rotNames = new Set([...rotF.keys()].map((k) => rest[k].bone.name));
+    const posNames = new Set([...posF.keys()].map((k) => rest[k].bone.name));
+    const t2 = new Float32Array([0, duration]);
+    for (const b of hold) {
+      if (!rotNames.has(b.name)) { const q0 = b.quaternion; tracks.push(new THREE.QuaternionKeyframeTrack(`${b.name}.quaternion`, t2, [q0.x, q0.y, q0.z, q0.w, q0.x, q0.y, q0.z, q0.w])); }
+      if (!posNames.has(b.name)) { const p0 = b.position; tracks.push(new THREE.VectorKeyframeTrack(`${b.name}.position`, t2, [p0.x, p0.y, p0.z, p0.x, p0.y, p0.z])); }
+    }
+  }
+  return new THREE.AnimationClip(name, duration, tracks);
+}
+
+export interface BossProcClips { walk: THREE.AnimationClip; attack: THREE.AnimationClip; slam?: THREE.AnimationClip; skills: THREE.AnimationClip[]; }
+
+// ======================================================================
+// 삼두룡 (Tripo 리그: 정면 +Z. 리깅된 목 2개 = +X쪽 Head_1~7, −X쪽 bone_68~79(턱 3갈래). 가운데 머리는 몸통 고정)
+// ======================================================================
+const DRAGON_MAP: Record<string, string> = {
+  root: "tripoRoot", sp0: "tripoSpine_0", sp1: "tripoSpine_1", sp2: "tripoSpine_2",
+  // 뒷다리 (A=+X쪽, B=−X쪽)
+  hipA: "bone_89", thighA: "bone_90", shinA: "bone_91", footA: "bone_92",
+  hipB: "bone_81", thighB: "bone_82", shinB: "bone_83", footB: "bone_84",
+  // 앞다리 (Head_0 자식으로 리깅됨)
+  fshA: "bone_12", fupA: "bone_13", fdnA: "bone_14", fpawA: "bone_15",
+  fshB: "bone_28", fupB: "bone_29", fdnB: "bone_30", fpawB: "bone_31",
+  // 날개
+  wA0: "bone_56", wA1: "bone_57", wA2: "bone_58", wA3: "bone_59", wA4: "bone_60",
+  wB0: "bone_44", wB1: "bone_45", wB2: "bone_46", wB3: "bone_47", wB4: "bone_48",
+  // 꼬리
+  t0: "bone_97", t1: "bone_98", t2: "tripoTail_0", t3: "tripoTail_1", t4: "tripoTail_2", t5: "tripoTail_3",
+  // 목/머리 A(+X)
+  nA1: "tripoHead_1", nA2: "tripoHead_2", nA3: "tripoHead_3", hA: "tripoHead_4", hA2: "tripoHead_5",
+  // 목/머리 B(−X): 68-69 목, 70 머리, 71 아래턱, 77 위턱
+  nB1: "bone_68", nB2: "bone_69", hB: "bone_70", jawB: "bone_71", jawB2: "bone_74", upB: "bone_77",
+};
+
+/** 화염 브레스 좌우 휩쓸기 각도(라디안, +면 모델 +X쪽) — 애니와 게임 판정이 같은 함수를 공유 */
+export const DRAGON_BREATH = { dur: 3.0, start: 0.75, end: 2.55 };
+export function dragonBreathYaw(t: number): number {
+  const u = clamp01((t - DRAGON_BREATH.start) / (DRAGON_BREATH.end - DRAGON_BREATH.start));
+  return -0.6 + 1.2 * (0.5 - 0.5 * Math.cos(Math.PI * u));
+}
+/** 운석우 시전 길이/발동 타이밍 */
+export const DRAGON_METEOR = { dur: 2.6, hit: 1.15 };
+
+function dragonClips(root: THREE.Object3D): BossProcClips | null {
+  const R = makeRig(root, DRAGON_MAP);
+  if (!R.root || !R.hipA || !R.nA1) return null;
+  const pivot = R.hipA.world.clone().add(R.hipB?.world ?? R.hipA.world).multiplyScalar(0.5); pivot.x = 0; // 뒷다리 축
+
+  // 공통: 몸 들어올리기(뒷다리 축으로 앞을 듦) + 뒷다리 수직 유지
+  const rear = (P: PoseCtx, a: number) => { // a>0 이면 앞을 듦
+    P.rotAbout("root", "x", -a, pivot);
+    P.rot("hipA", "x", a); P.rot("hipB", "x", a);
+    if (a > 0) { P.rot("t0", "x", a * 1.1); P.rot("t1", "x", a * 0.4); } // 몸이 들리면 꼬리가 땅에 박히지 않게 꼬리 뿌리를 들어줌
+  };
+  const tailSway = (P: PoseCtx, ph: number, amp: number, lift = 0) => { // lift>0 = 꼬리를 위로 말아 올림
+    ["t0", "t1", "t2", "t3", "t4", "t5"].forEach((k, i) => { P.rot(k, "y", Math.sin(ph - i * 0.7) * amp * (0.5 + i * 0.18)); if (lift) P.rot(k, "x", lift * 0.2); });
+  };
+  const wings = (P: PoseCtx, flap: number, spread: number) => { // flap>0 = 내려침, spread>0 = 펼침(위로)
+    P.rot("wA0", "z", -flap + spread * 0.3); P.rot("wB0", "z", flap - spread * 0.3);
+    P.rot("wA2", "z", -flap * 0.6); P.rot("wB2", "z", flap * 0.6);
+    P.rot("wA3", "z", -flap * 0.4 + spread * 0.25); P.rot("wB3", "z", flap * 0.4 - spread * 0.25);
+  };
+  const necks = (P: PoseCtx, pitch: number, yaw: number, headPitch: number, jaw: number, sway = 0) => {
+    // pitch>0 = 목을 숙임(앞/아래), <0 = 하늘로 치켜듦
+    P.rot("nA1", "x", pitch * 0.5); P.rot("nA2", "x", pitch * 0.3); P.rot("nA3", "x", pitch * 0.2);
+    P.rot("nB1", "x", pitch * 0.5); P.rot("nB2", "x", pitch * 0.5);
+    P.rot("nA1", "y", yaw * 0.6 + sway); P.rot("nA2", "y", yaw * 0.4);
+    P.rot("nB1", "y", yaw * 0.6 - sway); P.rot("nB2", "y", yaw * 0.4);
+    P.rot("hA", "x", headPitch); P.rot("hB", "x", headPitch);
+    P.rot("jawB", "x", jaw * 0.6); P.rot("jawB2", "x", jaw * 0.3); P.rot("upB", "x", -jaw * 0.35);
+    P.rot("hA2", "x", -jaw * 0.25); // A목은 턱 본이 없어 주둥이를 살짝 들어 '포효' 느낌
+  };
+
+  // ----- 걷기(1.5초 주기, 대각 보행) -----
+  const WALK = 1.5;
+  const walk = bake("Proc_Walk", R, WALK, (t, P) => {
+    const ph = (t / WALK) * Math.PI * 2;
+    const leg = (hip: string, shin: string, side: 1 | -1, p: number, amp: number) => {
+      P.rot(hip, "x", -Math.sin(p) * amp);                     // 앞뒤 스윙(−=앞)
+      const lift = Math.max(0, Math.cos(p));                   // 앞으로 나가는 구간에 발 듦
+      P.rot(hip, "z", side * lift * 0.22);
+      P.rot(shin, "x", lift * 0.35);
+    };
+    leg("hipA", "shinA", 1, ph, 0.38); leg("hipB", "shinB", -1, ph + Math.PI, 0.38);
+    leg("fupA", "fdnA", 1, ph + Math.PI, 0.45); leg("fupB", "fdnB", -1, ph, 0.45);
+    P.move("root", 0, -Math.abs(Math.cos(ph)) * 0.012, 0);   // 걸음마다 무게 실림
+    P.rot("sp1", "z", Math.sin(ph) * 0.05); P.rot("sp0", "y", Math.sin(ph) * 0.04);
+    tailSway(P, ph, 0.12);
+    wings(P, Math.sin(ph * 2) * 0.05, 0.05);
+    necks(P, Math.sin(ph * 2) * 0.06, 0, 0, 0.1 + Math.sin(ph) * 0.05, Math.sin(ph) * 0.12);
+  }, true);
+
+  // ----- 공격(1.2초): 일어서며 앞발 치켜듦 → 내리찍기 + 두 머리 물기 -----
+  const attack = bake("Proc_Attack", R, 1.2, (t, P) => {
+    const up = env(t, 0.0, 0.42, 0.5, 0.68);          // 일어서기
+    const slam = env(t, 0.5, 0.62, 0.8, 1.15);        // 내리찍기
+    rear(P, up * 0.32 - slam * 0.06);
+    const claw = up * -1.0 + slam * 0.35;
+    P.rot("fupA", "x", claw); P.rot("fupB", "x", claw); P.rot("fdnA", "x", up * 0.6); P.rot("fdnB", "x", up * 0.6);
+    necks(P, -up * 0.5 + slam * 0.75, 0, -up * 0.2 + slam * 0.25, up * 0.6 + slam * 0.9);
+    wings(P, -up * 0.35 + slam * 0.4, up * 0.6);
+    tailSway(P, t * 6, 0.1 + up * 0.15, up);
+  }, false);
+
+  // ----- 스킬1: 천공의 운석우(2.6초) — 크게 일어서 날개를 두 번 퍼덕이며 하늘로 포효 -----
+  const meteor = bake("Proc_Skill_Meteor", R, DRAGON_METEOR.dur, (t, P) => {
+    const up = env(t, 0.0, 0.7, 2.0, 2.55);
+    rear(P, up * 0.48);
+    const flapT = clamp01((t - 0.35) / 1.5);
+    const flap = up * Math.sin(flapT * Math.PI * 4) * 0.55;  // 퍼덕임 2회
+    wings(P, flap, up * 0.9);
+    const roar = env(t, 0.85, 1.05, 1.8, 2.2);
+    necks(P, -up * 0.85, 0, -roar * 0.35, roar * 1.1, Math.sin(t * 9) * 0.06 * roar);
+    P.rot("fupA", "x", -up * 0.7); P.rot("fupB", "x", -up * 0.7); P.rot("fdnA", "x", up * 0.8); P.rot("fdnB", "x", up * 0.8);
+    tailSway(P, t * 5, 0.15, up);
+  }, false);
+
+  // ----- 스킬2: 삼중 화염 브레스(3.0초) — 숨 들이켜기 → 목을 내밀고 좌→우로 휩쓸며 화염 -----
+  const B = DRAGON_BREATH;
+  const breath = bake("Proc_Skill_Breath", R, B.dur, (t, P) => {
+    const inhale = env(t, 0.0, 0.55, 0.6, 0.8);
+    const blow = env(t, 0.6, 0.8, B.end, B.dur - 0.05);
+    rear(P, inhale * 0.18 - blow * 0.05);
+    const yaw = blow > 0.01 ? dragonBreathYaw(t) : 0;
+    necks(P, -inhale * 0.55 + blow * 0.45, yaw * blow, -inhale * 0.15 - blow * 0.2, inhale * 0.2 + blow * 1.2, Math.sin(t * 22) * 0.025 * blow);
+    P.rot("sp1", "y", yaw * blow * 0.25); P.rot("sp2", "y", yaw * blow * 0.2);
+    wings(P, -inhale * 0.25 + blow * 0.1, inhale * 0.5 + blow * 0.3);
+    P.rot("fupA", "x", -blow * 0.15); P.rot("fupB", "x", -blow * 0.15);
+    tailSway(P, t * 4, 0.12 + blow * 0.1);
+  }, false);
+
+  return { walk, attack, skills: [meteor, breath] };
+}
+
+// ======================================================================
+// 좀비왕 (Mixamo 리그: 정면 +Z, 왼쪽 +X)
+// ======================================================================
+const ZK_MAP: Record<string, string> = {
+  hips: "mixamorigHips", sp: "mixamorigSpine", sp1: "mixamorigSpine1", sp2: "mixamorigSpine2", neck: "mixamorigNeck", head: "mixamorigHead",
+  shL: "mixamorigLeftShoulder", armL: "mixamorigLeftArm", foreL: "mixamorigLeftForeArm", handL: "mixamorigLeftHand",
+  shR: "mixamorigRightShoulder", armR: "mixamorigRightArm", foreR: "mixamorigRightForeArm", handR: "mixamorigRightHand",
+  upL: "mixamorigLeftUpLeg", legL: "mixamorigLeftLeg", footL: "mixamorigLeftFoot",
+  upR: "mixamorigRightUpLeg", legR: "mixamorigRightLeg", footR: "mixamorigRightFoot",
+};
+export const ZK_PLAGUE = { dur: 2.8, start: 0.85, end: 2.35 };
+export function zkPlagueYaw(t: number): number {
+  const u = clamp01((t - ZK_PLAGUE.start) / (ZK_PLAGUE.end - ZK_PLAGUE.start));
+  return Math.sin(u * Math.PI * 2) * 0.45; // 좌우로 한 번 흔들며 토함
+}
+export const ZK_GRAVES = { dur: 2.3, hit: 1.0 };
+
+function zombieKingClips(root: THREE.Object3D): BossProcClips | null {
+  const R = makeRig(root, ZK_MAP);
+  if (!R.hips || !R.armL || !R.upL) return null;
+  const arms = (P: PoseCtx, fwd: number, out: number, elbow: number, sway = 0) => {
+    // fwd>0: 팔을 앞으로 듦(라디안), out>0: 옆으로 벌림, elbow>0: 팔꿈치 굽힘
+    P.rot("armL", "x", -fwd - sway); P.rot("armR", "x", -fwd + sway);
+    P.rot("armL", "z", out); P.rot("armR", "z", -out);
+    P.rot("foreL", "x", -elbow); P.rot("foreR", "x", -elbow);
+  };
+  const torso = (P: PoseCtx, lean: number, twist = 0, roll = 0) => { // lean>0 앞으로 숙임
+    P.rot("sp", "x", lean * 0.35); P.rot("sp1", "x", lean * 0.35); P.rot("sp2", "x", lean * 0.3);
+    P.rot("sp1", "y", twist); P.rot("sp", "z", roll);
+  };
+
+  // ----- 걷기(1.7초): 앞으로 팔 뻗고 비틀거리는 좀비 걸음 -----
+  const WALK = 1.7;
+  const walk = bake("Proc_Walk", R, WALK, (t, P) => {
+    const ph = (t / WALK) * Math.PI * 2;
+    const leg = (up: string, leg: string, p: number, drag: number) => {
+      P.rot(up, "x", -Math.sin(p) * 0.42);
+      P.rot(leg, "x", Math.max(0, Math.cos(p)) * 0.55 * drag + 0.08);
+    };
+    leg("upL", "legL", ph, 1.0); leg("upR", "legR", ph + Math.PI, 0.55); // 오른다리는 질질 끌기
+    P.move("hips", 0, -Math.abs(Math.sin(ph)) * 0.018 - 0.01, 0);
+    P.rot("hips", "z", Math.sin(ph) * 0.07); P.rot("hips", "y", Math.sin(ph) * 0.08);
+    torso(P, 0.32, -Math.sin(ph) * 0.1, -Math.sin(ph) * 0.05);
+    // 팔은 척추 숙임(0.32)에 딸려 뒤로 돌아가므로 그만큼 더 들어 '앞으로 뻗은' 좀비 팔을 만든다
+    arms(P, 1.55 + Math.sin(ph * 2) * 0.06, -0.12, 0.25 + Math.sin(ph) * 0.1, Math.sin(ph) * 0.18);
+    P.rot("neck", "z", 0.18 + Math.sin(ph * 0.5) * 0.08); P.rot("head", "x", -0.15 + Math.sin(ph * 2) * 0.06); P.rot("head", "y", Math.sin(ph) * 0.12);
+  }, true);
+
+  // ----- 공격(1.1초): 두 팔을 머리 위로 → 내려찍기 -----
+  const attack = bake("Proc_Attack", R, 1.1, (t, P) => {
+    const wind = env(t, 0.0, 0.38, 0.42, 0.55);
+    const hit = env(t, 0.42, 0.55, 0.75, 1.05);
+    torso(P, 0.25 - wind * 0.45 + hit * 0.55);
+    arms(P, 1.0 + wind * 1.75 + hit * 0.45, -0.1 + wind * 0.15, 0.3 + wind * 0.5 - hit * 0.25);
+    P.move("hips", 0, -hit * 0.05, hit * 0.02);
+    P.rot("upL", "x", -hit * 0.35); P.rot("legL", "x", hit * 0.4); P.rot("upR", "x", hit * 0.2);
+    P.rot("head", "x", -wind * 0.3 + hit * 0.25);
+  }, false);
+
+  // ----- 스킬1: 역병 토사(2.8초) — 몸을 젖혔다가 앞으로 꺾으며 독을 좌우로 토해냄 -----
+  const Z = ZK_PLAGUE;
+  const plague = bake("Proc_Skill_Plague", R, Z.dur, (t, P) => {
+    const back = env(t, 0.0, 0.6, 0.65, 0.85);
+    const spew = env(t, 0.7, 0.9, Z.end, Z.dur - 0.05);
+    const yaw = spew > 0.01 ? zkPlagueYaw(t) : 0;
+    torso(P, 0.2 - back * 0.55 + spew * 0.55, yaw * spew * 0.5);
+    arms(P, 0.5 - back * 0.2 + spew * 0.1, 0.25 + back * 0.6 + spew * 0.5, 0.5 + back * 0.4, Math.sin(t * 14) * 0.08 * spew);
+    P.rot("neck", "x", -back * 0.35 + spew * 0.3); P.rot("head", "x", -back * 0.4 + spew * 0.15);
+    P.rot("neck", "y", yaw * spew * 0.4); P.rot("head", "y", yaw * spew * 0.3);
+    P.rot("head", "z", Math.sin(t * 25) * 0.05 * spew); // 토할 때 경련
+    P.move("hips", 0, -spew * 0.02, 0);
+    P.rot("upL", "x", -spew * 0.25); P.rot("legL", "x", spew * 0.3); // 한 발 내딛음
+  }, false);
+
+  // ----- 스킬2: 무덤의 손아귀(2.3초) — 두 팔을 하늘로 들었다가 땅을 강타 -----
+  const G = ZK_GRAVES;
+  const graves = bake("Proc_Skill_Graves", R, G.dur, (t, P) => {
+    const raise = env(t, 0.0, 0.7, 0.8, 0.95);
+    const slam = env(t, 0.8, 0.98, 1.6, 2.2);
+    torso(P, 0.15 - raise * 0.4 + slam * 1.05);
+    arms(P, 0.8 + raise * 2.1 + slam * 0.75, raise * 0.35, 0.2 + raise * 0.1 - slam * 0.1);
+    P.rot("head", "x", -raise * 0.5 + slam * 0.2);
+    P.move("hips", 0, -slam * 0.14, -slam * 0.02);
+    P.rot("upL", "x", -slam * 0.7); P.rot("legL", "x", slam * 1.1); P.rot("footL", "x", -slam * 0.3);
+    P.rot("upR", "x", slam * 0.25); P.rot("legR", "x", slam * 0.9);
+  }, false);
+
+  return { walk, attack, skills: [plague, graves] };
+}
+
+// ======================================================================
+// 전갈 (Tripo 리그: 정면 +Z. 몸통 bone_1(뒤)→bone_6(머리), 다리 3쌍, 집게 2개, 꼬리 bone_41~49(독침))
+// ======================================================================
+const SC_MAP: Record<string, string> = {
+  root: "tripoRoot", b1: "bone_1", b2: "bone_2", b3: "bone_3", b5: "bone_5", head: "bone_6",
+  // 다리 (A=+X쪽, B=−X쪽) 1=앞, 3=뒤 — 각 [어깨, 무릎]
+  a1: "bone_23", a1k: "bone_24", b1l: "bone_26", b1k: "bone_27",
+  a2: "bone_29", a2k: "bone_30", b2l: "tripoSpine_0", b2k: "bone_33",
+  a3: "bone_35", a3k: "bone_36", b3l: "bone_38", b3k: "bone_39",
+  // 집게: 팔 3마디 + 집게손 + 집게 손가락
+  cA0: "bone_9", cA1: "bone_10", cA2: "bone_11", cA3: "bone_12", cAf: "bone_13", cAg: "bone_14",
+  cB0: "bone_16", cB1: "bone_17", cB2: "bone_18", cB3: "bone_19", cBf: "bone_20", cBg: "bone_21",
+  // 꼬리
+  t0: "bone_41", t1: "bone_42", t2: "bone_43", t3: "bone_44", t4: "bone_45", t5: "bone_46", t6: "bone_47", t7: "bone_48",
+};
+/** 독침 난사: 꼬리를 젖혔다가 연속으로 내뻗으며 독 덩이 발사 (shots = 발사 시각들) */
+export const SC_VENOM = { dur: 2.6, shots: [0.95, 1.2, 1.45, 1.7, 1.95] };
+/** 모래 잠행: 0~sinkEnd 파고듦 → (지하 이동) → emerge 부터 솟구침, hit = 분출 판정 */
+export const SC_BURROW = { dur: 3.0, sinkEnd: 0.9, emerge: 1.85, hit: 2.0, depth: 0.75 };
+export const SC_SLAM_HIT = 0.62;
+
+/** 스키닝이 적용된 현재 포즈 기준 메시 최저점(y)
+ *  주의: skeleton.boneMatrices 는 렌더 시에만 갱신되므로 측정 전에 skeleton.update() 를 직접 호출해야
+ *  현재 포즈가 반영된다(안 하면 바인드 포즈 값이 나와 접지가 틀어짐 — 전갈이 떠 있던 원인). */
+function posedMinY(root: THREE.Object3D): number {
+  root.updateMatrixWorld(true);
+  let mn = Infinity; const v = new THREE.Vector3();
+  root.traverse((o) => {
+    const sm = o as THREE.SkinnedMesh;
+    if (!sm.isSkinnedMesh || !sm.geometry) return;
+    sm.skeleton.update();
+    const pos = sm.geometry.getAttribute("position");
+    for (let i = 0; i < pos.count; i++) { sm.getVertexPosition(i, v); v.applyMatrix4(sm.matrixWorld); if (v.y < mn) mn = v.y; }
+  });
+  return mn;
+}
+
+function scorpionClips(root: THREE.Object3D, base: THREE.AnimationClip | null): BossProcClips | null {
+  // 바인드 포즈는 좌우 비대칭(−X쪽 다리 3개가 들려 있음) → 원본 정지 포즈(대칭)를 기준으로 삼고,
+  // 그 포즈의 실제 최저점(다리 끝)이 지면(y=0)에 닿도록 템플릿을 내린다.
+  if (base) { new THREE.AnimationMixer(root).clipAction(base).play().getMixer().update(0); } // (믹서는 버림 — stop 하면 원래 값으로 복원되므로)
+  const inner = root.children[0];
+  const mn = posedMinY(root);
+  if (inner && isFinite(mn) && Math.abs(mn) < 0.5) { inner.position.y -= mn; root.updateMatrixWorld(true); }
+  const R = makeRig(root, SC_MAP);
+  if (!R.root || !R.a1 || !R.t0) return null;
+  const hold: THREE.Object3D[] = []; root.traverse((o) => { if ((o as THREE.Bone).isBone) hold.push(o); });
+  const bake = (name: string, rest: Record<string, BoneRest>, duration: number, pose: PoseFn, loop: boolean) => bakeRaw(name, rest, duration, pose, loop, hold);
+  // f>0: 다리 끝을 앞으로, l>0: 다리를 들어올림 (A/B 쪽 부호 자동 처리)
+  const leg = (P: PoseCtx, key: string, knee: string, side: 1 | -1, f: number, l: number) => {
+    P.rot(key, "y", -side * f); P.rot(key, "z", side * l); P.rot(knee, "z", -side * l * 0.6);
+  };
+  const tail = (P: PoseCtx, curl: number, sway: number, coil = 0) => { // curl>0: 꼬리를 앞으로 내뻗음(찌르기), coil>0: 바짝 말아 올림
+    const ks = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
+    ks.forEach((k, i) => { P.rot(k, "x", curl * (i < 3 ? 0.32 : 0.12) - coil * 0.09); P.rot(k, "y", sway * (0.3 + i * 0.08)); });
+  };
+  const claws = (P: PoseCtx, raise: number, open: number, inward = 0, sw = 0) => {
+    P.rot("cA0", "z", raise * 0.5); P.rot("cB0", "z", -raise * 0.5);
+    P.rot("cA0", "y", inward + sw); P.rot("cB0", "y", -inward + sw);
+    P.rot("cA1", "x", -raise * 0.4); P.rot("cB1", "x", -raise * 0.4);
+    P.rot("cAf", "y", open * 0.5); P.rot("cAg", "y", -open * 0.35);
+    P.rot("cBf", "y", -open * 0.5); P.rot("cBg", "y", open * 0.35);
+  };
+  const LEGS: [string, string, 1 | -1, number][] = [ // [어깨, 무릎, 쪽, 위상] — 삼각 보행(A1·B2·A3 / B1·A2·B3)
+    ["a1", "a1k", 1, 0], ["b2l", "b2k", -1, 0], ["a3", "a3k", 1, 0],
+    ["b1l", "b1k", -1, Math.PI], ["a2", "a2k", 1, Math.PI], ["b3l", "b3k", -1, Math.PI],
+  ];
+
+  // ----- 걷기(0.9초 주기, 삼각 보행) -----
+  const WALK = 0.9;
+  const walk = bake("Proc_Walk", R, WALK, (t, P) => {
+    const ph = (t / WALK) * Math.PI * 2;
+    for (const [k, kn, s, o] of LEGS) { const p = ph + o; leg(P, k, kn, s, Math.sin(p) * 0.28, Math.max(0, Math.cos(p)) * 0.3); }
+    P.move("root", 0, Math.abs(Math.sin(ph * 2)) * 0.006, 0);
+    P.rot("b1", "y", Math.sin(ph) * 0.04); P.rot("b3", "y", -Math.sin(ph) * 0.03);
+    tail(P, Math.sin(ph * 2) * 0.05, Math.sin(ph) * 0.12);
+    claws(P, 0.1 + Math.sin(ph) * 0.05, 0.2 + Math.max(0, Math.sin(ph * 2)) * 0.4, 0.05, Math.sin(ph) * 0.08);
+  }, true);
+
+  // ----- 공격(1.0초): 두 집게 벌렸다가 앞으로 내지르며 집기 -----
+  const attack = bake("Proc_Attack", R, 1.0, (t, P) => {
+    const wind = env(t, 0, 0.32, 0.36, 0.48), snap = env(t, 0.38, 0.5, 0.65, 0.95);
+    claws(P, wind * 0.6 - snap * 0.1, wind * 1.0 - snap * 0.8, -wind * 0.4 + snap * 0.45);
+    P.rot("b3", "x", -wind * 0.12 + snap * 0.1); P.move("root", 0, 0, snap * 0.04 - wind * 0.02);
+    tail(P, -wind * 0.25 + snap * 0.2, 0);
+  }, false);
+
+  // ----- 슬램(1.3초): 꼬리를 한껏 젖혔다가 땅에 내리꽂기 -----
+  const slam = bake("Proc_Slam", R, 1.3, (t, P) => {
+    const wind = env(t, 0, 0.45, 0.5, 0.6), hit = env(t, 0.52, SC_SLAM_HIT, 0.85, 1.25);
+    tail(P, -wind * 0.6 + hit * 1.5, 0, wind);
+    P.rot("b1", "x", -wind * 0.15 + hit * 0.12); P.move("root", 0, wind * 0.03 - hit * 0.02, 0);
+    claws(P, wind * 0.4, wind * 0.6, 0);
+    for (const [k, kn, s] of LEGS) leg(P, k, kn, s, 0, wind * 0.15);
+  }, false);
+
+  // ----- 스킬1: 독침 난사 — 꼬리를 말아 올리고 연속으로 찌르듯 독을 쏨 -----
+  const V = SC_VENOM;
+  const venom = bake("Proc_Skill_Venom", R, V.dur, (t, P) => {
+    const up = env(t, 0, 0.7, 2.1, 2.55);
+    let jab = 0; for (const s of V.shots) jab += env(t, s - 0.1, s, s + 0.02, s + 0.18);
+    tail(P, -up * 0.35 + jab * 0.45, Math.sin(t * 3) * 0.2 * up, up * 0.8);
+    P.rot("b1", "x", -up * 0.18); P.rot("b3", "x", up * 0.08);
+    claws(P, up * 0.7, up * 1.0, -up * 0.3, Math.sin(t * 7) * 0.1 * up);
+    for (const [k, kn, s, o] of LEGS) leg(P, k, kn, s, 0, up * 0.12 + Math.max(0, Math.sin(t * 10 + o)) * 0.05 * up);
+  }, false);
+
+  // ----- 스킬2: 모래 잠행 — 다리로 땅을 파며 가라앉음 → 지하 → 솟구치며 등장 -----
+  const B = SC_BURROW;
+  const burrow = bake("Proc_Skill_Burrow", R, B.dur, (t, P) => {
+    const sink = smooth(0.15, B.sinkEnd, t) * (1 - smooth(B.emerge, B.emerge + 0.35, t));
+    const dig = (t < B.sinkEnd + 0.1 || t > B.emerge) ? 1 : 0;
+    P.move("root", 0, -sink * B.depth + env(t, B.emerge + 0.2, B.emerge + 0.35, B.emerge + 0.45, B.emerge + 0.8) * 0.08, 0);
+    for (const [k, kn, s, o] of LEGS) { const p = t * 22 + o; leg(P, k, kn, s, Math.sin(p) * 0.35 * dig, (0.2 + Math.max(0, Math.cos(p)) * 0.3) * dig); }
+    const rise = env(t, B.emerge, B.emerge + 0.3, B.emerge + 0.6, B.dur);
+    claws(P, rise * 1.0, rise * 1.2, -rise * 0.2);
+    tail(P, -rise * 0.3, Math.sin(t * 9) * 0.15 * dig, rise);
+    P.rot("b3", "x", -rise * 0.25);
+  }, false);
+
+  return { walk, attack, slam, skills: [venom, burrow] };
+}
+
+// ======================================================================
+// 보스 클립 프로필 — 원본(Meshy) 클립에서 필요한 구간만 잘라(from~to초) 배속(speed)을 구워 쓴다.
+// 스킬 타이밍(hit 등)은 engine3d BOSS_SKILLS 에서 "잘라낸 뒤의 시간" 기준으로 맞춘다.
+// walkSpeed = 걷기 클립 1배속일 때 이동 속도(유닛 키 대비 초당) — 실제 이동속도에 맞춰 재생속도를 조절해 발 미끄러짐 제거.
+// ======================================================================
+export interface ClipSpec { re: RegExp; from?: number; to?: number; speed?: number }
+export interface BossProfile { walk: ClipSpec; run?: ClipSpec; attack: ClipSpec; slam?: ClipSpec; slamHit?: number; skills: ClipSpec[]; walkSpeed: number; runSpeed?: number }
+const P_ = (re: RegExp, from?: number, to?: number, speed?: number): ClipSpec => ({ re, from, to, speed });
+export const BOSS_PROFILES: Record<string, BossProfile> = {
+  boss_spirit: {
+    walk: P_(/^Walking$/), run: P_(/^Running$/), walkSpeed: 0.62, runSpeed: 1.9,
+    attack: P_(/Sweep_Kick/, 1.2, 2.7, 1.25), slam: P_(/Weapon_Combo_1/, 0.3, 1.9, 1.0), slamHit: 0.95,
+    skills: [P_(/Skill_02/, 0, 1.3, 0.8), P_(/Run_and_Jump/, 0, 2.33, 0.95)],
+  },
+  boss_cleopatra: {
+    walk: P_(/^Walking$/), run: P_(/^Running$/), walkSpeed: 0.62, runSpeed: 1.9,
+    attack: P_(/^Weapon_Combo$/, 0.8, 2.3, 1.2), slam: P_(/Sword_Judgment/, 0.4, 2.3, 1.1), slamHit: 0.82,
+    skills: [P_(/Sword_Judgment/, 0, 3.0, 1.0), P_(/Axe_Stance/, 1.8, 4.6, 1.0)],
+  },
+  boss_yeti: {
+    walk: P_(/^Walking$/), run: P_(/^Running$/), walkSpeed: 0.6, runSpeed: 1.8,
+    attack: P_(/Elbow_Strike/, 0.3, 1.5, 1.1), slam: P_(/_360_Power_Spin/, 0.8, 2.3, 1.0), slamHit: 0.95,
+    skills: [P_(/Skill_01/, 0, 1.07, 0.65), P_(/Jumping_Punch/, 0, 2.67, 1.0)],
+  },
+  boss_joker: {
+    walk: P_(/^Walking$/), run: P_(/^Running$/), walkSpeed: 0.62, runSpeed: 1.9,
+    attack: P_(/^Weapon_Combo$/, 0.5, 1.9, 1.2), slam: P_(/Sword_Judgment/, 0.3, 2.1, 1.0), slamHit: 0.95,
+    skills: [P_(/Weapon_Combo_1/, 0.3, 2.4, 1.0), P_(/Dive_Down/, 0, 2.9, 1.0)],
+  },
+  boss_mummy: {
+    walk: P_(/^Walking$/), run: P_(/^Running$/), walkSpeed: 0.62, runSpeed: 1.9,
+    attack: P_(/Thrust_Slash/, 0.8, 2.0, 1.1), slam: P_(/^Attack$/, 0.6, 2.0, 1.0), slamHit: 0.7,
+    skills: [P_(/^Attack$/, 0, 2.8, 1.0), P_(/Female_Crouch/, 1.2, 3.6, 1.0)],
+  },
+  boss_scorpion: {
+    walk: P_(/Proc_Walk/), walkSpeed: 0.5, attack: P_(/Proc_Attack/), slam: P_(/Proc_Slam/), slamHit: SC_SLAM_HIT,
+    skills: [P_(/Proc_Skill_Venom/), P_(/Proc_Skill_Burrow/)],
+  },
+  boss_dragon: {
+    walk: P_(/Proc_Walk/), walkSpeed: 0.28, attack: P_(/Proc_Attack/), slam: P_(/Proc_Attack/), slamHit: 0.62,
+    skills: [P_(/Proc_Skill_Meteor/), P_(/Proc_Skill_Breath/)],
+  },
+  boss_zombieking: {
+    walk: P_(/Proc_Walk/), walkSpeed: 0.3, attack: P_(/Proc_Attack/), slam: P_(/Proc_Attack/), slamHit: 0.5,
+    skills: [P_(/Proc_Skill_Plague/), P_(/Proc_Skill_Graves/)],
+  },
+};
+
+/** 클립 구간 자르기 + 배속 굽기(시간축 스케일) */
+export function cutClip(clip: THREE.AnimationClip, spec: ClipSpec): THREE.AnimationClip {
+  const from = spec.from ?? 0, to = Math.min(spec.to ?? clip.duration, clip.duration), sp = spec.speed ?? 1;
+  let c = clip;
+  if (from > 0.001 || to < clip.duration - 0.001) c = THREE.AnimationUtils.subclip(clip, `${clip.name}_cut`, Math.round(from * 30), Math.round(to * 30), 30);
+  else c = clip.clone();
+  if (Math.abs(sp - 1) > 0.001) { for (const tr of c.tracks) { const tt = tr.times; for (let i = 0; i < tt.length; i++) tt[i] /= sp; } c.duration /= sp; }
+  else c.resetDuration();
+  return c;
+}
+
+/** 절차적 클립을 쓰는 보스 템플릿 id → 빌더 (root = 정규화(키 1)된 템플릿 루트, 레스트 포즈 상태) */
+export function buildBossProcClips(id: string, root: THREE.Object3D, emb: THREE.AnimationClip[] = []): BossProcClips | null {
+  if (id === "boss_scorpion") return scorpionClips(root, emb[0] ?? null);
+  if (id === "boss_dragon") return dragonClips(root);
+  if (id === "boss_zombieking") return zombieKingClips(root);
+  return null;
+}

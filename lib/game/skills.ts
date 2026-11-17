@@ -52,6 +52,8 @@ type Col3 = [number, number, number];
 
 export class SkillRuntime {
   lv: Record<string, number> = {};
+  /** 영웅 전용 룬: 스킬 피해 배율 / 재사용 대기시간 배율 */
+  skillMul = 1; cdMul = 1;
   mods = { pierce: 0, ricochet: 0, crit: 0, dmgTaken: 1, bulletDmg: 1, arrowDmg: 1, meleeRange: 0, riftCount: 0, riftKills: 0, shatterMul: 1, shatterR: 0 };
   private P: FxPalette;
   private cd: Record<string, number> = {};
@@ -115,6 +117,7 @@ export class SkillRuntime {
   // ----- 유틸 -----
   private after(t: number, fn: () => void) { this.tasks.push({ t, fn }); }
   private tick(id: string, period: number, dt: number): boolean {
+    period *= this.cdMul; // 영웅 룬: 재사용 대기시간 감소
     const t = (this.cd[id] ?? Math.min(period, 1.2 + Math.random())) - dt;
     if (t <= 0) { this.cd[id] = Math.max(0.15, period); return true; }
     this.cd[id] = t; return false;
@@ -163,7 +166,7 @@ export class SkillRuntime {
     }
     return n;
   }
-  private dm(v: number) { return v * this.h.dmgMult(); }
+  private dm(v: number) { return v * this.h.dmgMult() * this.skillMul; }
   private gy(x: number, z: number) { return this.h.ground(x, z); }
   private aim(maxD: number): { dx: number; dz: number; e: SkEnemy | null } {
     const p = this.h.player.position; const e = this.near(maxD);

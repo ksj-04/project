@@ -19,6 +19,7 @@ export function setActiveUser(username: string | null, admin = false) {
   adminMode = admin;
 }
 export function isAdminActive(): boolean { return adminMode; }
+export function activeUsername(): string | null { return activeUser; }
 function storageKey(): string {
   return activeUser ? `${KEY}:${activeUser}` : KEY;
 }

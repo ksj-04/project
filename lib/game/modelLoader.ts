@@ -6,6 +6,7 @@ import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { buildBossProcClips, BOSS_PROFILES, cutClip as cutBossClip, type ClipSpec } from "./bossAnim";
 
 export interface LoadedCharModel {
   group: THREE.Group;
@@ -66,7 +67,7 @@ const RIFLE_POS: [number, number, number] = [0.0, 0.07, -0.084];        // 월�
 const RIFLE_ROT: [number, number, number] = [-1.20, 0.078, 0.053];      // 라디안(총열이 전방-포어그립 방향)
 
 function buildRifle(): THREE.Group {
-  const g = new THREE.Group();
+  const g = new THREE.Group(); g.name = "rifle";
   const metal = new THREE.MeshStandardMaterial({ color: 0x23272d, metalness: 0.6, roughness: 0.42 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x14171b, metalness: 0.4, roughness: 0.6 });
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); g.add(m); return m; };
@@ -90,9 +91,27 @@ function findBone(root: THREE.Object3D, suffix: string): THREE.Object3D | null {
 
 type Vec3 = readonly [number, number, number];
 
-function attachRifle(root: THREE.Object3D) {
+// 소총 롤 보정 — RIFLE_ROT는 총열 방향만 맞춘 값(setFromUnitVectors는 롤을 무시)이라 총이 옆으로 누워
+// 탄창/손잡이가 아래가 아닌 옆을 향했다. 실제 대기 포즈에서 총열 축을 기준으로 돌려 총의 +Y(탄창 반대)가
+// 월드 위쪽을 향하게 맞추고, 그립점이 손에 그대로 오도록 위치를 다시 계산한다.
+function alignRifleUp(rifle: THREE.Object3D) {
+  rifle.updateWorldMatrix(true, false);
+  const wq = new THREE.Quaternion(); rifle.getWorldQuaternion(wq);
+  const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(wq);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(wq);
+  const want = new THREE.Vector3(0, 1, 0).addScaledVector(fwd, -fwd.y); // 월드 위를 총열에 수직인 평면에 투영
+  if (want.lengthSq() < 1e-4) return; // 총열이 수직이면 보정 불가
+  want.normalize();
+  const ang = Math.atan2(new THREE.Vector3().crossVectors(up, want).dot(fwd), up.dot(want));
+  rifle.rotateZ(ang); // 로컬 Z(총열) 축 회전 = 월드 fwd 축 회전
+  // 그립점이 손 본 원점에 오도록: position = −(q · grip · scale)
+  const g = new THREE.Vector3(...RIFLE_GRIP).multiply(rifle.scale).applyQuaternion(rifle.quaternion);
+  rifle.position.copy(g.negate());
+}
+
+function attachRifle(root: THREE.Object3D): THREE.Object3D | null {
   const hand = findBone(root, "righthand") ?? findBone(root, "lefthand");
-  if (!hand) { console.warn("[char-model] 군인 손 본을 찾지 못해 소총 미부착"); return; }
+  if (!hand) { console.warn("[char-model] 군인 손 본을 찾지 못해 소총 미부착"); return null; }
   root.updateWorldMatrix(true, true);
   const ws = new THREE.Vector3(); hand.getWorldScale(ws);
   const inv = 1 / (ws.x || 1); // 본 월드 스케일 보정 → 월드 단위로 맞춤
@@ -105,6 +124,7 @@ function attachRifle(root: THREE.Object3D) {
   apply(RIFLE_POS, RIFLE_ROT, RIFLE_SCALE);
   hand.add(rifle);
   if (process.env.NODE_ENV !== "production") installRifleTuner(apply, root, hand, inv);
+  return rifle;
 }
 
 // 소총 로컬에서 오른손이 쥐는 그립점 (buildRifle 손잡이 위치 기준)
@@ -269,7 +289,7 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
     for (const mat of mats) if (mat) (mat as THREE.Material).userData.outlineParameters = { visible: false }; // 사실적 모델엔 툰 외곽선 제외
   });
 
-  if (charId === "skiskel") attachRifle(root); // 군인: 오른손에 소총
+  const rifle = charId === "skiskel" ? attachRifle(root) : null; // 군인: 오른손에 소총
 
   // ----- 애니메이션 상태머신 -----
   const mixer = new THREE.AnimationMixer(root);
@@ -296,6 +316,7 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
   current?.play();
   // 대기 포즈를 한 번 적용한 뒤, 그 '실제 포즈'의 발바닥을 지면에 정확히 맞춤 → 뜨거나 묻히지 않고 자연스럽게 접지.
   mixer.update(0);
+  if (rifle) alignRifleUp(rifle); // 대기 포즈 기준으로 소총 롤(탄창 아래) 보정
   groundPosedToFloor(root);
   let moving = false, airborne = false, attackHold = 0, skillHold = 0;
 
@@ -338,6 +359,19 @@ export interface EnemyTemplate {
   root: THREE.Group; // 유닛 키(1.0), 발 y=0, x/z 중심
   clips: { idle: THREE.AnimationClip | null; run: THREE.AnimationClip | null; attack: THREE.AnimationClip | null };
   anims: THREE.AnimationClip[]; // model.glb 내장 전체 클립(루트모션 제거) — 보스 스킬 등 이름으로 선택
+  /** 보스 프로필(bossAnim BOSS_PROFILES)로 잘라 만든 상태별 클립 */
+  boss?: { walk: THREE.AnimationClip | null; run: THREE.AnimationClip | null; attack: THREE.AnimationClip | null; slam: THREE.AnimationClip | null; slamHit: number; skills: (THREE.AnimationClip | null)[]; walkSpeed: number; runSpeed: number };
+}
+
+// 보스용 루트 모션 처리 — 엉덩이의 수평(x/z) 이동만 첫 키로 고정하고 세로(y)는 유지.
+// (웅크리기·점프·무릎 꿇기 높이가 살아 있어야 슬램/도약 스킬이 땅에 붙어 보인다)
+function flattenRootMotion(clip: THREE.AnimationClip): THREE.AnimationClip {
+  for (const t of clip.tracks) {
+    if (!(/\.position$/.test(t.name) && /hips/i.test(t.name))) continue;
+    const v = t.values; const x0 = v[0], z0 = v[2];
+    for (let i = 0; i < v.length; i += 3) { v[i] = x0; v[i + 2] = z0; }
+  }
+  return clip;
 }
 
 // 환경 프롭(나무/바위/풀 등) GLB 로드 — 유닛 키(1.0)로 정규화한 템플릿 반환(복제해서 배치)
@@ -531,7 +565,15 @@ async function attachEnemyProps(root: THREE.Object3D, base: string, id: string, 
       me.castShadow = true; me.frustumCulled = false;
       if (!outline) { const mats = Array.isArray(me.material) ? me.material : [me.material]; for (const mt of mats) if (mt) (mt as THREE.Material).userData.outlineParameters = { visible: false }; }
     });
-    bone.add(prop);
+    // 피벗으로 감싸 엔진이 상황별로 무기 자세를 바꿀 수 있게 함(걷기: 세워 들기 / 전투: 원래 그립).
+    // userData.axis = 피벗 로컬에서 "손 → 무기 끝" 방향(무기의 가장 긴 축 중 손에서 먼 쪽).
+    const pivot = new THREE.Group(); pivot.name = "propPivot"; pivot.add(prop);
+    pivot.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(prop); const sz = new THREE.Vector3(); bb.getSize(sz);
+    const ax = sz.x >= sz.y && sz.x >= sz.z ? "x" : sz.y >= sz.z ? "y" : "z";
+    const far = Math.abs(bb.max[ax]) >= Math.abs(bb.min[ax]) ? 1 : -1;
+    pivot.userData.axis = [ax === "x" ? far : 0, ax === "y" ? far : 0, ax === "z" ? far : 0]; // 배열(복제 시 userData가 JSON 복사되므로)
+    bone.add(pivot);
   }
 }
 
@@ -579,8 +621,21 @@ export async function loadEnemyTemplate(id: string, outline = false): Promise<En
     }
   });
   const root = new THREE.Group(); root.add(inner);
+  // 절차적 본 애니(삼두룡/좀비왕): GLB 클립이 정지 포즈라 걷기/공격/스킬 클립을 코드로 구워 교체.
+  // 레스트 포즈 상태에서 만들어야 하므로 소품 부착/믹서 적용 전에 호출.
+  const proc = buildBossProcClips(id, root, emb);
   regripSkinnedProps(root, id);
   await attachEnemyProps(root, base, id, gltfL, outline);
+  const prof = BOSS_PROFILES[id];
+  if (prof) {
+    // 보스: 프로필대로 상태별 클립을 잘라 구성(원본은 세로 루트모션 유지)
+    for (const c of emb) flattenRootMotion(c);
+    const pool = [...(proc ? [proc.walk, proc.attack, ...(proc.slam ? [proc.slam] : []), ...proc.skills] : []), ...emb];
+    const pick = (s?: ClipSpec) => { if (!s) return null; const c = pool.find((x) => s.re.test(x.name)); return c ? cutBossClip(c, s) : null; };
+    const boss = { walk: pick(prof.walk), run: pick(prof.run), attack: pick(prof.attack), slam: pick(prof.slam), slamHit: prof.slamHit ?? 0.5, skills: prof.skills.map(pick), walkSpeed: prof.walkSpeed, runSpeed: prof.runSpeed ?? prof.walkSpeed * 3 };
+    return { root, clips: { idle: idle ?? null, run: boss.walk, attack: boss.attack }, anims: [...(proc?.skills ?? []), ...emb], boss };
+  }
   for (const c of emb) stripRootMotion(c); // 전체 내장 클립도 루트모션 제거(스킬용)
+  if (proc) return { root, clips: { idle: stripRootMotion(idle), run: proc.walk, attack: proc.attack }, anims: [...proc.skills, ...emb] };
   return { root, clips: { idle: stripRootMotion(idle), run: stripRootMotion(run), attack: stripRootMotion(attack) }, anims: emb };
 }

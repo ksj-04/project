@@ -20,8 +20,22 @@ import {
   type SaveData, type PullResult,
 } from "@/lib/game/save3d";
 import { currentUser, logout, type SessionUser } from "@/lib/game/auth3d";
+import { loadProgress, applyRunes, recordRun, type Progress } from "@/lib/game/progress3d";
+import { RuneScene, RankingScene, SurvivalScene } from "./_components/MetaScenes";
 
-type Screen = "menu" | "select" | "stages" | "gacha" | "game";
+type Screen = "menu" | "select" | "stages" | "gacha" | "game" | "runes" | "ranking" | "survival";
+
+// 메인 메뉴 버튼(public/menu-btn/v3 — 불꽃/덩굴/수정 프레임 아트, 영문+한글 라벨 포함, 배경 투명)
+const MENU_ITEMS: { key: string; label: string; glow: string }[] = [
+  { key: "start", label: "게임 시작", glow: "rgba(255,140,30,0.6)" },
+  { key: "hero", label: "캐릭터 선택", glow: "rgba(16,185,129,0.6)" },
+  { key: "stages", label: "스테이지 선택", glow: "rgba(56,130,248,0.6)" },
+  { key: "gacha", label: "뽑기", glow: "rgba(192,38,211,0.6)" },
+  { key: "runes", label: "룬 시스템", glow: "rgba(56,200,255,0.6)" },
+  { key: "survival", label: "오래 생존하기", glow: "rgba(60,220,90,0.6)" },
+  { key: "ranking", label: "랭킹", glow: "rgba(255,190,40,0.6)" },
+  { key: "exit", label: "게임 종료", glow: "rgba(244,63,94,0.6)" },
+];
 
 const GRADE: Record<Grade, { label: string; ring: string; text: string; plate: string; glow: string }> = {
   common:    { label: "일반",   ring: "ring-slate-400",  text: "text-slate-200",  plate: "linear-gradient(160deg,#cdd6e2,#49566b)", glow: "" },
@@ -44,19 +58,23 @@ export default function Home() {
   const [pullMilestones, setPullMilestones] = useState<number[]>([]);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [survivalRun, setSurvivalRun] = useState(false); // 이번 판이 오래 생존하기인지
 
   // 로그인 세션 복원
   useEffect(() => {
     const u = currentUser();
-    if (u) { setActiveUser(u.username, u.isAdmin); setUser(u); setSave(loadSave()); }
+    if (u) { setActiveUser(u.username, u.isAdmin); setUser(u); setSave(loadSave()); setProgress(loadProgress()); }
     setAuthReady(true);
   }, []);
+  const startRun = (survival: boolean) => { setSurvivalRun(survival); setRunKey((n) => n + 1); setScreen("game"); };
   useEffect(() => { if (screen === "select") setPreview(save.selected); }, [screen, save.selected]);
 
   const handleAuth = (u: SessionUser) => {
     setActiveUser(u.username, u.isAdmin);
     setUser(u);
     setSave(loadSave());
+    setProgress(loadProgress());
     setScreen("menu");
   };
   const handleLogout = () => {
@@ -73,16 +91,20 @@ export default function Home() {
 
   if (screen === "game") {
     const char = getCharacter(save.selected);
-    const opts = { ...buildEngineOptions(char, save.charLevel[char.id] ?? 1), sensitivity: save.sensitivity, startTheme: stage.theme, startChapter: stage.startChapter };
+    const base = applyRunes(buildEngineOptions(char, save.charLevel[char.id] ?? 1));
+    const opts = survivalRun
+      ? { ...base, sensitivity: save.sensitivity, survival: true } // 오래 생존하기: 랜덤 맵·챕터 1부터
+      : { ...base, sensitivity: save.sensitivity, startTheme: stage.theme, startChapter: stage.startChapter };
     return (
       <Game3D
         key={runKey}
         opts={opts}
         sensitivity={save.sensitivity}
         onSensitivity={(v) => setSave(setSensitivity(v))}
-        onStageClear={() => { clearStage(stage.id); setSave(grantPullTickets().save); }}
+        onStageClear={() => { if (!survivalRun) clearStage(stage.id); setSave(grantPullTickets().save); }}
         onMiniKill={() => setSave(grantPullTickets().save)}
-        onExit={() => { setSave(loadSave()); setScreen("menu"); }}
+        onResult={(r) => { const rw = recordRun(r, user, char.id, char.name); setProgress(loadProgress()); return rw; }}
+        onExit={() => { setSave(loadSave()); setProgress(loadProgress()); setScreen(survivalRun ? "survival" : "menu"); }}
       />
     );
   }
@@ -121,12 +143,22 @@ export default function Home() {
         <>
           <MenuScene heroImg={charEmblem(save.selected)} heroName={getCharacter(save.selected).name} stageIcon={stage.icon} stageName={stage.name} />
           <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-3">
-            <div className="pointer-events-auto grid w-full max-w-2xl grid-cols-5 gap-2 sm:gap-3">
-              <MenuButton onClick={() => { setRunKey((n) => n + 1); setScreen("game"); }} img="/menu-btn/start.png" label="게임 시작" glowColor="rgba(255,140,30,0.6)" />
-              <MenuButton onClick={() => setScreen("select")} img="/menu-btn/hero.png" label="캐릭터 선택" glowColor="rgba(16,185,129,0.6)" />
-              <MenuButton onClick={() => setScreen("stages")} img="/menu-btn/stages.png" label="스테이지 선택" glowColor="rgba(56,189,248,0.6)" />
-              <MenuButton onClick={() => setScreen("gacha")} img="/menu-btn/gacha.png" label="뽑기" glowColor="rgba(192,38,211,0.6)" />
-              <MenuButton onClick={quitGame} img="/menu-btn/exit.png" label="게임 종료" glowColor="rgba(244,63,94,0.6)" />
+            <div className="pointer-events-auto grid w-full max-w-xl grid-cols-4 gap-1.5 sm:gap-2 lg:max-w-5xl lg:grid-cols-8">
+              {MENU_ITEMS.map((m) => (
+                <MenuButton key={m.key} img={`/menu-btn/v3/${m.key}.webp`} label={m.label} glowColor={m.glow}
+                  onClick={() => {
+                    switch (m.key) {
+                      case "start": startRun(false); break;
+                      case "hero": setScreen("select"); break;
+                      case "stages": setScreen("stages"); break;
+                      case "gacha": setScreen("gacha"); break;
+                      case "runes": setProgress(loadProgress()); setSave(loadSave()); setScreen("runes"); break;
+                      case "survival": setProgress(loadProgress()); setScreen("survival"); break;
+                      case "ranking": setScreen("ranking"); break;
+                      case "exit": quitGame(); break;
+                    }
+                  }} />
+              ))}
             </div>
             <p className="text-center text-[11px] font-bold text-slate-300/80 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">WASD 이동 · Space 점프 · 마우스 시점 · ESC 메뉴</p>
             <SiteFooter variant="bar" />
@@ -153,7 +185,7 @@ export default function Home() {
           stage={stage}
           clearedStages={save.clearedStages}
           onSelect={setStage}
-          onStart={() => { setRunKey((n) => n + 1); setScreen("game"); }}
+          onStart={() => startRun(false)}
           onBack={() => setScreen("menu")}
         />
       )}
@@ -176,6 +208,22 @@ export default function Home() {
         />
       )}
 
+      {/* 룬 시스템 */}
+      {screen === "runes" && progress && (
+        <RuneScene progress={progress} save={save} onChange={(p, s) => { setProgress(p); setSave(s); }} onBack={() => setScreen("menu")} />
+      )}
+
+      {/* 랭킹 */}
+      {screen === "ranking" && (
+        <RankingScene me={user.username} onBack={() => setScreen("menu")} />
+      )}
+
+      {/* 오래 생존하기 로비 */}
+      {screen === "survival" && progress && (
+        <SurvivalScene me={user.username} progress={progress} heroId={save.selected} heroName={getCharacter(save.selected).name}
+          onStart={() => startRun(true)} onBack={() => setScreen("menu")} onProgress={setProgress} />
+      )}
+
       {/* 뽑기 연출 — 영상(10연차) + 카드 이미지에 캐릭터 공개 */}
       {pullResults && (
         <CardReveal
@@ -186,7 +234,8 @@ export default function Home() {
         />
       )}
 
-      {screen !== "menu" && screen !== "gacha" && screen !== "select" && screen !== "stages" && <SiteFooter className="mt-auto pt-10" />}
+      {/* 풀스크린 씬(메뉴·뽑기·선택·스테이지·룬·랭킹·생존)에는 푸터 없음 */}
+      {!["menu", "gacha", "select", "stages", "runes", "ranking", "survival"].includes(screen) && <SiteFooter className="mt-auto pt-10" />}
     </main>
   );
 }

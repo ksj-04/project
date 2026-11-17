@@ -1,0 +1,244 @@
+// 메타 진행: 룬 시스템 · 랭킹 · 오래 생존하기 기록 — localStorage 기반(계정별)
+import { activeUsername, isAdminActive, loadSave, writeSave, type SaveData } from "./save3d";
+import type { EngineOptions, GameResult3D } from "./engine3d";
+
+// ───────────────────────── 룬 ─────────────────────────
+export type RuneId = "might" | "life" | "swift" | "fury" | "ward" | "regen";
+export interface RuneDef {
+  id: RuneId; name: string; stat: string; glyph: string;
+  per: number;               // 레벨당 증가량
+  fmt: (v: number) => string; // 총 효과 표기
+  color: string; glow: string; desc: string;
+}
+export const RUNE_MAX = 10;
+const pct = (v: number) => `+${Math.round(v * 1000) / 10}%`;
+export const RUNES: RuneDef[] = [
+  { id: "might", name: "힘의 룬",   stat: "공격력",       glyph: "ᚦ", per: 0.04,  fmt: pct, color: "#ff5a4a", glow: "rgba(255,90,74,0.7)",  desc: "모든 공격의 피해가 증가합니다." },
+  { id: "life",  name: "생명의 룬", stat: "최대 체력",    glyph: "ᛟ", per: 0.06,  fmt: pct, color: "#3fe08a", glow: "rgba(63,224,138,0.7)", desc: "최대 체력이 증가합니다." },
+  { id: "swift", name: "신속의 룬", stat: "이동 속도",    glyph: "ᚱ", per: 0.025, fmt: pct, color: "#5ad7ff", glow: "rgba(90,215,255,0.7)", desc: "이동 속도가 빨라집니다." },
+  { id: "fury",  name: "광폭의 룬", stat: "공격 속도",    glyph: "ᛉ", per: 0.03,  fmt: pct, color: "#ffb02e", glow: "rgba(255,176,46,0.7)", desc: "공격 속도가 빨라집니다." },
+  { id: "ward",  name: "수호의 룬", stat: "받는 피해",    glyph: "ᛞ", per: 0.025, fmt: (v) => `-${Math.round(v * 1000) / 10}%`, color: "#b48cff", glow: "rgba(180,140,255,0.7)", desc: "적에게 받는 피해가 감소합니다." },
+  { id: "regen", name: "재생의 룬", stat: "초당 회복",    glyph: "ᛚ", per: 0.4,   fmt: (v) => `+${Math.round(v * 10) / 10}/s`, color: "#ff6fb0", glow: "rgba(255,111,176,0.7)", desc: "매 초 체력이 자연 회복됩니다." },
+];
+export const RUNE_BY_ID = Object.fromEntries(RUNES.map((r) => [r.id, r])) as Record<RuneId, RuneDef>;
+
+/** 현재 레벨 → 다음 레벨 강화 비용 */
+export function runeCost(lv: number): { shards: number; gold: number } {
+  return { shards: 2 + 2 * lv, gold: 50 * (lv + 1) + 20 * lv * lv };
+}
+
+// ───────────────────────── 영웅 전용 룬 ─────────────────────────
+export type HeroStat = "dmg" | "hp" | "speed" | "rate" | "ward" | "regen" | "crit" | "lifesteal" | "killHeal" | "skill" | "cdr" | "xp" | "boss";
+export const HERO_STAT: Record<HeroStat, { label: string; fmt: (v: number) => string }> = {
+  dmg: { label: "공격력", fmt: pct }, hp: { label: "최대 체력", fmt: pct }, speed: { label: "이동 속도", fmt: pct }, rate: { label: "공격 속도", fmt: pct },
+  ward: { label: "받는 피해", fmt: (v) => `-${Math.round(v * 1000) / 10}%` }, regen: { label: "초당 회복", fmt: (v) => `+${Math.round(v * 10) / 10}/s` },
+  crit: { label: "치명타 확률", fmt: pct }, lifesteal: { label: "피해 흡혈", fmt: pct }, killHeal: { label: "처치 시 회복", fmt: (v) => `+${Math.round(v * 10) / 10} HP` },
+  skill: { label: "스킬 피해", fmt: pct }, cdr: { label: "스킬 쿨타임", fmt: (v) => `-${Math.round(v * 1000) / 10}%` }, xp: { label: "경험치 획득", fmt: pct },
+  boss: { label: "보스 피해", fmt: pct },
+};
+export interface HeroRuneDef { charId: string; name: string; title: string; glyph: string; color: string; glow: string; lore: string; stats: { k: HeroStat; per: number }[]; }
+export const HERO_RUNE_MAX = 5;
+export const HERO_RUNES: HeroRuneDef[] = [
+  { charId: "knight", name: "불굴의 성벽", title: "수호기사의 맹세", glyph: "ᛉ", color: "#9fc4ff", glow: "rgba(140,190,255,0.75)", lore: "무너지지 않는 방패에 새겨진 맹세의 각인.", stats: [{ k: "ward", per: 0.04 }, { k: "hp", per: 0.05 }] },
+  { charId: "skiskel", name: "철갑탄 개조", title: "전장의 탄도학", glyph: "ᛏ", color: "#c8d27a", glow: "rgba(200,210,120,0.75)", lore: "총열을 개조해 더 빠르고 무겁게 쏟아붓는다.", stats: [{ k: "rate", per: 0.05 }, { k: "skill", per: 0.04 }] },
+  { charId: "archer", name: "매의 눈", title: "명사수의 시야", glyph: "ᚨ", color: "#9be86a", glow: "rgba(150,232,106,0.75)", lore: "바람마저 읽어내는 사냥꾼의 눈동자.", stats: [{ k: "crit", per: 0.04 }, { k: "rate", per: 0.02 }] },
+  { charId: "frost", name: "영구동토", title: "얼어붙은 시간", glyph: "ᛁ", color: "#8fe4ff", glow: "rgba(143,228,255,0.8)", lore: "결코 녹지 않는 서리가 마력의 흐름을 가속한다.", stats: [{ k: "cdr", per: 0.04 }, { k: "skill", per: 0.04 }] },
+  { charId: "pyro", name: "업화", title: "지옥불의 계약", glyph: "ᚲ", color: "#ff8a3a", glow: "rgba(255,120,40,0.8)", lore: "모든 것을 태우고서야 꺼지는 업보의 불꽃.", stats: [{ k: "skill", per: 0.08 }] },
+  { charId: "mechanic", name: "과부하 코어", title: "한계 돌파 회로", glyph: "ᛜ", color: "#55dcff", glow: "rgba(85,220,255,0.8)", lore: "안전장치를 해제한 동력로가 포탑을 폭주시킨다.", stats: [{ k: "cdr", per: 0.05 }, { k: "rate", per: 0.03 }] },
+  { charId: "chrono", name: "시간 가속", title: "흐름을 비트는 자", glyph: "ᛃ", color: "#b5a6ff", glow: "rgba(170,150,255,0.8)", lore: "남들보다 조금 더 빨리 흐르는 시간 속에서 성장한다.", stats: [{ k: "xp", per: 0.08 }, { k: "speed", per: 0.02 }] },
+  { charId: "onepunch", name: "파괴의 주먹", title: "한계를 넘은 일격", glyph: "ᚢ", color: "#ffd84a", glow: "rgba(255,216,74,0.8)", lore: "보스라 해도 예외는 없다. 단지 조금 더 단단할 뿐.", stats: [{ k: "boss", per: 0.10 }, { k: "speed", per: 0.02 }] },
+  { charId: "bloodmage", name: "혈계 각성", title: "피의 군주", glyph: "ᛒ", color: "#ff4a6a", glow: "rgba(255,60,90,0.8)", lore: "흘린 피는 모두 군주의 것이 된다.", stats: [{ k: "lifesteal", per: 0.01 }, { k: "killHeal", per: 0.3 }] },
+  { charId: "rift", name: "차원 공명", title: "멸망의 서약", glyph: "ᛞ", color: "#c48bff", glow: "rgba(190,120,255,0.85)", lore: "찢어진 차원의 틈에서 멸망의 공명이 울린다.", stats: [{ k: "skill", per: 0.05 }, { k: "cdr", per: 0.03 }] },
+];
+export const HERO_RUNE_BY_CHAR = Object.fromEntries(HERO_RUNES.map((r) => [r.charId, r])) as Record<string, HeroRuneDef>;
+export function heroRuneCost(lv: number): { shards: number; gold: number } { return { shards: 5 + 5 * lv, gold: 200 * (lv + 1) }; }
+
+// ───────────────────────── 오래 생존하기 티어 ─────────────────────────
+export interface SurvTier { id: string; name: string; min: number; color: string; glow: string; reward: number; }
+export const SURV_TIERS: SurvTier[] = [
+  { id: "bronze", name: "브론즈", min: 0, color: "#d08a52", glow: "rgba(208,138,82,0.7)", reward: 0 },
+  { id: "silver", name: "실버", min: 180, color: "#d6e0ec", glow: "rgba(214,224,236,0.7)", reward: 10 },
+  { id: "gold", name: "골드", min: 360, color: "#ffd45a", glow: "rgba(255,212,90,0.75)", reward: 20 },
+  { id: "platinum", name: "플래티넘", min: 600, color: "#5ef0d2", glow: "rgba(94,240,210,0.75)", reward: 35 },
+  { id: "diamond", name: "다이아몬드", min: 900, color: "#7ab8ff", glow: "rgba(122,184,255,0.8)", reward: 50 },
+  { id: "master", name: "마스터", min: 1200, color: "#d27bff", glow: "rgba(210,123,255,0.85)", reward: 80 },
+];
+export function tierOf(sec: number): number { let i = 0; SURV_TIERS.forEach((t, k) => { if (sec >= t.min) i = k; }); return i; }
+
+export interface Progress {
+  shards: number;                       // 룬 조각
+  runes: Record<RuneId, number>;        // 룬 레벨
+  heroRunes: Record<string, number>;    // 영웅 전용 룬 레벨
+  bestSurvival: number;                 // 오래 생존하기 최고 기록(초)
+  bestSurvivalWave: number;
+  survivalRuns: number;
+  tierClaimed: string[];                // 보상 수령한 생존 티어
+}
+const P_KEY = "survival3d_progress_v1";
+const pKey = () => { const u = activeUsername(); return u ? `${P_KEY}:${u}` : P_KEY; };
+function emptyRunes(): Record<RuneId, number> { return { might: 0, life: 0, swift: 0, fury: 0, ward: 0, regen: 0 }; }
+function defaults(): Progress { return { shards: 0, runes: emptyRunes(), heroRunes: {}, bestSurvival: 0, bestSurvivalWave: 0, survivalRuns: 0, tierClaimed: [] }; }
+
+export function loadProgress(): Progress {
+  const d = defaults();
+  if (typeof window === "undefined") return d;
+  try {
+    const raw = window.localStorage.getItem(pKey());
+    if (raw) {
+      const o = JSON.parse(raw) as Partial<Progress>;
+      const runes = emptyRunes();
+      for (const r of RUNES) { const v = Number(o.runes?.[r.id]); runes[r.id] = Number.isFinite(v) ? Math.max(0, Math.min(RUNE_MAX, Math.floor(v))) : 0; }
+      Object.assign(d, {
+        shards: typeof o.shards === "number" ? Math.max(0, o.shards) : 0, runes,
+        bestSurvival: typeof o.bestSurvival === "number" ? o.bestSurvival : 0,
+        bestSurvivalWave: typeof o.bestSurvivalWave === "number" ? o.bestSurvivalWave : 0,
+        survivalRuns: typeof o.survivalRuns === "number" ? o.survivalRuns : 0,
+        heroRunes: Object.fromEntries(HERO_RUNES.map((h) => { const v = Number(o.heroRunes?.[h.charId]); return [h.charId, Number.isFinite(v) ? Math.max(0, Math.min(HERO_RUNE_MAX, Math.floor(v))) : 0]; })),
+        tierClaimed: Array.isArray(o.tierClaimed) ? o.tierClaimed.filter((x) => typeof x === "string") : [],
+      });
+    }
+  } catch { /* ignore */ }
+  if (isAdminActive()) d.shards = Math.max(d.shards, 99_999);
+  return d;
+}
+function writeProgress(p: Progress) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(pKey(), JSON.stringify(p)); } catch { /* ignore */ }
+}
+
+export type RuneUpgrade = { ok: true; progress: Progress; save: SaveData } | { ok: false; reason: string };
+export function upgradeRune(id: RuneId): RuneUpgrade {
+  const p = loadProgress(), s = loadSave();
+  const lv = p.runes[id];
+  if (lv >= RUNE_MAX) return { ok: false, reason: "이미 최대 레벨입니다." };
+  const c = runeCost(lv);
+  if (p.shards < c.shards) return { ok: false, reason: "룬 조각이 부족합니다." };
+  if (s.gold < c.gold) return { ok: false, reason: "골드가 부족합니다." };
+  p.shards -= c.shards; p.runes[id] = lv + 1; writeProgress(p);
+  if (!isAdminActive()) { s.gold -= c.gold; writeSave(s); }
+  return { ok: true, progress: p, save: s };
+}
+
+/** 영웅 전용 룬 강화 — 보유한 영웅만 가능 */
+export function upgradeHeroRune(charId: string): RuneUpgrade {
+  const p = loadProgress(), s = loadSave();
+  if (!HERO_RUNE_BY_CHAR[charId]) return { ok: false, reason: "전용 룬이 없는 영웅입니다." };
+  if (!s.owned.includes(charId)) return { ok: false, reason: "보유한 영웅만 각인할 수 있습니다." };
+  const lv = p.heroRunes[charId] ?? 0;
+  if (lv >= HERO_RUNE_MAX) return { ok: false, reason: "이미 최대 레벨입니다." };
+  const c = heroRuneCost(lv);
+  if (p.shards < c.shards) return { ok: false, reason: "룬 조각이 부족합니다." };
+  if (s.gold < c.gold) return { ok: false, reason: "골드가 부족합니다." };
+  p.shards -= c.shards; p.heroRunes[charId] = lv + 1; writeProgress(p);
+  if (!isAdminActive()) { s.gold -= c.gold; writeSave(s); }
+  return { ok: true, progress: p, save: s };
+}
+
+/** 생존 티어 보상 수령 */
+export function claimTier(id: string): Progress | null {
+  const p = loadProgress(); const t = SURV_TIERS.find((x) => x.id === id);
+  if (!t || t.reward <= 0 || p.tierClaimed.includes(id) || p.bestSurvival < t.min) return null;
+  p.tierClaimed.push(id); p.shards += t.reward; writeProgress(p); return p;
+}
+
+/** 룬 총 효과(실수) */
+export function runeTotal(p: Progress, id: RuneId): number { return p.runes[id] * RUNE_BY_ID[id].per; }
+export function heroStatTotal(p: Progress, charId: string): Partial<Record<HeroStat, number>> {
+  const def = HERO_RUNE_BY_CHAR[charId], lv = p.heroRunes[charId] ?? 0, out: Partial<Record<HeroStat, number>> = {};
+  if (def) for (const s of def.stats) out[s.k] = s.per * lv;
+  return out;
+}
+/** 룬 전투력(표시용) */
+export function runePower(p: Progress, charId?: string): number {
+  const base = RUNES.reduce((a, r) => a + p.runes[r.id] * 120, 0);
+  const hero = charId ? (p.heroRunes[charId] ?? 0) * 450 : Object.values(p.heroRunes).reduce((a, v) => a + v * 450, 0);
+  return base + hero;
+}
+
+/** 엔진 옵션에 룬 효과 적용(공용 룬 + 해당 영웅의 전용 룬) */
+export function applyRunes(o: EngineOptions, p: Progress = loadProgress()): EngineOptions {
+  const h = o.charId ? heroStatTotal(p, o.charId) : {};
+  const g = (k: HeroStat) => h[k] ?? 0;
+  return {
+    ...o,
+    damageMult: (o.damageMult ?? 1) * (1 + runeTotal(p, "might") + g("dmg")),
+    maxHp: o.maxHp != null ? Math.round(o.maxHp * (1 + runeTotal(p, "life") + g("hp"))) : o.maxHp,
+    moveSpeed: o.moveSpeed != null ? o.moveSpeed * (1 + runeTotal(p, "swift") + g("speed")) : o.moveSpeed,
+    fireRateMult: (o.fireRateMult ?? 1) * (1 + runeTotal(p, "fury") + g("rate")),
+    damageTakenMult: Math.max(0.3, 1 - runeTotal(p, "ward") - g("ward")),
+    regenPerSec: runeTotal(p, "regen") + g("regen"),
+    critChance: g("crit"), lifesteal: g("lifesteal"), killHeal: g("killHeal"),
+    skillDmgMult: 1 + g("skill"), cooldownMult: Math.max(0.5, 1 - g("cdr")), xpMult: 1 + g("xp"), bossDmgMult: 1 + g("boss"),
+  };
+}
+
+/** 한 판 결과로 얻는 룬 조각 */
+export function shardsForRun(r: GameResult3D): number {
+  return 1 + Math.floor(r.time / 45) + Math.floor(r.kills / 120) + (r.survival ? Math.floor(r.time / 60) + (r.chapter - 1) * 2 : 0);
+}
+
+// ───────────────────────── 랭킹 ─────────────────────────
+export interface RankRecord {
+  username: string; displayName: string; charId: string; charName: string;
+  mode: "stage" | "survival"; score: number; time: number; kills: number; level: number; chapter: number; at: number;
+}
+const R_KEY = "survival3d_ranking_v1";
+const R_CAP = 400;
+
+/** 점수 = 처치×10 + 챕터(웨이브)×1000 + 레벨×50 + 생존 초 */
+export function runScore(r: GameResult3D): number { return r.kills * 10 + r.chapter * 1000 + r.level * 50 + r.time; }
+
+export function loadRanking(): RankRecord[] {
+  if (typeof window === "undefined") return [];
+  try { const a = JSON.parse(window.localStorage.getItem(R_KEY) ?? "[]"); return Array.isArray(a) ? (a as RankRecord[]) : []; } catch { return []; }
+}
+
+export type Board = "score" | "survival" | "kills";
+export const BOARDS: { id: Board; label: string; unit: string }[] = [
+  { id: "score", label: "최고 점수", unit: "점" },
+  { id: "survival", label: "오래 생존", unit: "" },
+  { id: "kills", label: "최다 처치", unit: "킬" },
+];
+const boardVal = (b: Board, r: RankRecord) => b === "score" ? r.score : b === "survival" ? r.time : r.kills;
+
+/** 보드별 유저 최고 기록 1건씩, 내림차순 */
+export function leaderboard(b: Board, all = loadRanking()): RankRecord[] {
+  const best = new Map<string, RankRecord>();
+  for (const r of all) {
+    if (b === "survival" && r.mode !== "survival") continue;
+    const cur = best.get(r.username);
+    if (!cur || boardVal(b, r) > boardVal(b, cur) || (boardVal(b, r) === boardVal(b, cur) && r.at < cur.at)) best.set(r.username, r);
+  }
+  return [...best.values()].sort((a, c) => boardVal(b, c) - boardVal(b, a) || a.at - c.at);
+}
+export function boardValue(b: Board, r: RankRecord): number { return boardVal(b, r); }
+
+export interface RunReward { shards: number; score: number; newBestSurvival: boolean; bestSurvival: number; rank: number | null; }
+
+/** 게임 종료 시 1회 호출 — 랭킹 기록 + 룬 조각 지급 + 생존 최고 기록 갱신 */
+export function recordRun(r: GameResult3D, who: { username: string; displayName: string }, charId: string, charName: string): RunReward {
+  const score = runScore(r);
+  const rec: RankRecord = { username: who.username, displayName: who.displayName, charId, charName, mode: r.survival ? "survival" : "stage", score, time: r.time, kills: r.kills, level: r.level, chapter: r.chapter, at: Date.now() };
+  const all = loadRanking(); all.push(rec);
+  // 용량 관리: 보드별 상위 기록은 유지하고 오래된 기록부터 정리
+  if (all.length > R_CAP) {
+    const keep = new Set<RankRecord>();
+    for (const b of BOARDS) for (const x of leaderboard(b.id, all)) keep.add(x);
+    const rest = all.filter((x) => !keep.has(x)).sort((a, c) => c.at - a.at).slice(0, Math.max(0, R_CAP - keep.size));
+    all.splice(0, all.length, ...keep, ...rest);
+  }
+  try { window.localStorage.setItem(R_KEY, JSON.stringify(all)); } catch { /* ignore */ }
+
+  const p = loadProgress();
+  const shards = shardsForRun(r); p.shards += shards;
+  let newBestSurvival = false;
+  if (r.survival) {
+    p.survivalRuns++;
+    if (r.time > p.bestSurvival) { p.bestSurvival = r.time; newBestSurvival = true; }
+    p.bestSurvivalWave = Math.max(p.bestSurvivalWave, r.chapter);
+  }
+  writeProgress(p);
+  const board: Board = r.survival ? "survival" : "score";
+  const idx = leaderboard(board, all).findIndex((x) => x.username === who.username);
+  return { shards, score, newBestSurvival, bestSurvival: p.bestSurvival, rank: idx >= 0 ? idx + 1 : null };
+}

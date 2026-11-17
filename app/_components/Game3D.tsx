@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Engine3D, type EngineOptions, type GameResult3D, type Hud3D, type ShopItem, type Upgrade3D } from "@/lib/game/engine3d";
 import { addGold, isAdminActive } from "@/lib/game/save3d";
+import type { RunReward } from "@/lib/game/progress3d";
 import { UpgradeCard, RerollButton } from "./UpgradeCards";
 
 type Phase = "playing" | "levelup" | "paused" | "over";
@@ -15,7 +16,7 @@ function fmtTime(s: number) {
 
 const REROLL_MAX = 3; // 강화 선택 새로고침: 한 게임당 총 횟수(엔진 REROLLS_PER_GAME 과 동일)
 
-export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStageClear, onMiniKill }: { opts?: EngineOptions; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStageClear?: () => void; onMiniKill?: () => void }) {
+export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStageClear, onMiniKill, onResult }: { opts?: EngineOptions; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => RunReward | null }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine3D | null>(null);
   const miniRef = useRef<HTMLCanvasElement>(null);
@@ -30,6 +31,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
   const [rollSeq, setRollSeq] = useState(0); // 선택지가 새로 뽑힐 때마다 증가 → 카드 등장 애니메이션 재생
   const rollShownAt = useRef(0);             // 선택지 표시 시각(단축키 오입력 방지)
   const [result, setResult] = useState<GameResult3D | null>(null);
+  const [reward, setReward] = useState<RunReward | null>(null);
   const [shopOpen, setShopOpen] = useState(false);
   const [shopItems, setShopItems] = useState<ShopItem[]>([]);
   const [touch, setTouch] = useState(false);
@@ -52,11 +54,11 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
   useEffect(() => {
     if (hud && hud.chapter !== prevChapter.current) {
       prevChapter.current = hud.chapter;
-      setToast(`CHAPTER ${hud.chapter} · ${hud.mapName}`);
+      setToast(hud.survival ? `WAVE ${hud.chapter} · 적이 더 강해집니다` : `CHAPTER ${hud.chapter} · ${hud.mapName}`);
       const id = setTimeout(() => setToast(""), 2200);
       return () => clearTimeout(id);
     }
-  }, [hud?.chapter, hud?.mapName]);
+  }, [hud?.chapter, hud?.mapName, hud?.survival]);
 
   useEffect(() => {
     if (!notice) return;
@@ -81,7 +83,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    setHud(null); setPhase("playing"); setResult(null); setShopOpen(false); awarded.current = false; stageClearedRef.current = false;
+    setHud(null); setPhase("playing"); setResult(null); setReward(null); setShopOpen(false); awarded.current = false; stageClearedRef.current = false;
 
     const engine = new Engine3D(host, {
       onHud: (h) => setHud(h),
@@ -104,13 +106,14 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
     awarded.current = true;
     addGold(result.gold);
     onEarnedSilver?.(result.gold);
+    setReward(onResult?.(result) ?? null); // 랭킹 기록 + 룬 조각 지급
     setCountSilver(0);
     const target = result.gold, dur = 900, t0 = performance.now();
     let raf = 0;
     const step = (t: number) => { const k = Math.min(1, (t - t0) / dur); setCountSilver(Math.floor(target * k)); if (k < 1) raf = requestAnimationFrame(step); };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [phase, result, onEarnedSilver]);
+  }, [phase, result, onEarnedSilver, onResult]);
 
   // 미니맵 그리기
   useEffect(() => {
@@ -216,7 +219,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
         {hud && (
           <>
             {/* 스테이지 & 채널 — STAGE 헤더 에셋(덩굴 프레임 + 파란 오브) */}
-            <StageHeader chapter={hud.chapter} mapName={hud.mapName} />
+            <StageHeader chapter={hud.chapter} mapName={hud.mapName} survival={hud.survival} />
 
             {/* 전황: 처치 · 상자(골드) · 열쇠 · 시간 — 2x2 석판 에셋 */}
             <div className="grid w-full grid-cols-2 gap-1">
@@ -489,7 +492,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
       )}
 
       {/* 게임 오버 */}
-      {phase === "over" && result && <GameOverPanel result={result} gold={countSilver} onRestart={restart} onExit={() => onExit?.()} />}
+      {phase === "over" && result && <GameOverPanel result={result} gold={countSilver} reward={reward} onRestart={restart} onExit={() => onExit?.()} />}
     </div>
   );
 }
@@ -512,16 +515,16 @@ function StatBar({ pct, grad, h = "h-4", children }: { pct: number; grad: string
 // 아트가 프레임을 그려주므로, 빈 패널 영역에 숫자·텍스트만 % 좌표로 얹는다.
 
 // STAGE 헤더: 덩굴+금속 프레임(좌측 패널에 STAGE/챕터·맵이름) + 우측 파란 오브(CH/채널).
-function StageHeader({ chapter, mapName, channel = "01" }: { chapter: number; mapName: string; channel?: string }) {
+function StageHeader({ chapter, mapName, channel = "01", survival = false }: { chapter: number; mapName: string; channel?: string; survival?: boolean }) {
   return (
     <div className="relative w-full [container-type:inline-size]">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/ui/panel-stage.webp" alt="" draggable={false} className="block w-full select-none" />
       <span className="absolute font-black uppercase leading-none tracking-[0.18em] text-amber-200/80"
-        style={{ left: "10.5%", top: "27%", fontSize: "4.3cqw", textShadow: "0 1px 2px #000" }}>STAGE</span>
+        style={{ left: "10.5%", top: "27%", fontSize: "4.3cqw", textShadow: "0 1px 2px #000" }}>{survival ? "SURVIVAL" : "STAGE"}</span>
       <span className="absolute truncate font-black leading-none text-amber-100"
         style={{ left: "10.5%", right: "27%", top: "44%", fontSize: "10cqw", textShadow: "0 2px 3px #000, 0 0 8px rgba(255,200,90,0.35)" }}>
-        {chapter}. {mapName}
+        {survival ? `WAVE ${chapter}` : `${chapter}. ${mapName}`}
       </span>
       {/* 오브 중앙(이미지 기준 ~86.5%, 50%) */}
       <span className="absolute -translate-x-1/2 font-bold uppercase leading-none tracking-wider text-sky-100/80"
@@ -756,7 +759,7 @@ const EMBERS = [
 ] as const; // [left%, size px, 주기 s, 지연 s, 가로 흐름 px]
 
 // 게임 오버 — 불씨 배경 + 날개 달린 해골 문장(회전 광선) + 금장 패널(타이틀/전적/획득 골드/버튼).
-function GameOverPanel({ result, gold, onRestart, onExit }: { result: GameResult3D; gold: number; onRestart: () => void; onExit: () => void }) {
+function GameOverPanel({ result, gold, reward, onRestart, onExit }: { result: GameResult3D; gold: number; reward: RunReward | null; onRestart: () => void; onExit: () => void }) {
   return (
     <div className="absolute inset-0 z-20 flex items-center justify-center overflow-hidden p-4 backdrop-blur-md"
       style={{ background: "radial-gradient(70% 60% at 50% 38%, rgba(110,12,20,0.62), rgba(8,2,4,0.93) 78%)" }}>
@@ -789,10 +792,12 @@ function GameOverPanel({ result, gold, onRestart, onExit }: { result: GameResult
             <span aria-hidden className="absolute inset-0" style={{ color: "#f4d58a", WebkitTextStroke: "4px #c9963a" }}>게임 오버</span>
             <span className="relative bg-clip-text text-transparent" style={{ backgroundImage: "linear-gradient(180deg,#fff1ec 8%,#ff8a80 36%,#e0202f 62%,#7a0b1a 100%)" }}>게임 오버</span>
           </h2>
-          <div className="relative mt-1 text-[13px] font-bold tracking-[0.2em] text-slate-300/75">영웅이 쓰러졌습니다</div>
+          <div className="relative mt-1 text-[13px] font-bold tracking-[0.2em] text-slate-300/75">
+            {result.survival ? <>생존 기록 <b className="text-amber-200">{fmtTime(result.time)}</b>{reward?.newBestSurvival && <span className="ml-2 rounded bg-amber-400/90 px-1.5 py-0.5 text-[11px] tracking-normal text-stone-900">신기록!</span>}</> : "영웅이 쓰러졌습니다"}
+          </div>
           <OrnateDivider className="relative my-5" />
           <div className="relative grid w-full grid-cols-4 gap-2 text-center">
-            <Stat icon="chapter" label="챕터" value={String(result.chapter)} delay={0.1} />
+            <Stat icon="chapter" label={result.survival ? "웨이브" : "챕터"} value={String(result.chapter)} delay={0.1} />
             <Stat icon="level" label="레벨" value={String(result.level)} delay={0.18} />
             <Stat icon="kills" label="처치" value={result.kills.toLocaleString()} delay={0.26} />
             <Stat icon="time" label="생존" value={fmtTime(result.time)} delay={0.34} />
@@ -809,6 +814,20 @@ function GameOverPanel({ result, gold, onRestart, onExit }: { result: GameResult
               </div>
             </div>
           </div>
+          {reward && (
+            <div className="animate-float relative mt-3 grid w-full grid-cols-3 gap-2 text-center" style={{ animationDelay: "0.5s" }}>
+              {[
+                { k: "룬 조각", v: `+${reward.shards}`, c: "#e6c2ff", g: "rgba(190,120,255,0.55)" },
+                { k: "점수", v: reward.score.toLocaleString(), c: "#ffe7a8", g: "rgba(255,200,90,0.45)" },
+                { k: result.survival ? "생존 랭킹" : "점수 랭킹", v: reward.rank ? `#${reward.rank}` : "-", c: "#a8e4ff", g: "rgba(90,200,255,0.5)" },
+              ].map((x) => (
+                <div key={x.k} className="rounded-xl border border-amber-200/25 px-2 py-2" style={{ background: "linear-gradient(180deg,rgba(40,30,60,0.85),rgba(12,10,20,0.9))", boxShadow: `inset 0 1px 0 rgba(255,255,255,0.08), 0 0 14px ${x.g}` }}>
+                  <div className="text-[10px] font-black tracking-[0.2em] text-slate-300/70">{x.k}</div>
+                  <div className="mt-0.5 text-lg font-black tabular-nums" style={{ color: x.c, textShadow: `0 0 10px ${x.g}` }}>{x.v}</div>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="animate-float relative mt-6 flex w-full justify-center gap-3" style={{ animationDelay: "0.55s" }}>
             <button onClick={onRestart} className="relative flex flex-1 items-center justify-center gap-2 overflow-hidden rounded-xl px-6 py-3.5 text-lg font-black tracking-wide transition-all hover:-translate-y-[1px] hover:brightness-110 active:translate-y-[1px] active:scale-[0.98]"
               style={{ color: "#3a2204", background: "linear-gradient(180deg,#fff0b8 0%,#f7c545 38%,#e09a1c 72%,#a8650c 100%)", border: "1px solid #6e480c", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.75), inset 0 -3px 0 rgba(120,66,6,0.55), 0 6px 16px rgba(0,0,0,0.55), 0 0 20px rgba(247,197,69,0.4)", textShadow: "0 1px 0 rgba(255,244,200,0.7)" }}>
