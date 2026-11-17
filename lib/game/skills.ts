@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { Vfx, TEX_FLARE, TEX_GLOW, TEX_RING, TEX_SMOKE } from "./vfx";
 import { palOf, TRAIT_BY_ID, type FxPalette } from "./traits";
+import { makeDrone, droneTip, type DroneParts } from "./droneModel";
 
 // ---------------------------------------------------------------------------
 // 캐릭터 전용 스킬 런타임
@@ -33,12 +34,12 @@ export interface SkillHost {
   anim(kind: "attack" | "skill"): void;
 }
 
-type ShotKind = "orb" | "lance" | "wave" | "rocket" | "bat" | "phoenix" | "arrow" | "gale";
+type ShotKind = "orb" | "lance" | "wave" | "rocket" | "bat" | "phoenix" | "arrow" | "gale" | "drone";
 interface Shot {
   kind: ShotKind; x: number; z: number; h: number; vx: number; vz: number; speed: number; life: number; age: number;
   r: number; dmg: number; pierce: number; knock: number; home: number; hit: Set<number>;
   color: number; hot: number; size: number;
-  obj?: THREE.Object3D; fx?: ReturnType<Vfx["add"]>;
+  obj?: THREE.Object3D; fx?: ReturnType<Vfx["add"]>; dr?: DroneParts;
   onHit?: (e: SkEnemy, s: Shot) => void; onEnd?: (s: Shot) => void; acc: number;
 }
 interface Zone { x: number; z: number; r: number; life: number; max: number; every: number; t: number; tick?: (zn: Zone) => void; upd?: (zn: Zone, dt: number) => void; end?: (zn: Zone) => void; data?: Record<string, number>; }
@@ -57,7 +58,8 @@ export class SkillRuntime {
   private tasks: { t: number; fn: () => void }[] = [];
   private shots: Shot[] = []; private zones: Zone[] = []; private falls: Fall[] = [];
   private mines: { x: number; z: number; y: number; arm: number; blink: number; fx: ReturnType<Vfx["add"]> }[] = [];
-  private drones: { grp: THREE.Group; fx: ReturnType<Vfx["add"]>; cd: number }[] = [];
+  private drones: { d: DroneParts; fx: ReturnType<Vfx["add"]>; cd: number; yaw: number; recoil: number; heat: number }[] = [];
+  private tmpV = new THREE.Vector3();
   private hands: { pivot: THREE.Group; fx: ReturnType<Vfx["add"]>; len: number; ang: number; spd: number }[] = [];
   private touch = new Map<number, number>();
   private inEcho = false; private chain = 0; private burnT = 0; private dronePhase = 0;
@@ -178,6 +180,9 @@ export class SkillRuntime {
     } else if (kind === "wave") {
       s.fx = v.slash(x, this.gy(x, z) + s.h, z, Math.atan2(dx, dz), { radius: s.r * 1.15, arc: 1.9, width: 0.5, color: s.color, hot: s.hot, life: s.life + 0.1, still: true, sparks: 6, grow: 0.5, int: 1.7, body: 0.3 });
       s.obj = s.fx.obj;
+    } else if (kind === "drone") { // 기계공학자 기본 공격: 소형 돌격 드론
+      const dr = makeDrone(s.color, 0.62, true); dr.grp.position.set(x, this.gy(x, z) + s.h, z); dr.grp.rotation.y = Math.atan2(dx, dz);
+      s.dr = dr; s.obj = dr.grp; s.fx = v.add(dr.grp, 99);
     }
     this.shots.push(s); return s;
   }
@@ -259,6 +264,22 @@ export class SkillRuntime {
         v.glow(s.x, y, s.z, s.size * 3.2, s.color, 1.6); v.glow(s.x, y, s.z, s.size * 1.4, s.hot, 2.6);
         v.streak(s.x, y, s.z, dx, 0, dz, 1.7, s.size * 0.8, s.color, 0.2, s.hot);
         break;
+      case "drone": {
+        const dr = s.dr; if (!dr) break;
+        const g = dr.grp, yaw = g.rotation.y, prev = (g.userData.py as number | undefined) ?? yaw;
+        let dy = yaw - prev; if (dy > Math.PI) dy -= TAU; else if (dy < -Math.PI) dy += TAU;
+        g.userData.py = yaw;
+        const bank = Math.max(-0.7, Math.min(0.7, -dy / Math.max(dt, 1e-3) * 0.09));
+        g.rotation.z += (bank - g.rotation.z) * Math.min(1, dt * 10); g.rotation.x = 0.32; // 전진 기울기 + 선회 뱅킹
+        const sp = Math.min(1, s.age * 5); g.scale.setScalar(sp); // 발진 시 전개
+        dr.body.position.y = Math.sin(s.age * 18 + s.x) * 0.04;
+        for (const r of dr.rotors) r.rotation.y += dt * 46;
+        // 추진 화염 + 비행운
+        const bx = s.x - dx * 0.42, bz = s.z - dz * 0.42;
+        v.glow(bx, y - 0.05, bz, 0.9, s.color, 2.2); v.glow(s.x + dx * 0.4, y - 0.04, s.z + dz * 0.4, 0.35, 0xffffff, 2.6);
+        v.streak(bx, y - 0.05, bz, -dx, 0, -dz, 1.6, 0.16, s.color, 0.14, s.hot);
+        if (s.acc > 0.03) { s.acc = 0; v.emit(bx, y - 0.05, bz, -dx * 2 + rnd(-0.5, 0.5), rnd(-0.4, 0.4), -dz * 2 + rnd(-0.5, 0.5), { tex: TEX_GLOW, life: 0.3, size: 0.18, size1: 0.02, color: 0xffffff, color1: s.color, hdr: 2.4 }); }
+        break; }
       case "arrow":
         v.streak(s.x, y, s.z, dx, 0, dz, 2.4, 0.14, s.color, 0.16, s.hot); v.glow(s.x, y, s.z, 0.7, s.hot, 2);
         break;
@@ -874,10 +895,8 @@ export class SkillRuntime {
     const base = this.L("me_drone");
     const cnt = (base ? 1 + Math.floor(base / 2) : 0) + (this.L("me_l_legion") ? 8 : 0); // 드론 군단: +8기
     for (let i = 0; i < cnt; i++) {
-      const grp = new THREE.Group();
-      const a = v.fresMesh(v.geo.crystal, 0x3a4a5e, this.P.c, 0.95, 1.4); a.mesh.scale.set(0.42, 0.24, 0.42); grp.add(a.mesh);
-      const b = v.fresMesh(v.geo.sphere, this.P.c, 0xffffff, 0.6, 2.6); b.mesh.scale.setScalar(0.15); b.mesh.position.y = -0.16; grp.add(b.mesh);
-      this.drones.push({ grp, fx: v.add(grp, 1e9, undefined, [a.entry, b.entry]), cd: rnd(0, 0.8) });
+      const d = makeDrone(this.P.c, base && i < cnt - (this.L("me_l_legion") ? 8 : 0) ? 1.05 : 0.85);
+      this.drones.push({ d, fx: v.add(d.grp, 1e9), cd: rnd(0, 0.8), yaw: rnd(0, TAU), recoil: 0, heat: 0 });
     }
   }
   private upMechanic(dt: number, px: number, py: number, pz: number, gy: number) {
@@ -888,10 +907,15 @@ export class SkillRuntime {
         const cnt = 2 + (M >= 2 ? 1 : 0) + (M >= 4 ? 1 : 0);
         for (let i = 0; i < cnt; i++) {
           const a = rnd(0, TAU);
-          this.shoot("orb", px, pz, Math.cos(a), Math.sin(a), { speed: 23, life: 2.2, r: 0.55, dmg: this.dm(16 * (1 + 0.15 * M)), pierce: 1, home: 5.5, size: 0.3, h: 1.6,
-            onHit: M >= 3 ? (_e, s) => { v.explosion(s.x, this.gy(s.x, s.z) + 0.6, s.z, 1.8, P.c, P.hot, { deep: P.deep, smoke: false, decal: false }); this.area(s.x, s.z, 2, s.dmg * 0.4, 4, undefined, true); } : undefined });
+          this.shoot("drone", px + Math.cos(a) * 0.8, pz + Math.sin(a) * 0.8, Math.cos(a), Math.sin(a), { speed: 23, life: 2.2, r: 0.6, dmg: this.dm(16 * (1 + 0.15 * M)), pierce: 1, home: 5.5, size: 0.3, h: 1.6,
+            onHit: M >= 3 ? (_e, s) => { v.explosion(s.x, this.gy(s.x, s.z) + 0.6, s.z, 1.8, P.c, P.hot, { deep: P.deep, smoke: false, decal: false }); this.area(s.x, s.z, 2, s.dmg * 0.4, 4, undefined, true); } : undefined,
+            onEnd: (s) => { // 자폭 섬광 + 파편
+              const y = this.gy(s.x, s.z) + s.h; v.hit(s.x, y, s.z, P.c, 0.9, P.hot);
+              for (let k = 0; k < 6; k++) v.emit(s.x, y, s.z, rnd(-5, 5), rnd(1, 5), rnd(-5, 5), { tex: TEX_GLOW, life: 0.35, size: 0.12, size1: 0.02, color: 0xffffff, color1: P.c, hdr: 2.6, grav: 10, stretch: 0.25 });
+              if (Math.random() < 0.5) v.smoke(s.x, y, s.z, 1, 0.5, 0x3a4250, 0.5, 0.3);
+            } });
         }
-        v.muzzle(px, py + 1.8, pz, 0, 0, P.c, 1.1);
+        v.muzzle(px, py + 1.8, pz, 0, 0, P.c, 1.1); v.circle(px, gy, pz, 1.6, P.c, { hot: P.hot, life: 0.3, spin: 6, int: 1.2 });
       }
     }
     let n = this.L("me_tesla");
@@ -913,17 +937,36 @@ export class SkillRuntime {
       this.dronePhase += dt * (LGN ? 2.2 : 1.5);
       const many = this.drones.length > 4, dDmg = this.dm(10 + 4 * n + (LGN ? 40 * this.ls(LGN) : 0)), dCd = LGN ? 0.28 : 0.8;
       this.drones.forEach((d, i) => {
+        const dp = d.d, g = dp.grp, dir = many && i % 2 ? -1 : 1;
         const orb = many && i % 2 ? 5.4 : 3.3;
-        const a = (many && i % 2 ? -1 : 1) * this.dronePhase + (i / this.drones.length) * TAU; const x = px + Math.cos(a) * orb, z = pz + Math.sin(a) * orb, y = py + 3.1 + Math.sin(this.dronePhase * 2 + i) * 0.2;
-        d.grp.position.set(x, y, z); d.grp.rotation.y += dt * 4; v.glow(x, y - 0.2, z, 0.9, P.c, 1.6);
+        const a = dir * this.dronePhase + (i / this.drones.length) * TAU; const x = px + Math.cos(a) * orb, z = pz + Math.sin(a) * orb, y = py + 3.1 + Math.sin(this.dronePhase * 2 + i) * 0.2;
+        g.position.set(x, y, z);
+        // 조준: 사거리 내 적을 바라보고, 없으면 선회 방향(접선)을 바라본다
+        const tgt = this.nearest(x, z, 17);
+        const want = tgt ? Math.atan2(tgt.obj.position.x - x, tgt.obj.position.z - z) : Math.atan2(-Math.sin(a) * dir, Math.cos(a) * dir);
+        let dy = want - d.yaw; dy = ((dy + Math.PI) % TAU + TAU) % TAU - Math.PI; d.yaw += dy * Math.min(1, dt * 9);
+        g.rotation.y = d.yaw;
+        g.rotation.z += (Math.max(-0.45, Math.min(0.45, -dy * 0.6)) - g.rotation.z) * Math.min(1, dt * 6); // 회전 뱅킹
+        g.rotation.x = tgt ? 0.12 : 0.22;
+        dp.body.position.y = Math.sin(v.time * 3.2 + i * 1.7) * 0.06;
+        d.recoil = Math.max(0, d.recoil - dt * 6); d.heat = Math.max(0, d.heat - dt * 3);
+        dp.barrel.position.z = 0.12 - d.recoil * 0.14;
+        for (const r of dp.rotors) r.rotation.y += dt * 38;
+        // 하부 추진 코어 광원 + 반중력 파티클
+        const s = dp.scale; v.glow(x, y - 0.22 * s, z, 1.1 * s, P.c, 1.5 + d.heat);
+        if (Math.random() < (many ? 0.12 : 0.3)) v.emit(x + rnd(-0.15, 0.15), y - 0.25 * s, z + rnd(-0.15, 0.15), 0, -rnd(1.5, 3), 0, { tex: TEX_GLOW, life: 0.35, size: 0.14 * s, size1: 0.02, color: 0xffffff, color1: P.c, hdr: 2.2 });
         d.cd -= dt;
         if (d.cd <= 0) {
-          const t = this.nearest(x, z, 17);
-          if (!t) d.cd = 0.25;
+          if (!tgt || Math.abs(dy) > 0.6) d.cd = 0.08;
           else {
-            d.cd = dCd; const to = new THREE.Vector3(t.obj.position.x, t.obj.position.y + 1, t.obj.position.z);
-            v.ribbon([new THREE.Vector3(x, y - 0.2, z), to], 0.34, P.c, { hot: 0xffffff, life: 0.14, int: 3.2 }); v.hit(to.x, to.y, to.z, P.c, 0.8);
-            this.h.hit(t, dDmg, 0, 0, true);
+            d.cd = dCd; const to = new THREE.Vector3(tgt.obj.position.x, tgt.obj.position.y + 1, tgt.obj.position.z);
+            const tip = droneTip(dp, this.tmpV).clone(); d.recoil = 1; d.heat = 1.2;
+            v.ribbon([tip, to], 0.42 * s, P.c, { hot: 0xffffff, life: 0.16, int: 3.4 });
+            v.ribbon([tip, to], 0.12 * s, 0xffffff, { life: 0.1, int: 4 });
+            v.emit(tip.x, tip.y, tip.z, 0, 0, 0, { tex: TEX_FLARE, life: 0.1, size: 0.9 * s, size1: 1.5 * s, color: 0xffffff, color1: P.c, hdr: 3, spin: rnd(-6, 6) });
+            v.hit(to.x, to.y, to.z, P.c, 0.85, P.hot);
+            for (let k = 0; k < 3; k++) v.emit(to.x, to.y, to.z, rnd(-4, 4), rnd(1, 5), rnd(-4, 4), { tex: TEX_GLOW, life: 0.28, size: 0.1, size1: 0.02, color: 0xffffff, color1: P.c, hdr: 2.6, grav: 9, stretch: 0.3 });
+            this.h.hit(tgt, dDmg, 0, 0, true);
           }
         }
       });
