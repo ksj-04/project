@@ -1,4 +1,4 @@
-import { q, num } from "@/lib/server/db";
+import { q, num, dbErrorReason } from "@/lib/server/db";
 import { body, fail, hashPassword, isReserved, publicUser, startSession, validateNickname, validatePassword, validateUsername } from "@/lib/server/auth";
 
 // 회원가입 → 계정 생성 + 빈 세이브 + 로그인 세션
@@ -25,6 +25,6 @@ export async function POST(req: Request) {
     const msg = String(e);
     if (/unique|duplicate/i.test(msg)) return fail("이미 사용 중인 아이디 또는 유저이름입니다.", 409);
     console.error("register failed:", e);
-    return fail("서버 오류로 회원가입에 실패했습니다. 잠시 후 다시 시도해 주세요.", 500);
+    return fail(`회원가입에 실패했습니다 — ${dbErrorReason(e)}`, 500);
   }
 }

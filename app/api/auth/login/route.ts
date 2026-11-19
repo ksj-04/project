@@ -1,4 +1,4 @@
-import { q, num } from "@/lib/server/db";
+import { q, num, dbErrorReason } from "@/lib/server/db";
 import { body, fail, publicUser, startSession, verifyPassword } from "@/lib/server/auth";
 import { loadUserData } from "@/lib/server/userdata";
 
@@ -17,6 +17,6 @@ export async function POST(req: Request) {
     return Response.json({ user: publicUser(acc), ...(await loadUserData(acc.id)) });
   } catch (e) {
     console.error("login failed:", e);
-    return fail("서버 오류로 로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.", 500);
+    return fail(`로그인에 실패했습니다 — ${dbErrorReason(e)}`, 500);
   }
 }

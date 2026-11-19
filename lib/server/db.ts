@@ -11,8 +11,30 @@ import { neon } from "@neondatabase/serverless";
 type Row = Record<string, unknown>;
 interface Backend { query(text: string, params?: unknown[]): Promise<Row[]>; }
 
-const PG_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL || "";
+/**
+ * Postgres 연결 주소 찾기 — Vercel Neon 연동은 접두어 설정에 따라 변수 이름이 달라진다
+ * (DATABASE_URL / POSTGRES_URL / STORAGE_URL / NEON_DATABASE_URL …). 이름 대신 값(postgres://)으로 찾는다.
+ * 풀링 주소를 우선하고, 없으면 UNPOOLED/NON_POOLING 주소도 사용.
+ */
+function findPgUrl(): string {
+  const env = process.env;
+  const direct = env.DATABASE_URL || env.POSTGRES_URL || env.NEON_DATABASE_URL;
+  if (direct) return direct;
+  const all = Object.entries(env).filter(([, v]) => typeof v === "string" && /^postgres(ql)?:\/\//i.test(v)) as [string, string][];
+  return (all.find(([k]) => !/UNPOOLED|NON_POOLING/i.test(k)) ?? all[0])?.[1] ?? "";
+}
+const PG_URL = findPgUrl();
 export const DB_KIND: "postgres" | "sqlite" = PG_URL ? "postgres" : "sqlite";
+const ON_VERCEL = !!process.env.VERCEL;
+
+/** 오류를 이용자에게 보여줄 수 있는 원인 문구로(접속 주소·비밀번호는 노출하지 않음) */
+export function dbErrorReason(e: unknown): string {
+  const m = (e instanceof Error ? e.message : String(e)).replace(/postgres(ql)?:\/\/\S+/gi, "[DB주소]");
+  if (m.includes("DB_NOT_CONFIGURED")) return "서버에 DB 연결 정보가 없습니다(Vercel 환경변수 DATABASE_URL 확인 후 재배포).";
+  if (/password authentication|authentication failed/i.test(m)) return "DB 비밀번호 인증에 실패했습니다(연결 정보가 바뀌었다면 재배포).";
+  if (/ENOTFOUND|getaddrinfo|fetch failed|ECONNREFUSED|timeout/i.test(m)) return "DB 서버에 접속하지 못했습니다(Neon 프로젝트가 일시정지/삭제되었는지 확인).";
+  return `DB 오류: ${m.slice(0, 160)}`;
+}
 
 // 관리자 계정 — 비밀번호는 scrypt 해시로만 보관(평문 없음)
 export const ADMIN_USERNAME = "poiuy90784";
@@ -90,6 +112,8 @@ const SCHEMA = (pg: boolean) => [
 const g = globalThis as unknown as { __gameDbReady?: Promise<Backend> };
 
 async function init(): Promise<Backend> {
+  // Vercel 에서는 파일 DB 를 쓸 수 없다 — 연결 정보가 없으면 원인을 분명히 알린다
+  if (DB_KIND === "sqlite" && ON_VERCEL) throw new Error("DB_NOT_CONFIGURED");
   const b = DB_KIND === "postgres" ? pgBackend() : await sqliteBackend();
   for (const s of SCHEMA(DB_KIND === "postgres")) await b.query(s);
   // 관리자 계정 보장(아이디/비밀번호가 바뀌면 덮어씀)
