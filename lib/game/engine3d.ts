@@ -15,7 +15,7 @@ const REAPER_SKILLS = [
   { clip: /Proc_Skill_Harvest/, name: "영혼 수확", color: 0xb06bff, cast: RP_HARVEST.dur },
 ];
 import { SkillRuntime, type SkillHost } from "./skills";
-import { TRAIT_BY_ID, traitsFor, skillTraitsFor, legendTraitsFor, palOf, type FxPalette } from "./traits";
+import { TRAIT_BY_ID, TRAIT_EVO, EVO_LV, ACTIVE_TRAITS, traitsFor, skillTraitsFor, legendTraitsFor, palOf, evoEffectText, masteryText, type FxPalette, type TraitDef } from "./traits";
 import { loadCharacterModel, loadEnemyTemplate, loadEnvModel, loadTerrainModel, loadInstanceTemplate, loadMergedTemplate, type LoadedCharModel, type EnemyTemplate } from "./modelLoader";
 
 // 툰 외곽선(OutlineEffect)으로 씬을 렌더해 컴포저 버퍼에 쓰는 커스텀 패스.
@@ -56,7 +56,11 @@ export interface Hud3D {
 export interface Upgrade3D { id: string; title: string; description: string; icon: string; rarity: Rarity; }
 export interface ShopItem { id: string; title: string; description: string; icon: string; cost: number; level: number; maxLevel: number; }
 /** 일시정지 화면 '보유 버프' 항목 — stacks=중첩(레벨) 수, max=최대(0이면 무제한) */
-export interface BuffInfo { id: string; title: string; description: string; icon: string; rarity: Rarity; kind: "skill" | "stat" | "shop"; stacks: number; max: number; }
+export interface BuffInfo {
+  id: string; title: string; description: string; icon: string; rarity: Rarity; kind: "skill" | "stat" | "shop"; stacks: number; max: number;
+  evolved?: boolean; baseTitle?: string; base?: number; // 각성 여부 / 각성 전 원래 이름 / 고유 레벨 최대치(스킬)
+  detail: { label: string; text: string; tone?: "evo" | "next" | "mastery" }[]; // 마우스 오버 툴팁 상세
+}
 /** 일시정지 화면 '능력치' 항목 — up=기본값보다 강화됨(강조 표시) */
 export interface StatInfo { key: string; label: string; value: string; up: boolean; }
 export interface BuildInfo { buffs: BuffInfo[]; stats: StatInfo[]; }
@@ -2425,7 +2429,7 @@ export class Engine3D {
   }
 
   /** DEV 전용: 현재 캐릭터의 전용 특성을 모두 lv까지 올린다(연출 검증용 — /fxdev) */
-  devGrantTraits(lv = 3) { for (const t of traitsFor(this.ability)) for (let i = this.skills.L(t.id); i < Math.min(lv, t.max); i++) this.skills.add(t.id); }
+  devGrantTraits(lv = 3) { for (const t of traitsFor(this.ability)) for (let i = this.skills.raw(t.id); i < Math.min(lv, t.max); i++) this.skills.add(t.id); }
   chooseUpgrade(id: string) { if (this.mode !== "levelup") return; this.applyUpgrade(id); this.mode = "playing"; this.lastT = performance.now(); this.tryLevelUp(); if (this.mode === "playing") this.lockPointer(); this.pushHud(); }
   togglePause() {
     const now = performance.now(); if (now - this.lastPauseToggle < 200) return; this.lastPauseToggle = now;
@@ -2443,10 +2447,27 @@ export class Engine3D {
     const buffs: BuffInfo[] = [];
     // 캐릭터 전용 스킬 특성(전설 포함)
     for (const t of traitsFor(this.ability)) {
-      const lv = this.skills.L(t.id); if (lv <= 0) continue;
-      buffs.push({ id: t.id, title: t.title, description: t.desc, icon: "✦", rarity: t.rarity, kind: "skill", stacks: lv, max: t.max });
+      const lv = this.skills.raw(t.id); if (lv <= 0) continue;
+      const evo = TRAIT_EVO[t.id], evolved = lv >= EVO_LV, active = ACTIVE_TRAITS.has(t.id);
+      const over = Math.max(0, Math.min(lv, EVO_LV - 1) - t.base);
+      const detail: BuffInfo["detail"] = [{ label: "개요", text: t.desc }];
+      detail.push({ label: "고유 레벨", text: `Lv${Math.min(lv, t.base)} / ${t.base}${lv >= t.base ? " (완성)" : ""}` });
+      if (over > 0) detail.push({ label: `숙련 +${over}`, text: active ? `이 스킬 피해 +${15 * over}% · 재사용 -${6 * over}%` : `기본 공격 피해 +${8 * over}%`, tone: "mastery" });
+      if (evo) {
+        if (evolved) detail.push({ label: "각성", text: `${evo.flavor} — ${evoEffectText(t.id)}`, tone: "evo" });
+        else detail.push({ label: `Lv${EVO_LV} 각성`, text: `${evo.title}: ${evo.flavor} — ${evoEffectText(t.id)}`, tone: "next" });
+      }
+      buffs.push({ id: t.id, title: evolved && evo ? evo.title : t.title, baseTitle: t.title, base: t.base, evolved, description: evolved && evo ? evo.flavor : t.desc, icon: "✦", rarity: t.rarity, kind: "skill", stacks: lv, max: t.max, detail });
     }
-    buffs.sort((a, b) => RANK[a.rarity] - RANK[b.rarity] || b.stacks - a.stacks);
+    buffs.sort((a, b) => Number(!!b.evolved) - Number(!!a.evolved) || RANK[a.rarity] - RANK[b.rarity] || b.stacks - a.stacks);
+    // 스탯 강화/상점 누적 효과 문구
+    const pctUp = (base: number, n: number) => `+${Math.round((Math.pow(base, n) - 1) * 100)}%`;
+    const total: Record<string, (n: number) => string> = {
+      damage: (n) => `전체 데미지 ${pctUp(1.12, n)}`, attack_speed: (n) => `공격 속도 ${pctUp(1.12, n)}`, jump: (n) => `점프력 ${pctUp(1.15, n)}`,
+      double_jump: (n) => `공중 점프 +${n}회`, leg_transcend: (n) => `전체 데미지 ${pctUp(1.3, n)} · 최대 체력 +${60 * n}`,
+      s_hp: (n) => `최대 체력 +${30 * n}`, s_dmg: (n) => `전체 데미지 ${pctUp(1.15, n)}`, s_haste: (n) => `공격 속도 ${pctUp(1.12, n)}`,
+      s_speed: (n) => `이동 속도 +${(0.8 * n).toFixed(1)}`, s_magnet: (n) => `획득 범위 +${2 * n}`, s_heal: (n) => `체력 전체 회복 ${n}회 사용`,
+    };
     // 레벨업 스탯 강화
     const statDefs: Record<string, { title: string; description: string; icon: string; rarity: Rarity; max: number }> = {
       ...Object.fromEntries(STAT_TRAITS.map((s) => [s.id, { ...s, max: this.ability === "onepunch" ? this.traitCap() : 0 }])),
@@ -2455,10 +2476,12 @@ export class Engine3D {
     };
     for (const [id, n] of Object.entries(this.pickCounts)) {
       const d = statDefs[id]; if (!d || n <= 0) continue;
-      buffs.push({ id, title: d.title, description: d.description, icon: d.icon, rarity: d.rarity, kind: "stat", stacks: n, max: d.max });
+      buffs.push({ id, title: d.title, description: d.description, icon: d.icon, rarity: d.rarity, kind: "stat", stacks: n, max: d.max,
+        detail: [{ label: "1회당", text: d.description }, { label: `누적 ×${n}`, text: total[id]?.(n) ?? `${n}회 적용` }] });
     }
     // 상점 구매
-    for (const s of this.shop) if (s.level > 0) buffs.push({ id: s.id, title: s.title, description: s.desc, icon: s.icon, rarity: "common", kind: "shop", stacks: s.level, max: s.max >= 99 ? 0 : s.max });
+    for (const s of this.shop) if (s.level > 0) buffs.push({ id: s.id, title: s.title, description: s.desc, icon: s.icon, rarity: "common", kind: "shop", stacks: s.level, max: s.max >= 99 ? 0 : s.max,
+      detail: [{ label: "1회당", text: s.desc }, { label: `누적 ×${s.level}`, text: total[s.id]?.(s.level) ?? `${s.level}회 구매` }, ...(s.max < 99 && s.level < s.max ? [{ label: "다음 구매", text: `🪙 ${Math.round(s.base * (s.level + 1))}`, tone: "next" as const }] : [])] });
 
     const pct = (v: number) => `${Math.round(v * 100)}%`;
     const m = this.skills.mods;
@@ -3083,7 +3106,7 @@ export class Engine3D {
     mesh.position.copy(muzzle);
     this.scene.add(mesh);
     const M = this.skills.mods;
-    const dmgMod = isArrow ? M.arrowDmg : (type === "bolt" || type === "spread") ? M.bulletDmg : 1;
+    const dmgMod = (isArrow ? M.arrowDmg : (type === "bolt" || type === "spread") ? M.bulletDmg : 1) * this.skills.baseMul; // baseMul: 상시형 특성 숙련·각성
     const col = type === "laser" ? 0xff5cf0 : type === "flame" ? 0xff7a1a : this.pal.c;
     const hot = type === "laser" ? 0xffe0ff : type === "flame" ? 0xffe9a0 : this.pal.hot;
     const proj: Projectile = { mesh, vel: dir.clone().multiplyScalar(speed), damage: damage * this.damageMult * dmgMod, knockback: this.projectileKnockback, life, pierce: pierce + (type === "flame" ? 0 : M.pierce), hit: new Set(), age: 0, speed, isArrow, wtype: type, col, hot };
@@ -3112,7 +3135,7 @@ export class Engine3D {
       // 오브 잔광 + 꼬리(공전 접선 방향)
       this.vfx.glow(ox, this.player.position.y + 1, oz, 2.1, this.pal.c, 1.5); this.vfx.streak(ox, this.player.position.y + 1, oz, -Math.sin(a), 0, Math.cos(a), 2.4, 0.42, this.pal.c, 0.26, this.pal.hot);
       if (Math.random() < 0.3) this.vfx.emit(ox, this.player.position.y + 1, oz, (Math.random() - 0.5) * 2, Math.random() * 2, (Math.random() - 0.5) * 2, { life: 0.5, size: 0.18, size1: 0.02, color: this.pal.hot, color1: this.pal.c, hdr: 2.2 });
-      for (const e of this.enemies) { if (e.orbitCd > 0) continue; const dx = e.obj.position.x - ox, dz = e.obj.position.z - oz; if (dx * dx + dz * dz <= (e.radius + 0.42) ** 2) { this.damageEnemy(e, st.damage * this.damageMult, new THREE.Vector3(dx, 0, dz).normalize().multiplyScalar(this.projectileKnockback * 0.5)); e.orbitCd = 0.25; } }
+      for (const e of this.enemies) { if (e.orbitCd > 0) continue; const dx = e.obj.position.x - ox, dz = e.obj.position.z - oz; if (dx * dx + dz * dz <= (e.radius + 0.42) ** 2) { this.damageEnemy(e, st.damage * this.damageMult * this.skills.baseMul, new THREE.Vector3(dx, 0, dz).normalize().multiplyScalar(this.projectileKnockback * 0.5)); e.orbitCd = 0.25; } }
     }
   }
   // 고릴라 착지 쿵 — 광역 넉백 + 기절
@@ -4812,7 +4835,7 @@ export class Engine3D {
   // 골드 상자: 캐릭터 전용 전설 스킬(traits.ts legendary, 최대 Lv3). 전부 최대 레벨이면 '초월'로 채운다.
   private rollLegendary(n: number): Upgrade3D[] {
     const pool: Upgrade3D[] = [];
-    for (const t of legendTraitsFor(this.ability)) { const lv = this.skills.L(t.id); if (lv >= t.max) continue; pool.push({ id: t.id, title: lv > 0 ? `${t.title} Lv.${lv + 1}` : t.title, description: t.desc, icon: "✦", rarity: "legendary" }); }
+    for (const t of legendTraitsFor(this.ability)) { const lv = this.skills.raw(t.id); if (lv >= t.max) continue; pool.push(this.traitChoice(t, lv)); }
     for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
     if (pool.length === 0) pool.push({ ...LEG_TRANSCEND }); // 전설 스킬을 모두 완성한 경우(또는 전설 스킬이 없는 캐릭터)
     return pool.slice(0, n);
@@ -4955,7 +4978,7 @@ export class Engine3D {
     if (this.maxJumps < 3) pool.push({ id: "double_jump", title: this.maxJumps === 1 ? "2단 점프" : "3단 점프", description: "공중에서 한 번 더 점프", icon: "🪽", rarity: "epic" });
     // 캐릭터 전용 스킬 특성 — 매 선택지에 최소 1장(50% 2장, 15% 3장) 보장
     const traitPool: Upgrade3D[] = [];
-    for (const t of skillTraitsFor(this.ability)) { const lv = this.skills.L(t.id); if (lv >= t.max) continue; traitPool.push({ id: t.id, title: lv > 0 ? `${t.title} Lv.${lv + 1}` : t.title, description: t.desc, icon: "✦", rarity: t.rarity }); }
+    for (const t of skillTraitsFor(this.ability)) { const lv = this.skills.raw(t.id); if (lv >= t.max) continue; traitPool.push(this.traitChoice(t, lv)); }
     if (pool.length === 0 && traitPool.length === 0) pool.push({ ...LEG_TRANSCEND });
     const shuffle = <T,>(a: T[]) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
     shuffle(pool); shuffle(traitPool);
@@ -4965,8 +4988,20 @@ export class Engine3D {
     if (picks.length < n) picks.push(...traitPool.slice(want, want + n - picks.length));
     return shuffle(picks);
   }
+  // 특성 선택 카드 — 다음 레벨이 숙련 구간이면 숙련 효과, Lv8 이면 각성 이름/효과를 보여준다
+  private traitChoice(t: TraitDef, lv: number): Upgrade3D {
+    const next = lv + 1, evo = TRAIT_EVO[t.id];
+    if (next === EVO_LV && evo) return { id: t.id, title: `${evo.title} Lv.${next}`, description: `각성 — ${evo.flavor} (${evoEffectText(t.id)})`, icon: "✦", rarity: t.rarity };
+    if (next > t.base) return { id: t.id, title: `${t.title} Lv.${next}`, description: `숙련 — ${masteryText(t.id)} · Lv${EVO_LV} 각성까지 ${EVO_LV - next}단계`, icon: "✦", rarity: t.rarity };
+    return { id: t.id, title: lv > 0 ? `${t.title} Lv.${next}` : t.title, description: t.desc, icon: "✦", rarity: t.rarity };
+  }
   private applyUpgrade(id: string) {
-    if (TRAIT_BY_ID[id]) { this.skills.add(id); this.sfx.blip(980, 0.14, "triangle", 0.05); return; } // 캐릭터 전용 특성
+    if (TRAIT_BY_ID[id]) { // 캐릭터 전용 특성
+      this.skills.add(id); this.sfx.blip(980, 0.14, "triangle", 0.05);
+      const evo = TRAIT_EVO[id];
+      if (this.skills.raw(id) === EVO_LV && evo) { this.cb.onNotice?.(`${TRAIT_BY_ID[id].title} → ${evo.title}`, "evolve"); this.announce(`각성 · ${evo.title}`, "#ffe08a"); }
+      return;
+    }
     this.pickCounts[id] = (this.pickCounts[id] ?? 0) + 1; // 스탯 강화 중첩 수(일시정지 '보유 버프' 표시용)
     switch (id) {
       case "damage": this.damageMult *= 1.12; break;

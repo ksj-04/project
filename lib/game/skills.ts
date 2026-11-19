@@ -1,6 +1,14 @@
 import * as THREE from "three";
 import { Vfx, TEX_FLARE, TEX_GLOW, TEX_RING, TEX_SMOKE } from "./vfx";
-import { palOf, TRAIT_BY_ID, type FxPalette } from "./traits";
+import { palOf, TRAIT_BY_ID, ACTIVE_TRAITS, EVO_COLOR, EVO_LV, traitsFor, type FxPalette } from "./traits";
+
+// 보조 tick id → 소속 특성(지속형 스킬의 내부 타이머)
+const TICK_TRAIT: Record<string, string> = {
+  fr_bliz_t: "fr_blizzard", fr_bliz_ring: "fr_blizzard", fr_dom_t: "fr_l_domain", fr_dom_f: "fr_l_domain",
+  py_hell_t: "py_l_hell", py_hell_w: "py_l_hell", bl_rain_t: "bl_l_rain", bl_rain_w: "bl_l_rain",
+  so_gs_blink: "so_l_gunship", so_gs_gun: "so_l_gunship", so_gs_shell: "so_l_gunship",
+};
+const BASE_CTX = "@base"; // 캐릭터 기본 공격(상시형 특성의 숙련·각성 보너스가 적용되는 대상)
 import { makeDrone, droneTip, type DroneParts } from "./droneModel";
 
 // ---------------------------------------------------------------------------
@@ -41,9 +49,10 @@ interface Shot {
   color: number; hot: number; size: number;
   obj?: THREE.Object3D; fx?: ReturnType<Vfx["add"]>; dr?: DroneParts;
   onHit?: (e: SkEnemy, s: Shot) => void; onEnd?: (s: Shot) => void; acc: number;
+  ctx?: string | null; // 발사한 특성(숙련/각성 배율·각성 이펙트 유지)
 }
-interface Zone { x: number; z: number; r: number; life: number; max: number; every: number; t: number; tick?: (zn: Zone) => void; upd?: (zn: Zone, dt: number) => void; end?: (zn: Zone) => void; data?: Record<string, number>; }
-interface Fall { t: number; dur: number; sx: number; sy: number; sz: number; tx: number; ty: number; tz: number; arc: number; size: number; color: number; hot: number; deep: number; smoke: boolean; onLand: () => void; }
+interface Zone { x: number; z: number; r: number; life: number; max: number; every: number; t: number; tick?: (zn: Zone) => void; upd?: (zn: Zone, dt: number) => void; end?: (zn: Zone) => void; data?: Record<string, number>; ctx?: string | null; }
+interface Fall { t: number; dur: number; sx: number; sy: number; sz: number; tx: number; ty: number; tz: number; arc: number; size: number; color: number; hot: number; deep: number; smoke: boolean; onLand: () => void; ctx?: string | null; }
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const TAU = Math.PI * 2;
@@ -71,7 +80,30 @@ export class SkillRuntime {
 
   constructor(private h: SkillHost, private ability: string) { this.P = palOf(ability); }
 
-  L(id: string): number { return this.lv[id] ?? 0; }
+  /** 실제 보유 레벨(0~8) */
+  raw(id: string): number { return this.lv[id] ?? 0; }
+  /** 특성 고유 공식에 쓰는 '실효 레벨' — 원래 설계 최대치(base)에서 멈춘다(그 이후는 숙련/각성 배율로 강화) */
+  L(id: string): number { const r = this.lv[id] ?? 0; const b = TRAIT_BY_ID[id]?.base; return b != null ? Math.min(r, b) : r; }
+  evolved(id: string): boolean { return this.raw(id) >= EVO_LV; }
+  /** 숙련 레벨 수(원래 최대치 초과 ~ Lv7) */
+  private over(id: string): number { const b = TRAIT_BY_ID[id]?.base ?? 0; return Math.max(0, Math.min(this.raw(id), EVO_LV - 1) - b); }
+  /** 발동형 특성 자체 피해 배율 / 재사용 배율 */
+  traitDmgMul(id: string): number { return (1 + 0.15 * this.over(id)) * (this.evolved(id) ? 1.6 : 1); }
+  private traitCdMul(id: string): number { return (1 - 0.06 * this.over(id)) * (this.evolved(id) ? 0.75 : 1); }
+  /** 상시형 특성들의 숙련·각성 → 기본 공격 피해 배율(recalc 에서 갱신) */
+  baseMul = 1; private baseEvo = false;
+  // 현재 시전 중인 특성 컨텍스트 — dm() 배율과 각성 이펙트 색을 결정. 지연 실행(after/투사체/장판/낙하)에도 이어진다.
+  private ctx: string | null = null;
+  private echoArm = new Set<string>(); // 각성 연속 발동 대기(두 번째 시전이 다시 연속 발동을 걸지 않도록)
+  private setCtx(c: string | null) {
+    this.ctx = c;
+    const evo = c == null ? false : c === BASE_CTX ? this.baseEvo : this.evolved(c);
+    this.h.vfx.evo = evo ? (EVO_COLOR[this.ability] ?? 0xffffff) : null;
+  }
+  private ctxMul(): number { const c = this.ctx; return c == null ? 1 : c === BASE_CTX ? this.baseMul : this.traitDmgMul(c); }
+  private withCtx<A extends unknown[], R>(c: string | null, fn: (...a: A) => R): (...a: A) => R {
+    return (...a: A) => { const prev = this.ctx; this.setCtx(c); try { return fn(...a); } finally { this.setCtx(prev); } };
+  }
   /** 전설 스킬 레벨 배율: Lv1 ×1 · Lv2 ×1.5 · Lv3 ×2 */
   private ls(n: number): number { return 1 + 0.5 * (n - 1); }
   /** 보유 특성으로부터 엔진이 읽는 수치(mods)를 다시 계산 */
@@ -87,21 +119,55 @@ export class SkillRuntime {
     const rl = L("ri_l_lord");
     m.riftCount = L("ri_fast") + (rl ? 2 : 0); m.riftKills = 4 * L("ri_collapse") + (rl ? 8 : 0);
     m.shatterMul = (1 + 0.2 * L("ri_shatter")) * (rl ? 2 + rl : 1); m.shatterR = 0.3 * L("ri_shatter") + (rl ? 2 + rl : 0);
+    // ----- 각성(Lv8) 상시형 추가 수치 -----
+    const ev = (id: string) => this.evolved(id);
+    if (ev("kn_bulwark")) m.dmgTaken *= 0.9;
+    if (ev("so_ap")) m.pierce += 2;
+    if (ev("so_l_minigun")) m.pierce += 2;
+    if (ev("ar_ricochet")) m.ricochet += 2;
+    if (ev("ar_eagle")) m.crit += 0.1;
+    if (ev("ar_l_deadeye")) m.crit += 0.1;
+    if (ev("op_wave")) m.meleeRange += 1;
+    if (ev("ri_shatter")) { m.shatterMul *= 1.5; m.shatterR += 1; }
+    if (ev("ri_l_lord")) m.shatterMul *= 1.3;
+    if (ev("ri_fast")) m.riftCount += 1;
+    if (ev("ri_collapse")) m.riftKills += 4;
+    // 상시형 특성의 숙련·각성 → 기본 공격 배율
+    let bm = 1, be = false;
+    for (const t of traitsFor(this.ability)) {
+      if (ACTIVE_TRAITS.has(t.id) || this.raw(t.id) <= 0) continue;
+      bm *= (1 + 0.08 * this.over(t.id)) * (this.evolved(t.id) ? 1.35 : 1);
+      if (this.evolved(t.id)) be = true;
+    }
+    this.baseMul = bm; this.baseEvo = be;
   }
   /** 특성 1레벨 획득. 즉시 반영되는 수치(mods)를 갱신한다 */
   add(id: string) {
-    const def = TRAIT_BY_ID[id]; if (!def) return;
-    const n = (this.lv[id] = this.L(id) + 1);
+    const def = TRAIT_BY_ID[id]; if (!def || this.raw(id) >= def.max) return;
+    const n = (this.lv[id] = this.raw(id) + 1);
     this.recalc();
-    switch (id) {
-      case "me_overclock": this.h.mulFireRate(1.08); break;
-      case "so_l_minigun": this.h.mulFireRate(n === 1 ? 1.6 : 1.15); break;
-      case "me_drone": case "me_l_legion": this.buildDrones(); break;
-      case "ch_hands": this.buildHands(); break;
-      case "so_l_gunship": this.buildShip(); break;
+    if (n <= def.base) { // 고유 레벨 구간에서만 즉시 효과(숙련 구간은 배율로만 강화)
+      switch (id) {
+        case "me_overclock": this.h.mulFireRate(1.08); break;
+        case "so_l_minigun": this.h.mulFireRate(n === 1 ? 1.6 : 1.15); break;
+        case "me_drone": case "me_l_legion": this.buildDrones(); break;
+        case "ch_hands": this.buildHands(); break;
+        case "so_l_gunship": this.buildShip(); break;
+      }
+    }
+    const p = this.h.player.position, gy = this.h.ground(p.x, p.z), v = this.h.vfx;
+    if (n === EVO_LV) { // ★ 각성
+      if (id === "me_overclock" || id === "so_l_minigun") this.h.mulFireRate(1.25);
+      const ec = EVO_COLOR[this.ability] ?? 0xffffff;
+      v.pillar(p.x, gy, p.z, 3, 52, ec, { hot: 0xffffff, life: 1.4, int: 3.4 });
+      v.circle(p.x, gy, p.z, 9, ec, { hot: 0xffffff, life: 1.8, spin: -3.5, int: 2.8 });
+      v.circle(p.x, gy, p.z, 5.5, this.P.c, { hot: ec, life: 1.8, spin: 5, int: 2.4 });
+      for (let k = 0; k < 3; k++) this.after(k * 0.14, () => v.shockwave(p.x, gy, p.z, 12 + k * 8, k === 1 ? 0xffffff : ec, { hot: 0xffffff, life: 0.8, int: 2.8 }));
+      v.motes(p.x, gy, p.z, 7, 60, ec, 9, 0.26); v.flash(p.x, p.y + 2, p.z, ec, 120, 32, 0.7);
+      this.h.shake(0.7); this.h.sfx(523, 0.5, "triangle", 0.07); this.h.sfx(784, 0.6, "sine", 0.06); this.h.sfx(1046, 0.7, "sine", 0.05);
+      return;
     }
     // 획득 연출
-    const p = this.h.player.position, gy = this.h.ground(p.x, p.z), v = this.h.vfx;
     v.circle(p.x, gy, p.z, 3.2, this.P.c, { hot: this.P.hot, life: 0.9, spin: 2.4 });
     v.motes(p.x, gy, p.z, 2.2, 18, this.P.hot, 5);
     if (def.rarity === "legendary") { // 전설: 금빛 기둥 + 이중 마법진 + 충격파
@@ -115,12 +181,23 @@ export class SkillRuntime {
   }
 
   // ----- 유틸 -----
-  private after(t: number, fn: () => void) { this.tasks.push({ t, fn }); }
+  private after(t: number, fn: () => void) { this.tasks.push({ t, fn: this.withCtx(this.ctx, fn) }); }
   private tick(id: string, period: number, dt: number): boolean {
+    const trait = TICK_TRAIT[id] ?? (TRAIT_BY_ID[id] ? id : id.endsWith("_base") ? BASE_CTX : null);
     period *= this.cdMul; // 영웅 룬: 재사용 대기시간 감소
+    if (trait && trait !== BASE_CTX) period *= this.traitCdMul(trait); // 숙련/각성: 재사용 감소
     const t = (this.cd[id] ?? Math.min(period, 1.2 + Math.random())) - dt;
-    if (t <= 0) { this.cd[id] = Math.max(0.15, period); return true; }
-    this.cd[id] = t; return false;
+    if (t <= 0) {
+      this.cd[id] = Math.max(0.15, period);
+      this.setCtx(trait);
+      // 각성: 주 스킬이 발동하면 0.45초 뒤 한 번 더 연속 발동(연속 발동분은 다시 예약하지 않음)
+      if (trait === id && period >= 0.9 && this.evolved(id)) { // 초고속 반복형(유성 연사 등)은 이미 연속이라 제외
+        if (this.echoArm.has(id)) this.echoArm.delete(id);
+        else { this.echoArm.add(id); this.after(0.45, () => { this.cd[id] = 0; }); }
+      }
+      return true;
+    }
+    this.cd[id] = t; this.setCtx(null); return false;
   }
   private retry(id: string) { this.cd[id] = 0.3; }
   private nearest(x: number, z: number, maxD: number, ex?: Set<number>): SkEnemy | null {
@@ -166,7 +243,7 @@ export class SkillRuntime {
     }
     return n;
   }
-  private dm(v: number) { return v * this.h.dmgMult() * this.skillMul; }
+  private dm(v: number) { return v * this.h.dmgMult() * this.skillMul * this.ctxMul(); }
   private gy(x: number, z: number) { return this.h.ground(x, z); }
   private aim(maxD: number): { dx: number; dz: number; e: SkEnemy | null } {
     const p = this.h.player.position; const e = this.near(maxD);
@@ -175,7 +252,7 @@ export class SkillRuntime {
   }
 
   private shoot(kind: ShotKind, x: number, z: number, dx: number, dz: number, o: Partial<Shot> & { speed: number; life: number; dmg: number }): Shot {
-    const s: Shot = { kind, x, z, h: 1.1, vx: dx * o.speed, vz: dz * o.speed, age: 0, r: 0.6, pierce: 0, knock: 6, home: 0, hit: new Set(), color: this.P.c, hot: this.P.hot, size: 0.4, acc: 0, ...o };
+    const s: Shot = { kind, x, z, h: 1.1, vx: dx * o.speed, vz: dz * o.speed, age: 0, r: 0.6, pierce: 0, knock: 6, home: 0, hit: new Set(), color: this.P.c, hot: this.P.hot, size: 0.4, acc: 0, ctx: this.ctx, ...o };
     const v = this.h.vfx;
     if (kind === "lance") {
       const { mesh, entry } = v.fresMesh(v.geo.crystal, s.color, s.hot, 0.8, 1.9); mesh.scale.set(0.2 * s.size * 2.5, 0.2 * s.size * 2.5, 1.5 * s.size * 2.5);
@@ -192,7 +269,7 @@ export class SkillRuntime {
   private fall(tx: number, tz: number, dur: number, off: [number, number, number], size: number, col: [number, number, number], onLand: () => void, arc = 0, smoke = true, from?: [number, number, number]) {
     const ty = this.gy(tx, tz);
     const s = from ?? [tx + off[0], ty + off[1], tz + off[2]];
-    this.falls.push({ t: 0, dur, sx: s[0], sy: s[1], sz: s[2], tx, ty, tz, arc, size, color: col[0], hot: col[1], deep: col[2], smoke, onLand });
+    this.falls.push({ t: 0, dur, sx: s[0], sy: s[1], sz: s[2], tx, ty, tz, arc, size, color: col[0], hot: col[1], deep: col[2], smoke, onLand, ctx: this.ctx });
   }
 
   // =========================================================================
@@ -203,6 +280,7 @@ export class SkillRuntime {
     for (let i = this.tasks.length - 1; i >= 0; i--) { const t = this.tasks[i]; t.t -= dt; if (t.t <= 0) { this.tasks.splice(i, 1); t.fn(); } }
     this.chain = 0;
 
+    this.setCtx(null);
     switch (this.ability) {
       case "knight": this.upKnight(dt, px, py, pz, gyp); break;
       case "skiskel": this.upSoldier(dt, px, py, pz); break;
@@ -215,6 +293,7 @@ export class SkillRuntime {
       case "bloodmage": this.upBlood(dt, px, py, pz, gyp); break;
       case "rift": this.upRift(dt, px, py, pz); break;
     }
+    this.setCtx(null);
 
     // 화상 지속 피해
     this.burnT -= dt;
@@ -236,6 +315,7 @@ export class SkillRuntime {
     const v = this.h.vfx;
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i]; s.age += dt; s.life -= dt; s.acc += dt;
+      this.setCtx(s.ctx ?? null);
       if (s.home > 0) {
         const t = this.nearest(s.x, s.z, 36, s.hit);
         if (t) { const dx = t.obj.position.x - s.x, dz = t.obj.position.z - s.z; const d = Math.hypot(dx, dz) || 1; const k = Math.min(1, s.home * dt); s.vx += (dx / d * s.speed - s.vx) * k; s.vz += (dz / d * s.speed - s.vz) * k; }
@@ -259,6 +339,7 @@ export class SkillRuntime {
       }
       if (dead) { s.onEnd?.(s); if (s.fx) v.kill(s.fx); this.shots.splice(i, 1); }
     }
+    this.setCtx(null);
   }
   private drawShot(s: Shot, y: number, dx: number, dz: number, dt: number) {
     const v = this.h.vfx;
@@ -325,16 +406,19 @@ export class SkillRuntime {
   private updateZones(dt: number) {
     for (let i = this.zones.length - 1; i >= 0; i--) {
       const zn = this.zones[i]; zn.life -= dt; zn.t -= dt;
+      this.setCtx(zn.ctx ?? null);
       zn.upd?.(zn, dt);
       if (zn.t <= 0) { zn.t = zn.every; zn.tick?.(zn); }
       if (zn.life <= 0) { zn.end?.(zn); this.zones.splice(i, 1); }
     }
+    this.setCtx(null);
   }
-  private zone(x: number, z: number, r: number, life: number, every: number, o: Pick<Zone, "tick" | "upd" | "end" | "data">) { const zn: Zone = { x, z, r, life, max: life, every, t: every, ...o }; this.zones.push(zn); return zn; }
+  private zone(x: number, z: number, r: number, life: number, every: number, o: Pick<Zone, "tick" | "upd" | "end" | "data">) { const zn: Zone = { x, z, r, life, max: life, every, t: every, ctx: this.ctx, ...o }; this.zones.push(zn); return zn; }
   private updateFalls(dt: number) {
     const v = this.h.vfx;
     for (let i = this.falls.length - 1; i >= 0; i--) {
       const f = this.falls[i]; f.t += dt; const k = Math.min(1, f.t / f.dur);
+      this.setCtx(f.ctx ?? null);
       const kk = f.arc > 0 ? k : k * k; // 낙하는 가속, 투척은 등속 + 포물선
       const x = f.sx + (f.tx - f.sx) * kk, z = f.sz + (f.tz - f.sz) * kk, y = f.sy + (f.ty - f.sy) * kk + Math.sin(Math.PI * k) * f.arc;
       const ddx = f.tx - f.sx, ddy = f.ty - f.sy, ddz = f.tz - f.sz; const dl = Math.hypot(ddx, ddy, ddz) || 1;
@@ -344,6 +428,7 @@ export class SkillRuntime {
       if (f.smoke && Math.random() < 0.4) v.smoke(x, y, z, 1, f.size * 0.9, 0x2a2420, 1, 0.2);
       if (k >= 1) { this.falls.splice(i, 1); f.onLand(); }
     }
+    this.setCtx(null);
   }
 
   // ----- 공용 폭발 -----

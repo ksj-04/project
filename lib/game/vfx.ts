@@ -313,6 +313,18 @@ export class Vfx {
     if (!c) { const t = new THREE.Color(hex); c = [t.r, t.g, t.b]; this.colCache.set(hex, c); }
     return c;
   }
+  /**
+   * 각성(Lv8) 특성 연출 틴트 — 설정되어 있는 동안 생성되는 모든 이펙트의 색을 각성색 쪽으로 물들이고
+   * 밝기·크기를 키운다(스킬 런타임이 각성 특성의 시전 구간에서만 켠다).
+   */
+  evo: number | null = null;
+  private evoCache = new Map<number, number>();
+  private tint(hex: number, amt = 0.55): number {
+    const evo = this.evo; if (evo == null) return hex;
+    const key = hex * 31 + evo + amt; let r = this.evoCache.get(key);
+    if (r == null) { r = new THREE.Color(hex).lerp(new THREE.Color(evo), amt).getHex(); this.evoCache.set(key, r); }
+    return r;
+  }
   private mat(kind: MatKind, color: number, hot: number, int: number, body: number, p = 1): THREE.ShaderMaterial {
     let m = this.pool.get(kind)?.pop();
     if (!m) {
@@ -323,6 +335,7 @@ export class Vfx {
       blendSetup(m);
     }
     const u = m.uniforms;
+    if (this.evo != null) { color = this.tint(color); hot = this.tint(hot, 0.3); int *= 1.3; }
     (u.uColor.value as THREE.Color).setHex(color); (u.uHot.value as THREE.Color).setHex(hot);
     u.uInt.value = int; u.uBody.value = body; u.uP.value = p; u.uT.value = 0; u.uSeed.value = Math.random() * 10; u.uTime.value = this.time;
     return m;
@@ -343,7 +356,10 @@ export class Vfx {
   emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, o: PartOpts) {
     if (this.count >= MAXP) return;
     const s = this.sim, i = this.count++ * STR;
-    const hdr = o.hdr ?? 1.6; const c0 = this.col(o.color), c1 = this.col(o.color1 ?? o.color);
+    const evo = this.evo != null;
+    const hdr = (o.hdr ?? 1.6) * (evo ? 1.2 : 1);
+    const c0 = this.col(evo ? this.tint(o.color) : o.color), c1 = this.col(evo ? this.tint(o.color1 ?? o.color) : (o.color1 ?? o.color));
+    if (evo) o = { ...o, size: o.size * 1.15, size1: (o.size1 ?? o.size) * 1.15 };
     s[i] = x; s[i + 1] = y; s[i + 2] = z; s[i + 3] = vx; s[i + 4] = vy; s[i + 5] = vz;
     s[i + 6] = 0; s[i + 7] = o.life; s[i + 8] = o.size; s[i + 9] = o.size1 ?? o.size;
     s[i + 10] = c0[0] * hdr; s[i + 11] = c0[1] * hdr; s[i + 12] = c0[2] * hdr;
@@ -418,7 +434,7 @@ export class Vfx {
   flash(x: number, y: number, z: number, color: number, intensity = 40, dist = 16, life = 0.28) {
     let best = this.lights[0]; for (const L of this.lights) if (L.life < best.life) best = L;
     if (best.life > 0 && best.peak * (best.life / best.max) > intensity) return;
-    best.l.color.setHex(color); best.l.position.set(x, y, z); best.l.distance = dist; best.l.intensity = intensity;
+    best.l.color.setHex(this.tint(color)); best.l.position.set(x, y, z); best.l.distance = dist; best.l.intensity = intensity;
     best.life = life; best.max = life; best.peak = intensity;
   }
 

@@ -7,7 +7,13 @@
 // ---------------------------------------------------------------------------
 
 export type TraitRarity = "common" | "rare" | "epic" | "legendary";
-export interface TraitDef { id: string; char: string; title: string; desc: string; rarity: TraitRarity; max: number; }
+/**
+ * max  = 최대 레벨(모든 특성 Lv8 — Lv8 도달 시 '각성')
+ * base = 원래 설계된 최대 레벨. 특성 고유 공식은 base 까지만 오르고(밸런스 유지),
+ *        그 이후 레벨(base+1 ~ 7)은 '숙련'(해당 특성 피해 +15% · 재사용 -6%/Lv), Lv8 은 각성.
+ */
+export interface TraitDef { id: string; char: string; title: string; desc: string; rarity: TraitRarity; max: number; base: number; }
+export const EVO_LV = 8;
 
 // 캐릭터별 이펙트 팔레트 (c=주색, hot=고열/하이라이트, deep=어두운 심도색)
 export interface FxPalette { c: number; hot: number; deep: number; }
@@ -26,7 +32,7 @@ export const FX_PAL: Record<string, FxPalette> = {
 export const DEFAULT_PAL: FxPalette = { c: 0xffe14a, hot: 0xffffff, deep: 0xff8a1a };
 export function palOf(ability: string): FxPalette { return FX_PAL[ability] ?? DEFAULT_PAL; }
 
-const T = (id: string, char: string, title: string, desc: string, rarity: TraitRarity, max = 5): TraitDef => ({ id, char, title, desc, rarity, max });
+const T = (id: string, char: string, title: string, desc: string, rarity: TraitRarity, base = 5): TraitDef => ({ id, char, title, desc, rarity, max: EVO_LV, base });
 /** 전설 스킬 — 골드 상자 전용, 최대 Lv3 (레벨마다 피해 +50% · 재사용 시간 감소) */
 const LG = (id: string, char: string, title: string, desc: string): TraitDef => T(id, char, title, desc, "legendary", 3);
 
@@ -134,6 +140,152 @@ export const TRAITS: TraitDef[] = [
 ];
 
 export const TRAIT_BY_ID: Record<string, TraitDef> = Object.fromEntries(TRAITS.map((t) => [t.id, t]));
+
+// ---------------------------------------------------------------------------
+// 각성(Lv8) — 특성의 개요(무엇을 하는 스킬인지)는 그대로, 그 개요를 한 단계 끌어올린 상위 형태.
+// 발동형(액티브): 피해 ×1.6 · 재사용 -25% · 시전마다 한 번 더 연속 발동 + 캐릭터 고유 각성색 이펙트.
+// 상시형(패시브): 캐릭터 기본 공격 피해 +35%(각성색 이펙트) + 특성별 추가 수치(아래 extra).
+// ---------------------------------------------------------------------------
+/** 주기적으로 '발동'하는 특성(재사용 대기시간이 있는 스킬) — skills.ts tick id 기준 */
+export const ACTIVE_TRAITS = new Set<string>([
+  "kn_whirl", "kn_wave", "kn_quake", "kn_judgment", "kn_l_aegis", "kn_l_excalibur", "kn_l_crusade",
+  "so_rocket", "so_airstrike", "so_l_nuke", "so_l_gunship",
+  "ar_gale", "ar_rain", "ar_l_storm", "ar_l_dragon",
+  "fr_lance", "fr_spikes", "fr_blizzard", "fr_comet", "fr_l_iceage", "fr_l_domain", "fr_l_lances",
+  "py_pillar", "py_ring", "py_breath", "py_phoenix", "py_l_sun", "py_l_hell", "py_l_apoc",
+  "me_tesla", "me_mine", "me_orbital", "me_l_sat", "me_l_storm",
+  "ch_field", "ch_l_world", "ch_l_erase",
+  "op_barrage", "op_serious", "op_after", "op_upper", "op_l_one", "op_l_flurry", "op_l_flip",
+  "bl_lance", "bl_pool", "bl_bats", "bl_moon", "bl_l_rain", "bl_l_spear",
+  "ri_blade", "ri_storm", "ri_void", "ri_l_end", "ri_l_hole",
+]);
+/** 캐릭터별 각성 이펙트 색 — 기본 팔레트와 확연히 다른 '상위 속성' 색 */
+export const EVO_COLOR: Record<string, number> = {
+  knight: 0xffd66b,   // 성광(금)
+  skiskel: 0x7fe8ff,  // 플라즈마(청백)
+  archer: 0xfff07a,   // 태양 화살(황금)
+  frost: 0xc4a2ff,    // 극광(보라)
+  pyro: 0x5fb4ff,     // 청염
+  mechanic: 0xff5ad8, // 오버로드(마젠타)
+  chrono: 0xffd98a,   // 황금 시간
+  onepunch: 0xff3a3a, // 진홍
+  bloodmage: 0x9b5cff,// 흑혈(보라)
+  rift: 0x5affd2,     // 공허(청록)
+};
+export interface TraitEvo { title: string; flavor: string; extra?: string; }
+const E = (title: string, flavor: string, extra?: string): TraitEvo => ({ title, flavor, extra });
+export const TRAIT_EVO: Record<string, TraitEvo> = {
+  // 수습 기사
+  kn_guard: E("성역 강타", "수호 강타가 성광의 결계 파동이 되어 퍼진다"),
+  kn_whirl: E("폭풍 검무", "대검 회전이 성광을 두르고 폭풍처럼 연달아 휘몰아친다"),
+  kn_wave: E("천월 검기", "초승달 검기가 금빛으로 벼려져 연속으로 쏟아진다"),
+  kn_bulwark: E("불괴의 성벽", "철벽이 무너지지 않는 성벽이 된다", "받는 피해 추가 -10%"),
+  kn_quake: E("대지 붕괴", "갈라진 대지에서 성광 암석이 두 번 솟구친다"),
+  kn_judgment: E("최후의 심판", "빛의 대검이 연이어 두 자루 내리꽂힌다"),
+  kn_l_aegis: E("신성 불멸 성채", "무적 성채가 더 자주 전개되고 성광 대폭발이 두 번 일어난다"),
+  kn_l_excalibur: E("진·성검 해방", "엑스칼리버의 검기가 연속 두 번 전장을 가른다"),
+  kn_l_crusade: E("천상 성전", "하늘의 성검이 금빛 폭우가 되어 쏟아진다"),
+  // 군인
+  so_ap: E("열화우라늄탄", "철갑탄이 장갑째로 꿰뚫는 탄으로 바뀐다", "탄환 관통 추가 +2"),
+  so_napalm: E("백린 네이팜", "수류탄 화염이 꺼지지 않는 백린탄으로 타오른다"),
+  so_burst: E("정예 사수", "점사가 정예 사수의 정밀 연사로 숙련된다"),
+  so_cluster: E("연쇄 집속탄", "자탄이 플라즈마로 달아올라 연쇄 폭발한다"),
+  so_rocket: E("플라즈마 로켓", "추적 로켓이 플라즈마 탄두로 연속 발사된다"),
+  so_airstrike: E("이중 융단 폭격", "공습이 두 차례 연속으로 전장을 쓸어버린다"),
+  so_l_nuke: E("열핵 타격", "전술 핵이 열핵탄두가 되어 연이어 투하된다"),
+  so_l_gunship: E("중무장 건쉽", "건쉽의 기관포와 포격이 플라즈마탄으로 강화된다"),
+  so_l_minigun: E("플라즈마 개틀링", "미니건이 과열을 모르는 플라즈마 개틀링이 된다", "공격 속도 ×1.25 · 관통 추가 +2"),
+  // 견습 궁수
+  ar_ricochet: E("무한 도탄", "화살이 멈추지 않고 적과 적 사이를 튕겨 다닌다", "도탄 추가 +2"),
+  ar_eagle: E("천리안", "매의 눈이 약점을 꿰뚫어 보는 천리안이 된다", "치명타 확률 추가 +10%"),
+  ar_split: E("만개 화살", "갈라지는 화살이 꽃처럼 만개한다"),
+  ar_explosive: E("작렬 화살", "폭발 화살이 태양빛으로 작렬한다"),
+  ar_gale: E("태풍 화살", "바람 화살이 태풍이 되어 연달아 관통한다"),
+  ar_rain: E("하늘을 덮는 화살비", "화살비가 두 번 연속 하늘을 뒤덮는다"),
+  ar_l_storm: E("천궁 폭풍우", "유도 화살 폭풍이 황금빛 폭풍우로 쏟아진다"),
+  ar_l_dragon: E("진룡의 화살", "용의 화살이 두 마리 진룡이 되어 전장을 꿰뚫는다"),
+  ar_l_deadeye: E("신궁 각성", "신궁의 경지를 넘어선다", "치명타 확률 추가 +10%"),
+  // 빙설의 소환사
+  fr_nova: E("절대 영도·극", "빙결 파동이 극광을 머금어 모든 것을 얼린다"),
+  fr_shatter: E("빙결 파쇄", "얼어붙은 적이 극광 결정으로 산산이 부서진다"),
+  fr_lance: E("극광 얼음창", "얼음 창이 극광 창이 되어 연속으로 날아간다"),
+  fr_spikes: E("빙관 가시", "서리 가시가 거대한 빙관이 되어 두 번 솟는다"),
+  fr_blizzard: E("극지 폭풍설", "눈보라가 극지의 폭풍설로 거세진다"),
+  fr_comet: E("쌍둥이 빙하 혜성", "빙하 혜성이 연달아 두 개 떨어진다"),
+  fr_l_iceage: E("영겁의 빙하기", "빙하기가 두 번 연속 전장을 덮는다"),
+  fr_l_domain: E("영구 동토 군림", "절대 영역이 극광의 동토가 되어 더 혹독해진다"),
+  fr_l_lances: E("만 개의 얼음창", "얼음창 난사가 극광 창의 연속 난사가 된다"),
+  // 화염술사
+  py_meteor: E("청염 유성우", "메테오가 청염으로 타올라 더 뜨겁게 떨어진다"),
+  py_ignite: E("업화 점화", "점화의 불길이 꺼지지 않는 업화가 된다"),
+  py_pillar: E("청염 화주", "화염 기둥이 청염 기둥이 되어 연달아 분출한다"),
+  py_ring: E("겁화의 고리", "불의 고리가 두 겹의 청염 고리로 퍼진다"),
+  py_breath: E("진룡의 숨결", "화룡의 숨결이 청염 숨결로 두 번 몰아친다"),
+  py_phoenix: E("청염 불사조", "불사조가 청염 불사조가 되어 연이어 날아오른다"),
+  py_l_sun: E("쌍태양 강림", "태양이 연이어 두 번 떨어져 일대를 증발시킨다"),
+  py_l_hell: E("업화 화신", "지옥불 화신의 오라가 청염 업화로 타오른다"),
+  py_l_apoc: E("멸세의 유성우", "종말의 유성이 청염을 두르고 더 거세게 쏟아진다"),
+  // 기계공학자
+  me_overclock: E("오버로드", "오버클럭의 한계를 풀어 과부하로 구동한다", "공격 속도 ×1.25"),
+  me_missile: E("다탄두 미사일 포드", "유도탄이 과부하 탄두로 개조된다"),
+  me_tesla: E("뇌전 증폭 코일", "연쇄 번개가 증폭되어 두 번 연속 방전된다"),
+  me_drone: E("강습 드론 편대", "전투 드론이 과부하 레이저로 무장한다"),
+  me_mine: E("지뢰 지대", "지뢰 살포가 두 배로 촘촘한 지뢰 지대가 된다"),
+  me_orbital: E("쌍궤도 레이저", "궤도 레이저가 연달아 두 줄기 내려온다"),
+  me_l_sat: E("궤도 섬멸 포대", "섬멸 위성포가 연속 두 번 지면을 녹인다"),
+  me_l_legion: E("드론 대군단", "드론 군단 전체가 과부하 레이저로 무장한다"),
+  me_l_storm: E("초전도 대폭풍", "초전도 폭풍이 과부하 낙뢰로 거세진다"),
+  // 시공의 방랑자
+  ch_stop: E("영겁의 순간", "시간 정지가 황금빛 영겁의 순간이 된다"),
+  ch_echo: E("무한 메아리", "시간의 메아리가 황금빛으로 더 강하게 울린다"),
+  ch_hands: E("황금 시계 바늘", "시계 바늘이 황금 바늘이 되어 더 깊게 벤다"),
+  ch_field: E("시간 소용돌이", "왜곡 영역이 연달아 두 번 펼쳐진다"),
+  ch_collapse: E("시간 대붕괴", "멈춘 적들의 내파가 황금빛 대붕괴로 커진다"),
+  ch_rewind: E("운명 역행", "되감기가 운명 자체를 거스른다"),
+  ch_l_world: E("완전 정지 세계", "세계의 시간이 연이어 두 번 멈춘다"),
+  ch_l_paradox: E("무한 역설", "과거와 미래의 타격이 황금빛 역설로 강해진다"),
+  ch_l_erase: E("완전 말소", "존재 말소가 두 번 연속 시간선을 지운다"),
+  // 원펀맨
+  op_wave: E("진동 파쇄", "충격 진동이 대지를 부수는 파쇄파가 된다", "펀치 범위 추가 +1"),
+  op_barrage: E("초고속 난타", "보통 펀치 난타가 진홍빛 초고속 난타로 두 번 몰아친다"),
+  op_leap: E("운석 낙하 강타", "착지 충격이 운석 낙하처럼 커진다"),
+  op_after: E("신속 잔상 난무", "잔상 난무가 두 번 연속 휘몰아친다"),
+  op_upper: E("대회오리 어퍼컷", "회오리 어퍼컷이 연달아 두 번 하늘을 가른다"),
+  op_serious: E("진심 펀치·극", "진심 펀치가 두 번 연속 일직선을 날려버린다"),
+  op_l_one: E("절대 원 펀치", "필살의 일격이 두 번 연속 작렬한다"),
+  op_l_flurry: E("진심 연속 펀치·극", "주먹 세례가 진홍빛으로 연달아 몰아친다"),
+  op_l_flip: E("대지 전복", "대지 뒤집기가 두 번 연속 일어난다"),
+  // 혈마법사
+  bl_bolt: E("흑혈 탄환", "선혈 탄환이 흑혈로 응축된다"),
+  bl_nova: E("혈해 폭발", "피의 폭발이 흑혈의 혈해로 번진다"),
+  bl_lance: E("혈창 난무", "혈창 부채가 두 번 연속 쏟아진다"),
+  bl_pool: E("피의 늪", "피의 웅덩이가 흑혈의 늪으로 연달아 번진다"),
+  bl_bats: E("흡혈 박쥐 대군", "박쥐 떼가 흑혈 대군이 되어 두 번 몰려든다"),
+  bl_moon: E("쌍홍월", "붉은 달이 연이어 두 번 떠오른다"),
+  bl_l_lord: E("진조 각성", "불사의 진조가 흑혈의 힘에 완전히 눈뜬다"),
+  bl_l_rain: E("혈해 폭우", "핏빛 호우가 흑혈 폭우로 거세진다"),
+  bl_l_spear: E("멸혈 처형창", "처형의 혈창이 연달아 두 번 내리꽂힌다"),
+  // 차원파쇄자
+  ri_shatter: E("차원 파쇄 극대화", "균열 파쇄가 공허를 머금어 폭발한다", "파쇄 피해 ×1.5 · 폭발 범위 +1"),
+  ri_fast: E("균열 폭주", "균열이 폭주하며 더 빨리 파쇄된다", "필요 균열 추가 -1"),
+  ri_collapse: E("붕괴 폭주", "차원 붕괴가 더 빨리 차오른다", "붕괴 필요 처치 수 추가 -4"),
+  ri_blade: E("공간 절단", "차원 참격이 공간째 두 번 연속 잘라낸다"),
+  ri_storm: E("균열 대폭풍", "참격 난무가 공허의 대폭풍으로 거세진다"),
+  ri_void: E("이중 특이점", "특이점이 연이어 두 개 열린다"),
+  ri_l_end: E("종말의 쌍섬", "종말의 일섬이 두 번 연속 화면을 가른다"),
+  ri_l_hole: E("사건의 지평선", "초거대 특이점이 연이어 두 번 열린다"),
+  ri_l_lord: E("균열의 절대자", "균열의 지배자를 넘어선 절대자가 된다", "파쇄 피해 추가 ×1.3"),
+};
+/** 각성 효과의 수치 설명(발동형/상시형 공통 규칙 + 특성별 추가) */
+export function evoEffectText(id: string): string {
+  const e = TRAIT_EVO[id];
+  const base = ACTIVE_TRAITS.has(id) ? "피해 ×1.6 · 재사용 -25% · 시전마다 한 번 더 연속 발동" : "기본 공격 피해 +35%";
+  return e?.extra ? `${base} · ${e.extra}` : base;
+}
+/** 숙련(원래 최대 레벨 초과 ~ Lv7) 단계 설명 */
+export function masteryText(id: string): string {
+  return ACTIVE_TRAITS.has(id) ? "레벨당 이 스킬 피해 +15% · 재사용 -6%" : "레벨당 기본 공격 피해 +8%";
+}
 /** 캐릭터의 모든 특성(전설 포함) */
 export function traitsFor(char: string): TraitDef[] { return TRAITS.filter((t) => t.char === char); }
 /** 레벨업 선택지에 나오는 일반 스킬 특성(rare/epic) */

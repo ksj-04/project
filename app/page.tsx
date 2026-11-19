@@ -22,8 +22,9 @@ import {
 import { currentUser, logout, type SessionUser } from "@/lib/game/auth3d";
 import { loadProgress, applyRunes, recordRun, type Progress } from "@/lib/game/progress3d";
 import { RuneScene, RankingScene, SurvivalScene } from "./_components/MetaScenes";
+import GuideScene from "./_components/GuideScene";
 
-type Screen = "menu" | "select" | "stages" | "gacha" | "game" | "runes" | "ranking" | "survival";
+type Screen = "menu" | "select" | "stages" | "gacha" | "game" | "runes" | "ranking" | "survival" | "guide";
 
 // 메인 메뉴 버튼(public/menu-btn/v3 — 불꽃/덩굴/수정 프레임 아트, 영문+한글 라벨 포함, 배경 투명)
 const MENU_ITEMS: { key: string; label: string; glow: string }[] = [
@@ -134,9 +135,13 @@ export default function Home() {
           {user?.isAdmin
             ? <FrameBadge src="/ui/badge-admin.webp" size="46px" alt="관리자" glow="rgba(255,80,66,0.6)" />
             : user && <FramePlate src="/ui/plate-user.webp" text={user.displayName} size="46px" panel={{ left: 14, right: 12, top: 28, bottom: 28 }} fontSize="14px" color="#ece6d4" glow="rgba(210,180,120,0.4)" />}
+          {screen === "menu" && <GuideButton onClick={() => setScreen("guide")} />}
           <FrameButton src="/ui/btn-logout.webp" size="46px" onClick={handleLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
         </div>
       </div>
+
+      {/* 가이드(게임 하는 방법) */}
+      {screen === "guide" && <GuideScene onBack={() => setScreen("menu")} />}
 
       {/* 메인 메뉴 — 생동감 있는 아트 배경 + 실제 메뉴 버튼 */}
       {screen === "menu" && (
@@ -235,7 +240,7 @@ export default function Home() {
       )}
 
       {/* 풀스크린 씬(메뉴·뽑기·선택·스테이지·룬·랭킹·생존)에는 푸터 없음 */}
-      {!["menu", "gacha", "select", "stages", "runes", "ranking", "survival"].includes(screen) && <SiteFooter className="mt-auto pt-10" />}
+      {!["menu", "gacha", "select", "stages", "runes", "ranking", "survival", "guide"].includes(screen) && <SiteFooter className="mt-auto pt-10" />}
     </main>
   );
 }
@@ -475,6 +480,21 @@ function MenuButton({ img, label, onClick, glowColor }: { img: string; label: st
       <span className="pointer-events-none absolute inset-[9%] rounded-2xl opacity-45 blur-md transition-opacity duration-200 group-hover:opacity-100" style={{ boxShadow: `0 0 22px ${glowColor}` }} />
       <img src={img} alt={label} draggable={false}
         className="relative block h-auto w-full select-none drop-shadow-[0_4px_5px_rgba(0,0,0,0.55)] transition duration-200 group-hover:brightness-110" />
+    </button>
+  );
+}
+
+// 상단 바 작은 '가이드' 버튼 — 펼친 교본 선화 + 금테(다른 프레임 칩과 같은 높이)
+function GuideButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button onClick={onClick} aria-label="가이드 — 게임 하는 방법" title="가이드"
+      className="group flex h-[38px] items-center gap-1.5 rounded-lg px-2.5 transition hover:-translate-y-[1px] active:translate-y-0"
+      style={{ background: "linear-gradient(180deg,#1c263c,#0b111d)", border: "1px solid rgba(233,201,122,0.55)", boxShadow: "inset 0 1px 0 rgba(255,236,182,0.18), 0 3px 8px rgba(0,0,0,0.55)" }}>
+      <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="#e9c97a" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" aria-hidden>
+        <path d="M12 6.5C10 5 6.5 4.5 3.5 5v13c3-.5 6.5 0 8.5 1.5 2-1.5 5.5-2 8.5-1.5V5c-3-.5-6.5 0-8.5 1.5z" />
+        <path d="M12 6.5v13" />
+      </svg>
+      <span className="text-[13px] font-bold tracking-wider text-[#f1dfae] [text-shadow:_0_1px_2px_#000] group-hover:text-white">가이드</span>
     </button>
   );
 }

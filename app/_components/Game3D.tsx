@@ -964,6 +964,7 @@ function BuffArt({ b }: { b: BuffInfo }) {
 
 function BuildPanel({ build }: { build: BuildInfo }) {
   const total = build.buffs.reduce((s, b) => s + b.stacks, 0);
+  const [tip, setTip] = useState<{ b: BuffInfo; x: number; y: number; right: number } | null>(null);
   return (
     <div className="w-full max-w-[460px]">
       <OrnatePanel className="h-full px-4 pb-5 pt-5 sm:px-6">
@@ -1001,18 +1002,26 @@ function BuildPanel({ build }: { build: BuildInfo }) {
             {build.buffs.map((b) => {
               const r = RARITY_UI[b.rarity];
               const maxed = b.max > 0 && b.stacks >= b.max;
+              const show = (el: HTMLElement) => { const rc = el.getBoundingClientRect(); setTip({ b, x: rc.left, y: rc.top + rc.height / 2, right: rc.right }); };
               return (
-                <div key={b.id} title={b.description} className="flex items-center gap-2.5 rounded-xl p-1.5 pr-2.5"
-                  style={{ background: `linear-gradient(90deg,rgba(${r.g},0.16),rgba(10,16,30,0.82) 45%)`, border: `1px solid rgba(${r.g},0.35)` }}>
-                  {/* 아이콘 */}
-                  <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg" style={{ boxShadow: `0 0 0 1.5px rgba(${r.g},0.85), 0 0 10px rgba(${r.g},0.45)` }}>
+                <div key={b.id} className="relative flex items-center gap-2.5 rounded-xl p-1.5 pr-2.5"
+                  style={{ background: b.evolved ? "linear-gradient(90deg,rgba(255,214,107,0.26),rgba(26,18,6,0.85) 50%)" : `linear-gradient(90deg,rgba(${r.g},0.16),rgba(10,16,30,0.82) 45%)`, border: b.evolved ? "1px solid rgba(255,220,130,0.75)" : `1px solid rgba(${r.g},0.35)` }}>
+                  {/* 아이콘 — 마우스를 올리면 상세 툴팁(터치: 탭) */}
+                  <button type="button" aria-label={`${b.title} 상세 보기`}
+                    onMouseEnter={(e) => show(e.currentTarget)} onMouseLeave={() => setTip(null)} onFocus={(e) => show(e.currentTarget)} onBlur={() => setTip(null)}
+                    onClick={(e) => { if (tip?.b.id === b.id) setTip(null); else show(e.currentTarget); }}
+                    className="relative h-11 w-11 shrink-0 cursor-help overflow-hidden rounded-lg transition-transform hover:scale-110 focus:outline-none"
+                    style={{ boxShadow: b.evolved ? "0 0 0 2px #ffe08a, 0 0 14px rgba(255,200,90,0.85)" : `0 0 0 1.5px rgba(${r.g},0.85), 0 0 10px rgba(${r.g},0.45)` }}>
                     <BuffArt b={b} />
-                  </div>
+                    {b.evolved && <span className="pointer-events-none absolute inset-0 shine" />}
+                  </button>
                   {/* 이름 · 등급 · 설명 */}
                   <div className="min-w-0 flex-1 text-left">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate text-[13px] font-black text-white [text-shadow:_0_1px_2px_#000]">{b.title}</span>
-                      <span className="shrink-0 rounded px-1 text-[9px] font-black leading-[14px]" style={{ color: r.c, border: `1px solid rgba(${r.g},0.6)` }}>{r.ko}</span>
+                      <span className="truncate text-[13px] font-black [text-shadow:_0_1px_2px_#000]" style={{ color: b.evolved ? "#ffe9a8" : "#ffffff" }}>{b.title}</span>
+                      {b.evolved
+                        ? <span className="shrink-0 rounded px-1 text-[9px] font-black leading-[14px] text-[#2a1402]" style={{ background: "linear-gradient(180deg,#fff2b8,#f0b43c)" }}>각성</span>
+                        : <span className="shrink-0 rounded px-1 text-[9px] font-black leading-[14px]" style={{ color: r.c, border: `1px solid rgba(${r.g},0.6)` }}>{r.ko}</span>}
                       <span className="shrink-0 text-[9px] font-bold text-slate-400">{KIND_KO[b.kind]}</span>
                     </div>
                     <div className="truncate text-[10.5px] text-slate-400">{b.description}</div>
@@ -1022,13 +1031,7 @@ function BuildPanel({ build }: { build: BuildInfo }) {
                     <span className="text-[17px] font-black leading-none tabular-nums" style={{ color: maxed ? "#ffd36b" : "#ffffff", textShadow: `0 0 8px rgba(${r.g},0.8), 0 1px 2px #000` }}>
                       ×{b.stacks}
                     </span>
-                    {b.max > 0 && b.max <= 8 ? (
-                      <span className="flex gap-[3px]">
-                        {[...Array(b.max)].map((_, i) => (
-                          <span key={i} className="h-[5px] w-[5px] rotate-45 rounded-[1px]" style={{ background: i < b.stacks ? r.c : "rgba(255,255,255,0.14)", boxShadow: i < b.stacks ? `0 0 4px rgba(${r.g},0.9)` : "none" }} />
-                        ))}
-                      </span>
-                    ) : (
+                    {b.max > 0 && b.max <= 8 ? <Pips b={b} /> : (
                       <span className="text-[9px] font-bold text-slate-400">{b.max > 0 ? `최대 ${b.max}` : "무제한"}</span>
                     )}
                   </div>
@@ -1038,6 +1041,79 @@ function BuildPanel({ build }: { build: BuildInfo }) {
           </div>
         )}
       </OrnatePanel>
+      {tip && <BuffTooltip tip={tip} />}
+    </div>
+  );
+}
+
+// 레벨 칸 — 스킬 특성은 고유 레벨(등급색) · 숙련(청백) · Lv8 각성(금별)으로 구분
+function Pips({ b, big = false }: { b: BuffInfo; big?: boolean }) {
+  const r = RARITY_UI[b.rarity];
+  const bl = b.base ?? b.max;
+  const s = big ? 8 : 5;
+  return (
+    <span className="flex items-center" style={{ gap: big ? 5 : 3 }}>
+      {[...Array(b.max)].map((_, i) => {
+        const on = i < b.stacks, evo = b.kind === "skill" && i === b.max - 1, mastery = b.kind === "skill" && i >= bl && !evo;
+        const c = evo ? "#ffd66b" : mastery ? "#bfe6ff" : r.c;
+        return <span key={i} className={evo ? "" : "rotate-45 rounded-[1px]"}
+          style={{ width: evo ? s + 3 : s, height: evo ? s + 3 : s, background: on ? c : "rgba(255,255,255,0.14)", boxShadow: on ? `0 0 ${big ? 7 : 4}px ${c}` : "none", clipPath: evo ? "polygon(50% 0,62% 36%,100% 38%,70% 60%,80% 100%,50% 76%,20% 100%,30% 60%,0 38%,38% 36%)" : undefined }} />;
+      })}
+    </span>
+  );
+}
+
+// 버프 상세 툴팁 — 아이콘 옆(공간이 넓은 쪽)에 고정 위치로 표시
+function BuffTooltip({ tip }: { tip: { b: BuffInfo; x: number; y: number; right: number } }) {
+  const { b } = tip; const r = RARITY_UI[b.rarity];
+  const W = 320;
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const vh = typeof window !== "undefined" ? window.innerHeight : 720;
+  const left = tip.x - W - 14 >= 8 ? tip.x - W - 14 : Math.min(vw - W - 8, tip.right + 14);
+  const top = Math.max(150, Math.min(vh - 150, tip.y));
+  const toneStyle = (t?: string) => t === "evo" ? { chip: "linear-gradient(180deg,#fff2b8,#f0b43c)", ink: "#2a1402", text: "#ffe9a8" }
+    : t === "next" ? { chip: "rgba(255,255,255,0.08)", ink: "#cbd5e1", text: "#94a3b8" }
+    : t === "mastery" ? { chip: "rgba(125,200,255,0.18)", ink: "#bfe6ff", text: "#dbeafe" }
+    : { chip: `rgba(${r.g},0.2)`, ink: r.c, text: "#e2e8f0" };
+  return (
+    <div role="tooltip" className="pointer-events-none fixed z-50" style={{ left, top, width: W, transform: "translateY(-50%)", animation: "tipIn .14s ease-out both" }}>
+      <style>{`@keyframes tipIn{from{opacity:0;transform:translateY(-50%) scale(.96)}to{opacity:1;transform:translateY(-50%) scale(1)}}`}</style>
+      <div className="rounded-2xl p-[1.5px]" style={{ backgroundImage: b.evolved ? "linear-gradient(160deg,#fff2c0,#d9a53e 45%,#6e4f14 70%,#ffe9a8)" : `linear-gradient(160deg,${r.c},rgba(${r.g},0.25) 55%,${r.c})`, boxShadow: `0 18px 40px rgba(0,0,0,0.7), 0 0 22px rgba(${b.evolved ? "255,200,90" : r.g},0.35)` }}>
+        <div className="rounded-[15px] px-4 py-3.5" style={{ background: "linear-gradient(180deg,#141d33 0%,#0a1020 60%,#05080f 100%)" }}>
+          {/* 헤더 */}
+          <div className="flex items-center gap-3">
+            <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl" style={{ boxShadow: b.evolved ? "0 0 0 2px #ffe08a, 0 0 16px rgba(255,200,90,0.8)" : `0 0 0 1.5px ${r.c}` }}><BuffArt b={b} /></div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[10px] font-black tracking-[0.18em]">
+                <span style={{ color: r.c }}>{r.ko}</span><span className="text-slate-500">·</span><span className="text-slate-400">{KIND_KO[b.kind]}</span>
+                {b.evolved && <span className="rounded px-1 leading-[14px] tracking-normal text-[#2a1402]" style={{ background: "linear-gradient(180deg,#fff2b8,#f0b43c)" }}>각성</span>}
+              </div>
+              <div className="truncate text-[17px] font-black leading-tight" style={b.evolved
+                ? { backgroundImage: "linear-gradient(180deg,#fff8de,#ffd66b 55%,#e09a2c)", WebkitBackgroundClip: "text", color: "transparent", filter: "drop-shadow(0 1px 1px #000)" }
+                : { color: "#fff", textShadow: "0 1px 2px #000" }}>{b.title}</div>
+              {b.evolved && b.baseTitle && <div className="text-[10px] font-bold text-amber-200/60">{b.baseTitle}에서 각성</div>}
+            </div>
+            <div className="text-right">
+              <div className="text-[22px] font-black leading-none tabular-nums text-white [text-shadow:_0_1px_2px_#000]">×{b.stacks}</div>
+              <div className="mt-0.5 text-[9px] font-bold text-slate-400">{b.max > 0 ? `최대 ${b.max}` : "무제한"}</div>
+            </div>
+          </div>
+          {b.max > 0 && b.max <= 8 && <div className="mt-2.5 flex justify-center"><Pips b={b} big /></div>}
+          <div className="my-3 h-px w-full" style={{ background: "linear-gradient(90deg,transparent,rgba(243,201,110,0.5),transparent)" }} />
+          {/* 상세 */}
+          <div className="flex flex-col gap-2">
+            {b.detail.map((d) => {
+              const t = toneStyle(d.tone);
+              return (
+                <div key={d.label} className="flex items-start gap-2">
+                  <span className="mt-[1px] shrink-0 rounded px-1.5 text-[9.5px] font-black leading-[16px]" style={{ background: t.chip, color: t.ink }}>{d.tone === "next" ? "🔒 " : ""}{d.label}</span>
+                  <span className="text-[11.5px] leading-[1.45]" style={{ color: t.text }}>{d.text}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
