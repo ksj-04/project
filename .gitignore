@@ -48,3 +48,6 @@ next-env.d.ts
 public/models/enemies/**/Meshy_AI_*
 public/models/enemies/**/*.fbx
 public/models/enemies/**/*.fbm/
+
+# 성능 최적화 전 원본 모델 백업(strip_anim.mjs / simplify_props.mjs 적용 전) — 로컬 보관용
+/_backup_models/

@@ -36,7 +36,7 @@ export default function BossFight() {
         if (q.get("walk")) r.skillCd = 999; else { r.skillIdx = s; r.skillCd = 0.3; }
         document.title = "CAST"; return;
       }
-      await dev.spawnBossNow();
+      await (dev as unknown as { spawnBossNow(k?: string): Promise<void> }).spawnBossNow(q.get("fb") ? `final${q.get("fb")}` : undefined); // fb=1|2: 10웨이브 최종보스
       d.camDist = Number(q.get("cd") ?? "48"); d.camPitch = 0.62; // 보스+스킬 전체가 보이게
       const b = dev.boss; if (!b) { document.title = "NOBOSS"; return; }
       const p = dev.player.position;

@@ -498,6 +498,14 @@ export const BOSS_PROFILES: Record<string, BossProfile> = {
     walk: P_(/Proc_Walk/), walkSpeed: 0.5, attack: P_(/Proc_Attack/), slam: P_(/Proc_Slam/), slamHit: SC_SLAM_HIT,
     skills: [P_(/Proc_Skill_Venom/), P_(/Proc_Skill_Burrow/)],
   },
+  boss_final1: {
+    walk: P_(/Proc_Walk/), walkSpeed: 0.62, attack: P_(/Proc_Attack/), slam: P_(/Proc_Slam/), slamHit: 0.62,
+    skills: [P_(/Proc_Skill_Cleave/), P_(/Proc_Skill_Blink/), P_(/Proc_Skill_Rain/), P_(/Proc_Skill_Nova/), P_(/Proc_Skill_Rend/)],
+  },
+  boss_final2: {
+    walk: P_(/Proc_Walk/), walkSpeed: 0.45, attack: P_(/Proc_Attack/), slam: P_(/Proc_Slam/), slamHit: 0.72,
+    skills: [P_(/Proc_Skill_Leap/), P_(/Proc_Skill_Breath/), P_(/Proc_Skill_Tentacle/), P_(/Proc_Skill_Stars/), P_(/Proc_Skill_Gravity/), P_(/Proc_Skill_Orbs/), P_(/Proc_Skill_Roar/)],
+  },
   boss_dragon: {
     walk: P_(/Proc_Walk/), walkSpeed: 0.28, attack: P_(/Proc_Attack/), slam: P_(/Proc_Attack/), slamHit: 0.62,
     skills: [P_(/Proc_Skill_Meteor/), P_(/Proc_Skill_Breath/)],
@@ -543,6 +551,8 @@ interface RpPose {
   rZ: number; rX: number; rY: number; rE: number; // 오른팔: 내림(z) · 앞으로(x, −=앞) · 수평 스윙(y) · 팔꿈치
   lZ: number; lX: number; lY: number; lE: number;
   legB: number; knee: number; toe: number; legS: number; // 다리: 뒤로 · 무릎 · 발끝 · 벌림
+  lSw: number; rSw: number; lKn: number; rKn: number;  // 보행: 다리별 앞 스윙(+=앞) · 추가 무릎 굽힘
+  hipY: number; hipZ: number; bob: number;             // 엉덩이 요·롤, 상하(+=위)
   shaft: [number, number, number]; blade: [number, number, number]; // 낫: 자루(손→머리)·날 방향(모델 공간)
 }
 const RP_GLIDE: RpPose = {
@@ -550,6 +560,7 @@ const RP_GLIDE: RpPose = {
   rZ: 1.15, rX: -0.45, rY: 0.1, rE: 1.0,
   lZ: 1.05, lX: -0.55, lY: -0.2, lE: 0.7,
   legB: 0.18, knee: 0.4, toe: 0.55, legS: 0,
+  lSw: 0, rSw: 0, lKn: 0, rKn: 0, hipY: 0, hipZ: 0, bob: 0,
   shaft: [-0.22, 1, 0.22], blade: [0, 0.05, 1],
 };
 const lerpN = (a: number, b: number, k: number) => a + (b - a) * k;
@@ -563,8 +574,8 @@ function rpMix(a: RpPose, b: RpPose, k: number): RpPose {
   return o;
 }
 /** 키프레임 [t, 포즈부분] 보간(부분 포즈는 RP_GLIDE 위에 덮어씀) */
-function rpTrack(keys: [number, Partial<RpPose>][]): (t: number) => RpPose {
-  const full = keys.map(([t, p]) => [t, { ...RP_GLIDE, ...p }] as [number, RpPose]);
+function rpTrack(keys: [number, Partial<RpPose>][], base: RpPose = RP_GLIDE): (t: number) => RpPose {
+  const full = keys.map(([t, p]) => [t, { ...base, ...p }] as [number, RpPose]);
   return (t) => {
     if (t <= full[0][0]) return full[0][1];
     for (let i = 0; i < full.length - 1; i++) {
@@ -666,10 +677,217 @@ function reaperClips(root: THREE.Object3D): BossProcClips | null {
   return { walk, attack, skills: [whirl, harvest] };
 }
 
+// ======================================================================
+// 공용 인간형 리그(Mixamo T포즈) — 키프레임 포즈(RpPose) → 클립. aimKey 가 있으면 무기 피벗 방향을 절대 지정.
+// ======================================================================
+const HUMAN_MAP: Record<string, string> = { ...RP_MAP, scy: "weaponPivot" };
+function humanoid(root: THREE.Object3D, withWeapon: boolean) {
+  const R = makeRig(root, HUMAN_MAP);
+  if (!R.hips || !R.armR || !R.upL || (withWeapon && !R.scy)) return null;
+  const hold: THREE.Object3D[] = []; root.traverse((o) => { if ((o as THREE.Bone).isBone) hold.push(o); });
+  const apply = (P: PoseCtx, p: RpPose, spinY = 0) => {
+    P.rot("sp", "x", p.lean * 0.35); P.rot("sp1", "x", p.lean * 0.35); P.rot("sp2", "x", p.lean * 0.3);
+    P.rot("sp", "z", p.roll * 0.5); P.rot("sp1", "z", p.roll * 0.5);
+    P.rot("sp", "y", p.twist * 0.3); P.rot("sp1", "y", p.twist * 0.35); P.rot("sp2", "y", p.twist * 0.35);
+    P.rot("neck", "x", p.head * 0.5); P.rot("head", "x", p.head * 0.5); P.rot("head", "y", p.headYaw);
+    P.rot("armR", "z", p.rZ); P.rot("armR", "x", p.rX); P.rot("armR", "y", p.rY); P.rot("foreR", "y", p.rE);
+    P.rot("armL", "z", -p.lZ); P.rot("armL", "x", p.lX); P.rot("armL", "y", p.lY); P.rot("foreL", "y", -p.lE);
+    for (const [up, leg, foot, sd, sw, kn] of [["upL", "legL", "footL", 1, p.lSw, p.lKn], ["upR", "legR", "footR", -1, p.rSw, p.rKn]] as const) {
+      P.rot(up, "x", p.legB - sw); P.rot(up, "z", sd * p.legS); P.rot(leg, "x", p.knee + kn); P.rot(foot, "x", p.toe - kn * 0.3);
+    }
+    if (p.hipZ) P.rot("hips", "z", p.hipZ);
+    if (p.hipY || spinY) P.rot("hips", "y", p.hipY + spinY);
+    if (p.drop || p.bob) P.move("hips", 0, -p.drop + p.bob, 0);
+  };
+  const clip = (name: string, dur: number, loop: boolean, at: (t: number) => { p: RpPose; spin?: number }) =>
+    bakeRaw(name, R, dur, (t, P) => { const { p, spin } = at(t); apply(P, p, spin ?? 0); }, loop, hold,
+      withWeapon ? [{ key: "scy", chain: RP_CHAIN, target: (t) => { const { p, spin } = at(t); return scytheQuat(p.shaft, p.blade, spin ?? 0); } }] : undefined);
+  return { clip };
+}
+
+// ----- 10웨이브 최종보스 1페이지 「심연의 군주」: 대검(자루 = 손잡이→칼끝, 날 = 칼날 폭 방향) -----
+export const F1 = {
+  cleave: { dur: 2.0, hit: 0.95 },
+  blink: { dur: 2.7, beats: [0.65, 1.35, 2.05] },
+  rain: { dur: 2.6, hit: 1.1 },
+  nova: { dur: 3.0, hit: 0.95, chan: 1.35 },
+  rend: { dur: 2.8, hit: 1.55 },
+  slamHit: 0.62,
+};
+const F1_BASE: RpPose = { ...RP_GLIDE,
+  lean: 0.06, head: 0.05, rZ: 1.25, rX: -0.3, rY: 0.05, rE: 0.45, lZ: 1.3, lX: -0.1, lY: 0, lE: 0.25,
+  legB: 0, knee: 0.06, toe: 0, shaft: [-0.35, -0.72, 0.6], blade: [-0.2, 0.3, -0.9] };
+function final1Clips(root: THREE.Object3D): BossProcClips | null {
+  const H = humanoid(root, true); if (!H) return null;
+  const tr = (k: [number, Partial<RpPose>][]) => rpTrack(k, F1_BASE);
+  // 걷기(1.3초): 위압적인 보폭 — 대검은 오른쪽 아래로 늘어뜨려 칼끝이 땅을 스침
+  const WK = 1.3;
+  const walk = H.clip("Proc_Walk", WK, true, (t) => {
+    const w = (t / WK) * Math.PI * 2, s = Math.sin(w), c = Math.cos(w);
+    return { p: { ...F1_BASE, lSw: s * 0.42, rSw: -s * 0.42, lKn: Math.max(0, c) * 0.55, rKn: Math.max(0, -c) * 0.55, bob: -Math.abs(s) * 0.012,
+      hipY: s * 0.08, twist: -s * 0.12, roll: c * 0.03, lX: -0.1 - s * 0.35, lE: 0.3 + Math.max(0, -s) * 0.3, rX: -0.3 + s * 0.12,
+      shaft: [-0.35 + s * 0.05, -0.72, 0.6 + s * 0.08], head: 0.05 + Math.abs(c) * 0.02 } };
+  });
+  // 기본 공격(1.0초): 오른쪽 위에서 왼쪽 아래로 대각 베기
+  const atk = tr([[0, {}],
+    [0.32, { twist: -0.6, rZ: 0.2, rX: -1.6, rY: -0.5, rE: 0.9, lZ: 0.8, lX: -0.8, lE: 1.0, lean: -0.05, shaft: [-0.4, 0.75, -0.5], blade: [0.3, 0.3, 0.9] }],
+    [0.5, { twist: 0.5, lean: 0.3, rZ: 0.6, rX: -0.9, rY: 0.6, rE: 0.2, lZ: 1.1, lX: -0.4, shaft: [0.6, -0.55, 0.6], blade: [0.5, 0.6, -0.6], drop: 0.02, lSw: 0.3, lKn: 0.25 }],
+    [1.0, {}]]);
+  const attack = H.clip("Proc_Attack", 1.0, false, (t) => ({ p: atk(t) }));
+  // 슬램(1.3초): 양손으로 머리 위까지 들어 올렸다가 땅에 내리꽂기
+  const sl = tr([[0, {}],
+    [0.42, { lean: -0.25, head: -0.2, rZ: -0.2, rX: -2.5, rY: 0.2, rE: 0.4, lZ: -0.3, lX: -2.5, lY: -0.2, lE: 0.5, shaft: [0, 0.6, -0.8], blade: [1, 0, 0] }],
+    [F1.slamHit, { lean: 0.7, head: 0.2, drop: 0.07, rZ: 0.4, rX: -1.3, rE: 0.1, lZ: 0.4, lX: -1.3, lE: 0.1, lSw: 0.45, lKn: 0.5, rSw: -0.3, shaft: [0, -0.65, 0.75], blade: [1, 0, 0] }],
+    [0.95, { lean: 0.65, drop: 0.07, rZ: 0.4, rX: -1.25, lZ: 0.4, lX: -1.25, lSw: 0.45, lKn: 0.5, rSw: -0.3, shaft: [0, -0.7, 0.7], blade: [1, 0, 0] }],
+    [1.3, {}]]);
+  const slam = H.clip("Proc_Slam", 1.3, false, (t) => ({ p: sl(t) }));
+  // 스킬1 심연 참격: 대검을 머리 위로 → 초승달 검기 3줄기를 내리베며 날림
+  const C = F1.cleave;
+  const cv = tr([[0, {}],
+    [0.75, { lean: -0.3, head: -0.25, rZ: -0.25, rX: -2.6, rE: 0.3, lZ: -0.3, lX: -2.6, lE: 0.4, rSw: -0.2, shaft: [0, 0.75, -0.65], blade: [1, 0, 0] }],
+    [C.hit, { lean: 0.6, head: 0.15, drop: 0.05, rZ: 0.3, rX: -1.4, rE: 0.1, lZ: 0.35, lX: -1.4, lE: 0.1, lSw: 0.5, lKn: 0.45, rSw: -0.35, shaft: [0, -0.4, 0.9], blade: [1, 0, 0] }],
+    [1.45, { lean: 0.55, drop: 0.05, rZ: 0.3, rX: -1.35, lZ: 0.35, lX: -1.35, lSw: 0.5, lKn: 0.45, rSw: -0.35, shaft: [0, -0.45, 0.88], blade: [1, 0, 0] }],
+    [C.dur, {}]]);
+  const cleave = H.clip("Proc_Skill_Cleave", C.dur, false, (t) => ({ p: cv(t) }));
+  // 스킬2 그림자 순보 연참: 박자마다 순간이동 → 좌·우·좌 수평 베기
+  const B = F1.blink;
+  const hor = (dir: 1 | -1): Partial<RpPose> => ({ twist: dir * 0.7, lean: 0.25, rZ: 0.5, rX: -1.1, rY: dir * 0.8, rE: 0.15, lZ: 1.0, lX: -0.4, shaft: [dir * 0.9, -0.05, 0.45], blade: [0, 0, dir * -1], lSw: 0.25, lKn: 0.3, drop: 0.03 });
+  const wind = (dir: 1 | -1): Partial<RpPose> => ({ twist: -dir * 0.75, rZ: 0.5, rX: -0.9, rY: -dir * 0.9, rE: 0.6, lZ: 1.0, lX: -0.5, shaft: [-dir * 0.85, 0.2, -0.4], blade: [0, 0.3, dir], drop: 0.04, knee: 0.3 });
+  const bk = tr([[0, {}], [B.beats[0] - 0.2, wind(-1)], [B.beats[0], hor(-1)], [B.beats[1] - 0.2, wind(1)], [B.beats[1], hor(1)], [B.beats[2] - 0.2, wind(-1)], [B.beats[2], hor(-1)], [B.dur, {}]]);
+  const blink = H.clip("Proc_Skill_Blink", B.dur, false, (t) => ({ p: bk(t) }));
+  // 스킬3 공허의 검우: 대검을 하늘로 치켜든 뒤 땅에 꽂으며 무릎 꿇음 → 하늘에서 검들이 쏟아짐
+  const RN = F1.rain;
+  const rn = tr([[0, {}],
+    [0.85, { lean: -0.35, head: -0.5, rZ: -1.2, rX: -0.3, rE: 0.1, lZ: 0.3, lX: 0.2, lY: 0.4, lE: 0.2, shaft: [-0.1, 1, 0.1], blade: [1, 0, 0] }],
+    [RN.hit, { lean: 0.55, head: 0.25, drop: 0.16, rZ: 0.6, rX: -1.0, rE: 0.2, lZ: 0.9, lX: -0.6, lE: 0.6, lSw: 0.7, lKn: 1.0, rSw: -0.5, rKn: 1.2, shaft: [-0.05, -1, 0.15], blade: [1, 0, 0] }],
+    [2.0, { lean: 0.5, head: 0.15, drop: 0.16, rZ: 0.6, rX: -1.0, rE: 0.2, lZ: 0.9, lX: -0.6, lE: 0.6, lSw: 0.7, lKn: 1.0, rSw: -0.5, rKn: 1.2, shaft: [-0.05, -1, 0.15], blade: [1, 0, 0] }],
+    [RN.dur, {}]]);
+  const rain = H.clip("Proc_Skill_Rain", RN.dur, false, (t) => ({ p: rn(t) }));
+  // 스킬4 심연 폭발: 대검을 땅에 꽂고 양팔로 버팀(인력 채널) → 폭발 후 뽑아 듦
+  const NV = F1.nova;
+  const plant: Partial<RpPose> = { lean: 0.35, head: -0.1, drop: 0.1, rZ: 0.8, rX: -0.9, rY: 0.35, rE: 0.4, lZ: 0.8, lX: -0.9, lY: -0.35, lE: 0.4, lSw: 0.35, lKn: 0.6, rSw: -0.2, rKn: 0.4, shaft: [0, -1, 0.2], blade: [1, 0, 0] };
+  const nv = tr([[0, {}],
+    [0.7, { lean: -0.2, head: -0.3, rZ: -0.1, rX: -2.4, rE: 0.4, lZ: -0.1, lX: -2.4, lE: 0.5, shaft: [0, 1, 0.2], blade: [1, 0, 0] }],
+    [NV.hit, plant], [NV.hit + NV.chan - 0.05, { ...plant, head: -0.45, lean: 0.2 }],
+    [NV.hit + NV.chan + 0.2, { lean: -0.2, head: -0.35, rZ: 0.2, rX: -1.8, rE: 0.3, lZ: 1.0, lX: -0.2, shaft: [-0.2, 0.9, 0.3], blade: [1, 0, 0] }],
+    [NV.dur, {}]]);
+  const nova = H.clip("Proc_Skill_Nova", NV.dur, false, (t) => ({ p: nv(t) }));
+  // 스킬5 차원 절단: 웅크려 힘을 모은 뒤 X자로 두 번 베어 공간을 가름
+  const RD = F1.rend;
+  const rd = tr([[0, {}],
+    [0.9, { lean: 0.45, drop: 0.12, knee: 0.55, rZ: 0.6, rX: -0.3, rY: -0.9, rE: 0.8, lZ: 0.9, lX: -0.6, twist: -0.8, shaft: [-0.7, -0.4, -0.55], blade: [0, 1, 0] }],
+    [1.2, { lean: 0.1, drop: 0.02, twist: 0.6, rZ: -0.4, rX: -1.6, rY: 0.5, rE: 0.2, lZ: 0.8, lX: -0.7, shaft: [0.65, 0.65, 0.4], blade: [-0.5, 0.5, 0.7], lSw: 0.3 }],
+    [RD.hit, { lean: 0.4, drop: 0.06, twist: -0.6, rZ: 0.7, rX: -1.2, rY: -0.6, rE: 0.2, lZ: 0.8, lX: -0.7, shaft: [-0.7, -0.5, 0.5], blade: [0.5, 0.5, 0.7], lSw: 0.4, lKn: 0.35 }],
+    [2.1, { lean: 0.35, drop: 0.05, twist: -0.5, rZ: 0.7, rX: -1.15, rY: -0.55, lZ: 0.8, lX: -0.7, shaft: [-0.7, -0.55, 0.45], blade: [0.5, 0.5, 0.7], lSw: 0.4, lKn: 0.35 }],
+    [RD.dur, {}]]);
+  const rend = H.clip("Proc_Skill_Rend", RD.dur, false, (t) => ({ p: rd(t) }));
+  return { walk, attack, slam, skills: [cleave, blink, rain, nova, rend] };
+}
+
+// ----- 10웨이브 최종보스 2페이지 「공허의 포식자」: 웅크린 거대 괴수(무기 없음) -----
+export const F2 = {
+  leap: { dur: 2.7, hit: 1.85, leap: [0.6, 1.8] as [number, number] },
+  breath: { dur: 3.4, start: 0.95, end: 2.85 },
+  tentacle: { dur: 2.6, hit: 0.85 },
+  stars: { dur: 2.8, hit: 1.15 },
+  gravity: { dur: 3.6, hit: 0.85, chan: 2.0 },
+  orbs: { dur: 2.6, shots: [0.8, 1.3, 1.8] },
+  roar: { dur: 3.0, hit: 0.95 },
+  slamHit: 0.72,
+};
+export function f2BreathYaw(t: number): number {
+  const u = clamp01((t - F2.breath.start) / (F2.breath.end - F2.breath.start));
+  return Math.sin(u * Math.PI * 2) * 0.7; // 좌→우→좌 크게 휩쓸기
+}
+const F2_BASE: RpPose = { ...RP_GLIDE,
+  lean: 0.45, head: -0.25, headYaw: 0, rZ: 1.15, rX: -0.75, rY: 0.15, rE: 0.55, lZ: 1.15, lX: -0.75, lY: -0.15, lE: 0.55,
+  legB: -0.15, knee: 0.4, toe: -0.1, legS: 0.12 };
+function final2Clips(root: THREE.Object3D): BossProcClips | null {
+  const H0 = humanoid(root, false); if (!H0) return null;
+  // 다리 아래 촉수 일부가 종아리에 스킨돼 있어 무릎을 크게 굽히면 촉수 조각이 땅으로 튐 → 무릎·다리 동작을 절반으로 눌러 구움
+  const tame = (p: RpPose): RpPose => ({ ...p, knee: F2_BASE.knee + (p.knee - F2_BASE.knee) * 0.45, lKn: p.lKn * 0.4, rKn: p.rKn * 0.4, legB: F2_BASE.legB + (p.legB - F2_BASE.legB) * 0.5 });
+  const H = { clip: (name: string, dur: number, loop: boolean, at: (t: number) => { p: RpPose; spin?: number }) => H0.clip(name, dur, loop, (t) => { const r = at(t); return { ...r, p: tame(r.p) }; }) };
+  const tr = (k: [number, Partial<RpPose>][]) => rpTrack(k, F2_BASE);
+  // 걷기(1.9초): 육중하게 좌우로 기우뚱 — 팔은 앞으로 늘어져 흔들림
+  const WK = 1.9;
+  const walk = H.clip("Proc_Walk", WK, true, (t) => {
+    const w = (t / WK) * Math.PI * 2, s = Math.sin(w), c = Math.cos(w);
+    // 다리 아래로 촉수가 스킨돼 있어 보폭이 크면 촉수가 땅까지 휘청 → 짧은 보폭 + 큰 몸통 기우뚱으로 무게감
+    return { p: { ...F2_BASE, lSw: s * 0.2, rSw: -s * 0.2, bob: -Math.abs(s) * 0.02,
+      hipZ: s * 0.11, roll: -s * 0.1, twist: -s * 0.16, lX: -0.75 - s * 0.3, rX: -0.75 + s * 0.3, lE: 0.55 + Math.max(0, s) * 0.3, rE: 0.55 + Math.max(0, -s) * 0.3,
+      head: -0.25 + Math.abs(c) * 0.05, headYaw: s * 0.1 } };
+  });
+  // 할퀴기(1.2초)
+  const atk = tr([[0, {}],
+    [0.4, { twist: -0.7, rZ: 0.4, rX: -1.7, rY: -0.6, rE: 1.0, lean: 0.3, head: -0.35 }],
+    [0.6, { twist: 0.6, rZ: 0.9, rX: -0.9, rY: 0.8, rE: 0.2, lean: 0.6, drop: 0.03, lSw: 0.25, lKn: 0.25 }],
+    [1.2, {}]]);
+  const attack = H.clip("Proc_Attack", 1.2, false, (t) => ({ p: atk(t) }));
+  // 슬램(1.45초): 양팔 들어 내리찍기
+  const sl = tr([[0, {}],
+    [0.5, { lean: -0.15, head: -0.6, rZ: -0.3, rX: -2.3, rE: 0.6, lZ: -0.3, lX: -2.3, lE: 0.6, bob: 0.03 }],
+    [F2.slamHit, { lean: 0.85, head: 0.1, drop: 0.08, rZ: 0.6, rX: -1.3, rE: 0.1, lZ: 0.6, lX: -1.3, lE: 0.1, knee: 0.7 }],
+    [1.05, { lean: 0.8, drop: 0.08, rZ: 0.6, rX: -1.25, lZ: 0.6, lX: -1.25, knee: 0.7 }],
+    [1.45, {}]]);
+  const slam = H.clip("Proc_Slam", 1.45, false, (t) => ({ p: sl(t) }));
+  // 스킬1 포식 도약
+  const L = F2.leap;
+  const lp = tr([[0, {}],
+    [L.leap[0], { lean: 0.8, drop: 0.12, knee: 0.9, head: -0.5, rZ: 1.3, rX: 0.3, lZ: 1.3, lX: 0.3 }],                 // 웅크림
+    [L.leap[0] + 0.35, { lean: -0.1, bob: 0.05, knee: 0.1, legB: 0.3, head: -0.6, rZ: -0.4, rX: -2.2, rE: 0.4, lZ: -0.4, lX: -2.2, lE: 0.4 }], // 도약(팔 치켜듦)
+    [L.hit, { lean: 0.9, drop: 0.1, knee: 0.8, head: 0.15, rZ: 0.5, rX: -1.3, rE: 0.1, lZ: 0.5, lX: -1.3, lE: 0.1 }],     // 착지 강타
+    [2.2, { lean: 0.85, drop: 0.09, knee: 0.75, rZ: 0.5, rX: -1.25, lZ: 0.5, lX: -1.25 }],
+    [L.dur, {}]]);
+  const leap = H.clip("Proc_Skill_Leap", L.dur, false, (t) => ({ p: lp(t) }));
+  // 스킬2 공허 브레스: 몸을 젖혀 들이마셨다가 머리를 앞으로 내밀고 좌우로 휩쓸며 토해냄
+  const BR = F2.breath;
+  const breath = H.clip("Proc_Skill_Breath", BR.dur, false, (t) => {
+    const inhale = env(t, 0, 0.7, 0.75, BR.start), blow = env(t, BR.start - 0.15, BR.start, BR.end, BR.dur - 0.05);
+    const yaw = blow > 0.01 ? f2BreathYaw(t) : 0;
+    const p = rpMix(F2_BASE, { ...F2_BASE, lean: -0.1, head: -0.8, rZ: 0.6, rX: -0.3, rY: 0.6, lZ: 0.6, lX: -0.3, lY: -0.6, bob: 0.02 }, inhale);
+    return { p: { ...rpMix(p, { ...F2_BASE, lean: 0.55, head: 0.15, rZ: 1.2, rX: -0.4, lZ: 1.2, lX: -0.4, knee: 0.5 }, blow), twist: yaw * blow * 0.55, headYaw: yaw * blow * 0.5 } };
+  });
+  // 스킬3 촉수 지옥: 양손을 땅에 박음
+  const TN = F2.tentacle;
+  const tn = tr([[0, {}],
+    [0.55, { lean: 0.1, head: -0.6, rZ: -0.2, rX: -2.1, lZ: -0.2, lX: -2.1, bob: 0.02 }],
+    [TN.hit, { lean: 1.0, drop: 0.12, head: 0.1, rZ: 0.8, rX: -1.4, rE: 0.05, lZ: 0.8, lX: -1.4, lE: 0.05, knee: 0.85 }],
+    [2.1, { lean: 0.95, drop: 0.12, head: 0.0, rZ: 0.8, rX: -1.35, lZ: 0.8, lX: -1.35, knee: 0.85 }],
+    [TN.dur, {}]]);
+  const tentacle = H.clip("Proc_Skill_Tentacle", TN.dur, false, (t) => ({ p: tn(t) }));
+  // 스킬4 별의 붕괴: 하늘을 향해 양팔을 벌리고 포효
+  const ST = F2.stars;
+  const raiseSky: Partial<RpPose> = { lean: -0.35, head: -0.9, rZ: -0.9, rX: -0.6, rE: 0.2, lZ: -0.9, lX: -0.6, lE: 0.2, bob: 0.03, legS: 0.25 };
+  const stp = tr([[0, {}], [0.8, raiseSky], [ST.hit, { ...raiseSky, lean: -0.45, head: -1.0 }], [2.1, raiseSky], [ST.dur, {}]]);
+  const stars = H.clip("Proc_Skill_Stars", ST.dur, false, (t) => ({ p: { ...stp(t), headYaw: Math.sin(t * 22) * 0.05 * env(t, 0.8, 1.0, 2.0, 2.3) } }));
+  // 스킬5 중력 붕괴: 양팔을 크게 벌려 끌어당김(채널) → 두 팔을 모아 붕괴
+  const GV = F2.gravity;
+  const spread: Partial<RpPose> = { lean: 0.05, head: -0.35, rZ: 0.2, rX: -0.4, rY: -0.3, rE: 0.2, lZ: 0.2, lX: -0.4, lY: 0.3, lE: 0.2, legS: 0.3, knee: 0.5, drop: 0.04 };
+  const gv = tr([[0, {}], [GV.hit, spread], [GV.hit + GV.chan - 0.3, { ...spread, rY: 0.0, lY: 0.0, rX: -0.9, lX: -0.9 }],
+    [GV.hit + GV.chan, { lean: 0.6, head: 0.1, rZ: 0.9, rX: -1.5, rY: 0.7, rE: 0.4, lZ: 0.9, lX: -1.5, lY: -0.7, lE: 0.4, drop: 0.08, knee: 0.7 }],
+    [GV.dur, {}]]);
+  const gravity = H.clip("Proc_Skill_Gravity", GV.dur, false, (t) => ({ p: gv(t) }));
+  // 스킬6 공허 구체: 박자마다 양손을 번갈아 앞으로 내지름
+  const OB = F2.orbs;
+  const push = (r: boolean): Partial<RpPose> => r ? { twist: 0.4, rZ: 0.3, rX: -1.5, rY: 0.1, rE: 0.0, lean: 0.5 } : { twist: -0.4, lZ: 0.3, lX: -1.5, lY: -0.1, lE: 0.0, lean: 0.5 };
+  const ob = tr([[0, {}], [OB.shots[0] - 0.25, { twist: -0.4, rE: 1.2, rX: -0.6, lean: 0.3 }], [OB.shots[0], push(true)],
+    [OB.shots[1] - 0.2, { twist: 0.4, lE: 1.2, lX: -0.6, lean: 0.3 }], [OB.shots[1], push(false)],
+    [OB.shots[2] - 0.2, { twist: -0.4, rE: 1.2, rX: -0.6, lean: 0.3 }], [OB.shots[2], push(true)], [OB.dur, {}]]);
+  const orbs = H.clip("Proc_Skill_Orbs", OB.dur, false, (t) => ({ p: ob(t) }));
+  // 스킬7 종말의 포효
+  const RO = F2.roar;
+  const roarP: Partial<RpPose> = { lean: -0.3, head: -0.75, rZ: 0.3, rX: -0.6, rY: -0.5, rE: 0.5, lZ: 0.3, lX: -0.6, lY: 0.5, lE: 0.5, legS: 0.3, knee: 0.55, drop: 0.05 };
+  const ro = tr([[0, {}], [0.6, { lean: 0.8, head: 0.2, rZ: 1.2, lZ: 1.2, rX: -0.2, lX: -0.2, drop: 0.08, knee: 0.7 }], [RO.hit, roarP], [2.4, roarP], [RO.dur, {}]]);
+  const roar = H.clip("Proc_Skill_Roar", RO.dur, false, (t) => ({ p: { ...ro(t), headYaw: Math.sin(t * 26) * 0.06 * env(t, RO.hit, RO.hit + 0.1, 2.3, 2.5) } }));
+  return { walk, attack, slam, skills: [leap, breath, tentacle, stars, gravity, orbs, roar] };
+}
+
 /** 절차적 클립을 쓰는 보스 템플릿 id → 빌더 (root = 정규화(키 1)된 템플릿 루트, 레스트 포즈 상태) */
 export function buildBossProcClips(id: string, root: THREE.Object3D, emb: THREE.AnimationClip[] = []): BossProcClips | null {
   if (id === "boss_scorpion") return scorpionClips(root, emb[0] ?? null);
   if (id === "reaper") return reaperClips(root);
+  if (id === "boss_final1") return final1Clips(root);
+  if (id === "boss_final2") return final2Clips(root);
   if (id === "boss_dragon") return dragonClips(root);
   if (id === "boss_zombieking") return zombieKingClips(root);
   return null;

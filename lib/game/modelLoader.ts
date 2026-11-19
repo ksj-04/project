@@ -31,8 +31,32 @@ function cutClip(clip: THREE.AnimationClip | null, cut?: ClipCut): THREE.Animati
   return THREE.AnimationUtils.subclip(clip, `${clip.name}_cut`, Math.round(cut.from * fps), Math.round(cut.to * fps), fps);
 }
 
-async function exists(url: string): Promise<boolean> {
-  try { const r = await fetch(url, { method: "HEAD" }); return r.ok; } catch { return false; }
+// 파일 존재 확인(HEAD) — 결과를 세션 동안 캐시해 재시작·챕터 이동 때 같은 404/200 왕복을 반복하지 않는다.
+const existsCache = new Map<string, Promise<boolean>>();
+function exists(url: string): Promise<boolean> {
+  let p = existsCache.get(url);
+  if (!p) {
+    p = fetch(url, { method: "HEAD" }).then((r) => r.ok, () => false);
+    existsCache.set(url, p);
+  }
+  return p;
+}
+
+// 공용 GLTFLoader(meshopt 디코더 포함) — 호출마다 새 로더를 만들지 않는다.
+let sharedGltf: GLTFLoader | null = null;
+function gltfLoader(): GLTFLoader {
+  if (!sharedGltf) { sharedGltf = new GLTFLoader(); sharedGltf.setMeshoptDecoder(MeshoptDecoder); }
+  return sharedGltf;
+}
+
+// 비동기 로드 결과 메모이즈 — 같은 키는 한 번만 내려받고 파싱한다(재시작/챕터 이동 시 즉시 재사용).
+// 실패(null/예외)는 캐시하지 않아 다음 호출에서 다시 시도한다.
+function memo<T>(cache: Map<string, Promise<T | null>>, key: string, load: () => Promise<T | null>): Promise<T | null> {
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const p = load().then((v) => { if (v == null) cache.delete(key); return v; }, (e) => { cache.delete(key); throw e; });
+  cache.set(key, p);
+  return p;
 }
 
 interface Slot { obj: THREE.Object3D; animations: THREE.AnimationClip[]; }
@@ -228,8 +252,7 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
   if (typeof window === "undefined" || !charId) return null;
   const base = `/models/${encodeURIComponent(charId)}`;
   const fbxL = new FBXLoader();
-  const gltfL = new GLTFLoader();
-  gltfL.setMeshoptDecoder(MeshoptDecoder); // meshopt 압축 GLB 대비(비압축이면 무해)
+  const gltfL = gltfLoader(); // meshopt 압축 GLB 대비(비압축이면 무해)
 
   const modelSlot = await loadSlot(fbxL, gltfL, base, "model");
   if (!modelSlot) return null; // 모델 없음 → 도형 폴백
@@ -375,12 +398,16 @@ function flattenRootMotion(clip: THREE.AnimationClip): THREE.AnimationClip {
 }
 
 // 환경 프롭(나무/바위/풀 등) GLB 로드 — 유닛 키(1.0)로 정규화한 템플릿 반환(복제해서 배치)
-export async function loadEnvModel(name: string): Promise<THREE.Group | null> {
-  if (typeof window === "undefined") return null;
+// 템플릿은 세션 동안 캐시(호출부는 항상 clone 해서 쓰므로 공유 안전).
+const envModelCache = new Map<string, Promise<THREE.Group | null>>();
+export function loadEnvModel(name: string): Promise<THREE.Group | null> {
+  if (typeof window === "undefined") return Promise.resolve(null);
+  return memo(envModelCache, name, () => loadEnvModelImpl(name));
+}
+async function loadEnvModelImpl(name: string): Promise<THREE.Group | null> {
   const url = `/models/env/${encodeURIComponent(name)}.glb`;
   if (!(await exists(url))) return null;
-  const gltfL = new GLTFLoader();
-  gltfL.setMeshoptDecoder(MeshoptDecoder); // meshopt(EXT_meshopt_compression) 압축 GLB 디코드 — three 내장 디코더(외부 파일 불필요)
+  const gltfL = gltfLoader(); // meshopt(EXT_meshopt_compression) 압축 GLB 디코드 — three 내장 디코더(외부 파일 불필요)
   const gltf = await new Promise<GLTF>((res, rej) => gltfL.load(url, res, undefined, rej)).catch(() => null);
   if (!gltf) return null;
   const root = gltf.scene;
@@ -402,7 +429,7 @@ export async function loadTerrainModel(name: string): Promise<THREE.Group | null
   if (typeof window === "undefined" || !name) return null;
   const url = `/models/env/terrain/${encodeURIComponent(name)}.glb`;
   if (!(await exists(url))) return null;
-  const gltfL = new GLTFLoader();
+  const gltfL = gltfLoader();
   const gltf = await new Promise<GLTF>((res, rej) => gltfL.load(url, res, undefined, rej)).catch(() => null);
   if (!gltf) return null;
   const root = gltf.scene;
@@ -411,11 +438,16 @@ export async function loadTerrainModel(name: string): Promise<THREE.Group | null
 }
 
 // 인스턴싱용 원본 지오메트리(정규화 X, GLB 원좌표). 잔디 카펫 등 대량 배치(InstancedMesh)용.
-export async function loadInstanceTemplate(name: string): Promise<{ geometry: THREE.BufferGeometry } | null> {
-  if (typeof window === "undefined" || !name) return null;
+// 지오메트리는 세션 동안 캐시(호출부는 읽기 전용으로 사용하거나 clone 후 가공).
+const instanceTplCache = new Map<string, Promise<{ geometry: THREE.BufferGeometry } | null>>();
+export function loadInstanceTemplate(name: string): Promise<{ geometry: THREE.BufferGeometry } | null> {
+  if (typeof window === "undefined" || !name) return Promise.resolve(null);
+  return memo(instanceTplCache, name, () => loadInstanceTemplateImpl(name));
+}
+async function loadInstanceTemplateImpl(name: string): Promise<{ geometry: THREE.BufferGeometry } | null> {
   const url = `/models/env/${encodeURIComponent(name)}.glb`;
   if (!(await exists(url))) return null;
-  const gltfL = new GLTFLoader();
+  const gltfL = gltfLoader();
   const gltf = await new Promise<GLTF>((res, rej) => gltfL.load(url, res, undefined, rej)).catch(() => null);
   if (!gltf) return null;
   let geo: THREE.BufferGeometry | null = null;
@@ -427,11 +459,15 @@ export async function loadInstanceTemplate(name: string): Promise<{ geometry: TH
 // - 각 서브메시의 머티리얼 색을 버텍스 컬러로 베이크(버텍스 컬러가 이미 있으면 머티리얼 색을 곱함) → 단일 vertexColors 머티리얼로 렌더 가능.
 // - 월드 변환 적용 후 position/normal/color 만 남겨 병합(속성 불일치 방지).
 // - 바닥(minY)·수평 중심을 원점에 맞추고 높이를 1단위로 정규화 → 호출부에서 scale=원하는 월드 높이로 배치.
-export async function loadMergedTemplate(name: string): Promise<{ geometry: THREE.BufferGeometry } | null> {
-  if (typeof window === "undefined" || !name) return null;
+const mergedTplCache = new Map<string, Promise<{ geometry: THREE.BufferGeometry } | null>>();
+export function loadMergedTemplate(name: string): Promise<{ geometry: THREE.BufferGeometry } | null> {
+  if (typeof window === "undefined" || !name) return Promise.resolve(null);
+  return memo(mergedTplCache, name, () => loadMergedTemplateImpl(name));
+}
+async function loadMergedTemplateImpl(name: string): Promise<{ geometry: THREE.BufferGeometry } | null> {
   const url = `/models/env/${encodeURIComponent(name)}.glb`;
   if (!(await exists(url))) return null;
-  const gltfL = new GLTFLoader();
+  const gltfL = gltfLoader();
   const gltf = await new Promise<GLTF>((res, rej) => gltfL.load(url, res, undefined, rej)).catch(() => null);
   if (!gltf) return null;
   const parts: THREE.BufferGeometry[] = [];
@@ -588,6 +624,29 @@ function regripSkinnedProps(root: THREE.Object3D, id: string) {
   }
 }
 
+// 대검 등 독립 무기 GLB를 "weaponPivot"(손 자식)에 부착 — 피벗 로컬 = 바인드 모델 좌표계 회전(단위),
+// 무기 로컬: 손잡이 중심이 원점, 칼끝 방향 = +X, 칼날 폭 방향 = −Z (bossAnim 의 scytheQuat 규약과 동일).
+// 원본 검: +Y 로 뻗음(y=0 칼끝 … 가드 y≈0.76 … 손잡이 … 폼멜 y≈0.98), 폭은 X.
+async function attachAimWeapon(root: THREE.Object3D, url: string, gltf: GLTFLoader, o: { grip: number; length: number }) {
+  const hand = findBone(root, "righthand"); if (!hand) return;
+  if (!(await exists(url))) { console.warn(`[enemy-model] ${url} 없음`); return; }
+  const g = await new Promise<GLTF>((res, rej) => gltf.load(url, res, undefined, rej)).catch(() => null); if (!g) return;
+  g.scene.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(g.scene); const L = bb.max.y - bb.min.y || 1;
+  const gripY = bb.min.y + L * o.grip, s = o.length / L;
+  // 무기 → 피벗 로컬: 평행이동(−그립) → 축 교환(−Y→+X, +X→−Z, Z→ −Y·…) → 스케일
+  const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0)); // 열: 원본 X,Y,Z 가 가는 곳
+  const xf = new THREE.Matrix4().makeScale(s, s, s).multiply(basis).multiply(new THREE.Matrix4().makeTranslation(-(bb.min.x + bb.max.x) / 2, -gripY, -(bb.min.z + bb.max.z) / 2));
+  const holder = new THREE.Group(); holder.name = "weaponMesh";
+  g.scene.traverse((c) => { const m = c as THREE.Mesh; if (!m.isMesh) return; const geo = m.geometry.clone().applyMatrix4(m.matrixWorld).applyMatrix4(xf); const mesh = new THREE.Mesh(geo, m.material); mesh.castShadow = true; mesh.frustumCulled = false; holder.add(mesh); });
+  root.updateMatrixWorld(true);
+  const hw = hand.getWorldPosition(new THREE.Vector3());
+  const pivot = new THREE.Object3D(); pivot.name = "weaponPivot";
+  new THREE.Matrix4().copy(hand.matrixWorld).invert().multiply(new THREE.Matrix4().makeTranslation(hw.x, hw.y, hw.z)).decompose(pivot.position, pivot.quaternion, pivot.scale);
+  pivot.userData.tip = [(gripY - bb.min.y) * s, 0, 0]; // 칼끝 = 그립에서 +X 로 (gripY − minY)·s
+  pivot.add(holder); hand.add(pivot);
+}
+
 // 설정된 몬스터의 무기 프롭 GLB를 손 본에 부착(정규화·중심 조정 끝난 root에 대해 호출).
 async function attachEnemyProps(root: THREE.Object3D, base: string, id: string, gltf: GLTFLoader, outline: boolean) {
   const specs = ENEMY_ATTACH[id];
@@ -625,11 +684,16 @@ async function attachEnemyProps(root: THREE.Object3D, base: string, id: string, 
 
 // outline=true: 스타일라이즈드(버텍스컬러) 몬스터는 툰 외곽선 유지(절차적 적과 룩 일치).
 // outline=false(기본): 사실적 Mixamo 모델(고블린 등)은 외곽선 제외.
-export async function loadEnemyTemplate(id: string, outline = false): Promise<EnemyTemplate | null> {
-  if (typeof window === "undefined" || !id) return null;
+// 템플릿은 세션 동안 캐시 — 엔진은 SkeletonUtils.clone 으로만 사용(원본 불변)하므로 재시작/챕터 이동 때 즉시 재사용.
+const enemyTplCache = new Map<string, Promise<EnemyTemplate | null>>();
+export function loadEnemyTemplate(id: string, outline = false): Promise<EnemyTemplate | null> {
+  if (typeof window === "undefined" || !id) return Promise.resolve(null);
+  return memo(enemyTplCache, `${id}|${outline ? 1 : 0}`, () => loadEnemyTemplateImpl(id, outline));
+}
+async function loadEnemyTemplateImpl(id: string, outline: boolean): Promise<EnemyTemplate | null> {
   const base = `/models/enemies/${encodeURIComponent(id)}`;
   const fbxL = new FBXLoader();
-  const gltfL = new GLTFLoader();
+  const gltfL = gltfLoader();
   const m = await loadSlot(fbxL, gltfL, base, "model");
   if (!m) return null;
   const clipOf = async (n: string) => (await loadSlot(fbxL, gltfL, base, n))?.animations?.[0] ?? null;
@@ -670,6 +734,7 @@ export async function loadEnemyTemplate(id: string, outline = false): Promise<En
   // 절차적 본 애니(삼두룡/좀비왕): GLB 클립이 정지 포즈라 걷기/공격/스킬 클립을 코드로 구워 교체.
   // 레스트 포즈 상태에서 만들어야 하므로 소품 부착/믹서 적용 전에 호출.
   if (id === "reaper") rigScythe(root); // 낫을 피벗으로 분리(절차적 클립이 피벗 방향 제어)
+  if (id === "boss_final1") await attachAimWeapon(root, `${base}/weapon_sword.glb`, gltfL, { grip: 0.86, length: 0.72 }); // 대검(몸 키의 72%)
   const proc = buildBossProcClips(id, root, emb);
   regripSkinnedProps(root, id);
   await attachEnemyProps(root, base, id, gltfL, outline);
