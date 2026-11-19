@@ -19,8 +19,9 @@ import {
   gachaPull, claimSelector, upgradeChar, grantPullTickets, setActiveUser,
   type SaveData, type PullResult,
 } from "@/lib/game/save3d";
-import { currentUser, logout, type SessionUser } from "@/lib/game/auth3d";
-import { loadProgress, applyRunes, recordRun, type Progress } from "@/lib/game/progress3d";
+import { fetchMe, logout, purgeLegacyLocalData, type SessionUser } from "@/lib/game/auth3d";
+import { loadProgress, applyRunes, recordRun, setProgressCache, type Progress } from "@/lib/game/progress3d";
+import { flushCloud, setCloudEnabled } from "@/lib/game/cloud";
 import { RuneScene, RankingScene, SurvivalScene } from "./_components/MetaScenes";
 import GuideScene from "./_components/GuideScene";
 
@@ -62,28 +63,37 @@ export default function Home() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [survivalRun, setSurvivalRun] = useState(false); // 이번 판이 오래 생존하기인지
 
-  // 로그인 세션 복원
+  // 서버에서 받은 계정 데이터로 게임 상태 구성(로그인·세션 복원 공통)
+  const enter = (u: SessionUser, serverSave: unknown, serverProgress: unknown) => {
+    setActiveUser(u.username, u.isAdmin, serverSave);
+    setProgressCache(serverProgress);
+    setCloudEnabled(true);
+    setUser(u); setSave(loadSave()); setProgress(loadProgress());
+  };
+  // 로그인 세션 복원(서버 세션 쿠키) — 예전 브라우저 저장 계정은 폐기
   useEffect(() => {
-    const u = currentUser();
-    if (u) { setActiveUser(u.username, u.isAdmin); setUser(u); setSave(loadSave()); setProgress(loadProgress()); }
-    setAuthReady(true);
+    purgeLegacyLocalData();
+    let alive = true;
+    void fetchMe().then((me) => { if (!alive) return; if (me) enter(me.user, me.save, me.progress); setAuthReady(true); });
+    return () => { alive = false; };
   }, []);
   const startRun = (survival: boolean) => { setSurvivalRun(survival); setRunKey((n) => n + 1); setScreen("game"); };
   useEffect(() => { if (screen === "select") setPreview(save.selected); }, [screen, save.selected]);
 
-  const handleAuth = (u: SessionUser) => {
-    setActiveUser(u.username, u.isAdmin);
-    setUser(u);
-    setSave(loadSave());
-    setProgress(loadProgress());
+  const handleAuth = (u: SessionUser, serverSave: unknown, serverProgress: unknown) => {
+    enter(u, serverSave, serverProgress);
     setScreen("menu");
   };
   const handleLogout = () => {
-    logout();
-    setActiveUser(null);
-    setUser(null);
-    setSave(emptySave());
-    setScreen("menu");
+    void (async () => {
+      await flushCloud(); // 마지막 변경 저장 후 로그아웃
+      await logout();
+      setCloudEnabled(false);
+      setActiveUser(null); setProgressCache(null);
+      setUser(null);
+      setSave(emptySave());
+      setScreen("menu");
+    })();
   };
 
   // 인증 게이트 — 로그인 전에는 로그인/회원가입 화면

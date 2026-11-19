@@ -6,8 +6,7 @@ import {
   register,
   validateUsername,
   validatePassword,
-  isUsernameTaken,
-  isNicknameTaken,
+  checkTaken,
   type SessionUser,
 } from "@/lib/game/auth3d";
 import SiteFooter from "./SiteFooter";
@@ -22,7 +21,7 @@ const LOGIN_BG = "/login-castle.webp";
 // ── 검증 결과 ──
 type Status = { kind: "ok" | "err"; msg: string } | null;
 
-export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => void }) {
+export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser, save: unknown, progress: unknown) => void }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [id, setId] = useState("");
   const [nick, setNick] = useState("");
@@ -40,14 +39,26 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => 
     if (typeof window !== "undefined" && window.location.hash === "#signup") setMode("signup");
   }, []);
 
+  // ── 서버 중복 확인(입력이 멈추고 0.35초 뒤) ──
+  const [taken, setTaken] = useState<{ key: string; u: boolean; n: boolean } | null>(null);
+  const takenKey = `${id.trim().toLowerCase()}|${nick.trim().toLowerCase()}`;
+  useEffect(() => {
+    if (mode !== "signup" || (!id.trim() && !nick.trim())) return;
+    const key = takenKey;
+    const t = setTimeout(() => { void checkTaken(id, nick).then((r) => setTaken({ key, u: r.usernameTaken, n: r.nicknameTaken })); }, 350);
+    return () => clearTimeout(t);
+  }, [mode, takenKey, id, nick]);
+  const checked = taken?.key === takenKey ? taken : null; // 현재 입력값 기준 결과만 사용
+
   // ── 실시간 검증 ──
   const idV: Status = useMemo(() => {
     if (!id.trim()) return null;
     const e = validateUsername(id);
     if (e) return { kind: "err", msg: e };
-    if (isUsernameTaken(id)) return { kind: "err", msg: "이미 사용 중인 아이디입니다." };
+    if (!checked) return { kind: "err", msg: "확인 중…" };
+    if (checked.u) return { kind: "err", msg: "이미 사용 중인 아이디입니다." };
     return { kind: "ok", msg: "사용 가능한 아이디입니다!" };
-  }, [id]);
+  }, [id, checked]);
 
   const pwV: Status = useMemo(() => {
     if (!pw) return null;
@@ -64,9 +75,10 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => 
 
   const nickV: Status = useMemo(() => {
     if (!nick.trim()) return null;
-    if (isNicknameTaken(nick)) return { kind: "err", msg: "이미 사용 중인 닉네임입니다." };
+    if (!checked) return { kind: "err", msg: "확인 중…" };
+    if (checked.n) return { kind: "err", msg: "이미 사용 중인 닉네임입니다." };
     return { kind: "ok", msg: "사용 가능한 닉네임입니다!" };
-  }, [nick]);
+  }, [nick, checked]);
 
   const canSubmit =
     idV?.kind === "ok" && pwV?.kind === "ok" && pwcV?.kind === "ok" && nickV?.kind === "ok";
@@ -76,9 +88,11 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser) => 
     if (busy) return;
     if (mode === "signup" && pw !== pwc) { setError("비밀번호가 일치하지 않습니다."); return; }
     setBusy(true); setError("");
-    const res = mode === "login" ? login(id, pw) : register(id, pw, nick);
-    setBusy(false);
-    if (res.ok) onAuth(res.user); else setError(res.error);
+    void (async () => {
+      const res = mode === "login" ? await login(id, pw) : await register(id, pw, nick);
+      setBusy(false);
+      if (res.ok) onAuth(res.user, res.save, res.progress); else setError(res.error);
+    })();
   };
   const swap = (m: "login" | "signup") => {
     if (m === mode) return;

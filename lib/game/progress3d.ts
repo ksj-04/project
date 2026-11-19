@@ -1,5 +1,6 @@
-// 메타 진행: 룬 시스템 · 랭킹 · 오래 생존하기 기록 — localStorage 기반(계정별)
+// 메타 진행: 룬 시스템 · 랭킹 · 오래 생존하기 기록 — 서버(DB) 기반(계정별 진행 + 전체 유저 랭킹)
 import { activeUsername, isAdminActive, loadSave, writeSave, type SaveData } from "./save3d";
+import { queueProgress } from "./cloud";
 import type { EngineOptions, GameResult3D } from "./engine3d";
 
 // ───────────────────────── 룬 ─────────────────────────
@@ -74,18 +75,18 @@ export interface Progress {
   survivalRuns: number;
   tierClaimed: string[];                // 보상 수령한 생존 티어
 }
-const P_KEY = "survival3d_progress_v1";
-const pKey = () => { const u = activeUsername(); return u ? `${P_KEY}:${u}` : P_KEY; };
 function emptyRunes(): Record<RuneId, number> { return { might: 0, life: 0, swift: 0, fury: 0, ward: 0, regen: 0 }; }
 function defaults(): Progress { return { shards: 0, runes: emptyRunes(), heroRunes: {}, bestSurvival: 0, bestSurvivalWave: 0, survivalRuns: 0, tierClaimed: [] }; }
 
+let pCache: unknown = null; // 현재 계정의 진행 데이터(서버 원본의 메모리 사본)
+/** 로그인 시 서버에서 받은 진행 데이터로 채운다(로그아웃 시 null) */
+export function setProgressCache(serverProgress: unknown) { pCache = serverProgress && typeof serverProgress === "object" ? JSON.parse(JSON.stringify(serverProgress)) : null; }
+
 export function loadProgress(): Progress {
   const d = defaults();
-  if (typeof window === "undefined") return d;
   try {
-    const raw = window.localStorage.getItem(pKey());
-    if (raw) {
-      const o = JSON.parse(raw) as Partial<Progress>;
+    if (pCache) {
+      const o = pCache as Partial<Progress>;
       const runes = emptyRunes();
       for (const r of RUNES) { const v = Number(o.runes?.[r.id]); runes[r.id] = Number.isFinite(v) ? Math.max(0, Math.min(RUNE_MAX, Math.floor(v))) : 0; }
       Object.assign(d, {
@@ -102,8 +103,9 @@ export function loadProgress(): Progress {
   return d;
 }
 function writeProgress(p: Progress) {
-  if (typeof window === "undefined") return;
-  try { window.localStorage.setItem(pKey(), JSON.stringify(p)); } catch { /* ignore */ }
+  if (!activeUsername()) return;
+  pCache = JSON.parse(JSON.stringify(p));
+  queueProgress(pCache);
 }
 
 export type RuneUpgrade = { ok: true; progress: Progress; save: SaveData } | { ok: false; reason: string };
@@ -182,15 +184,16 @@ export interface RankRecord {
   username: string; displayName: string; charId: string; charName: string;
   mode: "stage" | "survival"; score: number; time: number; kills: number; level: number; chapter: number; at: number;
 }
-const R_KEY = "survival3d_ranking_v1";
-const R_CAP = 400;
-
 /** 점수 = 처치×10 + 챕터(웨이브)×1000 + 레벨×50 + 생존 초 */
 export function runScore(r: GameResult3D): number { return r.kills * 10 + r.chapter * 1000 + r.level * 50 + r.time; }
 
-export function loadRanking(): RankRecord[] {
-  if (typeof window === "undefined") return [];
-  try { const a = JSON.parse(window.localStorage.getItem(R_KEY) ?? "[]"); return Array.isArray(a) ? (a as RankRecord[]) : []; } catch { return []; }
+// 전체 유저 랭킹(서버) — 마지막으로 받은 목록을 캐시
+let rankCache: RankRecord[] = [];
+export function loadRanking(): RankRecord[] { return rankCache; }
+/** 서버에서 최신 랭킹을 받아 캐시 갱신 */
+export async function fetchRanking(): Promise<RankRecord[]> {
+  try { const r = await fetch("/api/ranking", { cache: "no-store" }); const j = await r.json(); if (Array.isArray(j?.records)) rankCache = j.records as RankRecord[]; } catch { /* 오프라인: 캐시 유지 */ }
+  return rankCache;
 }
 
 export type Board = "score" | "survival" | "kills";
@@ -219,15 +222,10 @@ export interface RunReward { shards: number; score: number; newBestSurvival: boo
 export function recordRun(r: GameResult3D, who: { username: string; displayName: string }, charId: string, charName: string): RunReward {
   const score = runScore(r);
   const rec: RankRecord = { username: who.username, displayName: who.displayName, charId, charName, mode: r.survival ? "survival" : "stage", score, time: r.time, kills: r.kills, level: r.level, chapter: r.chapter, at: Date.now() };
-  const all = loadRanking(); all.push(rec);
-  // 용량 관리: 보드별 상위 기록은 유지하고 오래된 기록부터 정리
-  if (all.length > R_CAP) {
-    const keep = new Set<RankRecord>();
-    for (const b of BOARDS) for (const x of leaderboard(b.id, all)) keep.add(x);
-    const rest = all.filter((x) => !keep.has(x)).sort((a, c) => c.at - a.at).slice(0, Math.max(0, R_CAP - keep.size));
-    all.splice(0, all.length, ...keep, ...rest);
-  }
-  try { window.localStorage.setItem(R_KEY, JSON.stringify(all)); } catch { /* ignore */ }
+  rankCache = [...rankCache, rec]; const all = rankCache;
+  // 서버에 기록(이름은 서버가 계정 정보로 채운다)
+  void fetch("/api/ranking", { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
+    body: JSON.stringify({ charId, charName, mode: rec.mode, score, time: r.time, kills: r.kills, level: r.level, chapter: r.chapter }) }).catch(() => { /* ignore */ });
 
   const p = loadProgress();
   const shards = shardsForRun(r); p.shards += shards;

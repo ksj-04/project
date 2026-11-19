@@ -1,43 +1,8 @@
-// 클라이언트(브라우저) 전용 간이 계정 시스템 — localStorage 기반.
-// 이 게임은 서버 없이 localStorage로만 동작하므로 계정도 로컬에 저장한다.
-// (단일 플레이 로컬 게임용이라 비밀번호는 평문에 가깝게 보관된다 — 실제 보안용이 아님)
+// 계정 — 서버(DB) 기반. 회원가입/로그인하면 세션 쿠키가 발급되고,
+// 세이브·진행 데이터는 서버에 저장되어 어느 기기에서 로그인해도 이어서 할 수 있다.
 
-export interface Account { username: string; password: string; displayName: string; createdAt: number; }
 export interface SessionUser { username: string; displayName: string; isAdmin: boolean; }
-
-const USERS_KEY = "survival3d_users";
-const SESSION_KEY = "survival3d_session";
-
-// 관리자 계정 (아이디/비밀번호 모두 1234) — 모든 콘텐츠 해금·풀 상태
-export const ADMIN_ID = "1234";
-export const ADMIN_PW = "1234";
-export const ADMIN_DISPLAY = "관리자";
-
-export function isAdminCreds(username: string, password: string): boolean {
-  return username === ADMIN_ID && password === ADMIN_PW;
-}
-
-// 아주 약한 난독화(평문 저장 방지용) — 보안이 아니라 눈에 안 띄게 하는 용도
-function scramble(s: string): string {
-  try { return btoa(unescape(encodeURIComponent(s))).split("").reverse().join(""); } catch { return s; }
-}
-function unscramble(s: string): string {
-  try { return decodeURIComponent(escape(atob(s.split("").reverse().join("")))); } catch { return s; }
-}
-
-function readUsers(): Account[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(USERS_KEY);
-    if (!raw) return [];
-    const arr = JSON.parse(raw) as Account[];
-    return Array.isArray(arr) ? arr : [];
-  } catch { return []; }
-}
-function writeUsers(users: Account[]) {
-  if (typeof window === "undefined") return;
-  try { window.localStorage.setItem(USERS_KEY, JSON.stringify(users)); } catch { /* ignore */ }
-}
+export type AuthResult = { ok: true; user: SessionUser; save: unknown; progress: unknown } | { ok: false; error: string };
 
 export function validateUsername(u: string): string | null {
   const name = u.trim();
@@ -51,74 +16,47 @@ export function validatePassword(p: string): string | null {
   return null;
 }
 
-// 실시간 입력 검증용 — 이미 사용 중인 아이디/닉네임인지 (대소문자 무시)
-export function isUsernameTaken(u: string): boolean {
-  const name = u.trim().toLowerCase();
-  if (!name) return false;
-  if (name === ADMIN_ID.toLowerCase()) return true;
-  return readUsers().some((x) => x.username.toLowerCase() === name);
+async function post(url: string, data?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: data ? JSON.stringify(data) : undefined });
+  let json: Record<string, unknown> = {}; try { json = await r.json(); } catch { /* 빈 응답 */ }
+  return { status: r.status, json };
 }
-export function isNicknameTaken(n: string): boolean {
-  const name = n.trim().toLowerCase();
-  if (!name) return false;
-  if (name === ADMIN_DISPLAY.toLowerCase()) return true;
-  return readUsers().some((x) => x.displayName.trim().toLowerCase() === name);
+function toResult(status: number, json: Record<string, unknown>): AuthResult {
+  if (status >= 200 && status < 300 && json.user) return { ok: true, user: json.user as SessionUser, save: json.save ?? null, progress: json.progress ?? null };
+  return { ok: false, error: typeof json.error === "string" ? json.error : "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요." };
 }
 
-export type AuthResult = { ok: true; user: SessionUser } | { ok: false; error: string };
-
-export function register(usernameRaw: string, password: string, displayNameRaw?: string): AuthResult {
-  const username = usernameRaw.trim();
-  if (username === ADMIN_ID) return { ok: false, error: "사용할 수 없는 아이디입니다." };
-  const ue = validateUsername(username); if (ue) return { ok: false, error: ue };
-  const pe = validatePassword(password); if (pe) return { ok: false, error: pe };
-  const users = readUsers();
-  if (users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
-    return { ok: false, error: "이미 사용 중인 아이디입니다." };
-  }
-  const displayName = (displayNameRaw?.trim() || username).slice(0, 16);
-  if (users.some((u) => u.displayName.trim().toLowerCase() === displayName.toLowerCase())) {
-    return { ok: false, error: "이미 사용 중인 닉네임입니다." };
-  }
-  users.push({ username, password: scramble(password), displayName, createdAt: Date.now() });
-  writeUsers(users);
-  const user: SessionUser = { username, displayName, isAdmin: false };
-  setSession(user);
-  return { ok: true, user };
+export async function register(username: string, password: string, displayName?: string): Promise<AuthResult> {
+  try { const { status, json } = await post("/api/auth/register", { username: username.trim(), password, displayName: displayName?.trim() }); return toResult(status, json); }
+  catch { return { ok: false, error: "서버에 연결할 수 없습니다." }; }
 }
-
-export function login(usernameRaw: string, password: string): AuthResult {
-  const username = usernameRaw.trim();
-  if (isAdminCreds(username, password)) {
-    const user: SessionUser = { username: ADMIN_ID, displayName: ADMIN_DISPLAY, isAdmin: true };
-    setSession(user);
-    return { ok: true, user };
-  }
-  const users = readUsers();
-  const found = users.find((u) => u.username.toLowerCase() === username.toLowerCase());
-  if (!found || unscramble(found.password) !== password) {
-    return { ok: false, error: "아이디 또는 비밀번호가 올바르지 않습니다." };
-  }
-  const user: SessionUser = { username: found.username, displayName: found.displayName, isAdmin: false };
-  setSession(user);
-  return { ok: true, user };
+export async function login(username: string, password: string): Promise<AuthResult> {
+  try { const { status, json } = await post("/api/auth/login", { username: username.trim(), password }); return toResult(status, json); }
+  catch { return { ok: false, error: "서버에 연결할 수 없습니다." }; }
 }
-
-function setSession(user: SessionUser) {
-  if (typeof window === "undefined") return;
-  try { window.localStorage.setItem(SESSION_KEY, JSON.stringify(user)); } catch { /* ignore */ }
-}
-export function currentUser(): SessionUser | null {
-  if (typeof window === "undefined") return null;
+/** 세션 복원(새로고침/재방문) — 로그인 상태가 아니면 null */
+export async function fetchMe(): Promise<{ user: SessionUser; save: unknown; progress: unknown } | null> {
   try {
-    const raw = window.localStorage.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const u = JSON.parse(raw) as SessionUser;
-    if (!u || typeof u.username !== "string") return null;
-    return u;
+    const r = await fetch("/api/auth/me", { cache: "no-store" }); const j = await r.json();
+    return j?.user ? { user: j.user as SessionUser, save: j.save ?? null, progress: j.progress ?? null } : null;
   } catch { return null; }
 }
-export function logout() {
+export async function logout(): Promise<void> { try { await post("/api/auth/logout"); } catch { /* ignore */ } }
+
+/** 회원가입 실시간 중복 확인 */
+export async function checkTaken(username: string, nickname: string): Promise<{ usernameTaken: boolean; nicknameTaken: boolean }> {
+  try {
+    const r = await fetch(`/api/auth/check?u=${encodeURIComponent(username.trim())}&n=${encodeURIComponent(nickname.trim())}`, { cache: "no-store" });
+    return await r.json();
+  } catch { return { usernameTaken: false, nicknameTaken: false }; }
+}
+
+/** 예전(브라우저 저장) 계정·세이브 데이터 삭제 — 서버 DB 로 옮기면서 기존 로컬 계정은 모두 폐기 */
+export function purgeLegacyLocalData() {
   if (typeof window === "undefined") return;
-  try { window.localStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
+  try {
+    const ls = window.localStorage; const del: string[] = [];
+    for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (k && /^survival3d_(users|session|save_v1|save_v2|progress_v1|ranking_v1)/.test(k)) del.push(k); }
+    for (const k of del) ls.removeItem(k);
+  } catch { /* ignore */ }
 }

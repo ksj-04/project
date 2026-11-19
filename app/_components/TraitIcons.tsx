@@ -504,6 +504,134 @@ const ART: Record<string, Draw> = {
     <path d="M54 34 L48 44 L60 54 L46 68 L52 84" fill="none" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
     <path d="M24 24 L28 6 L38 18 L48 2 L58 18 L68 6 L72 24 Z" fill={GOLD} stroke={u.p.o} strokeWidth="1.4" strokeLinejoin="round" /><circle cx="48" cy="17" r="3" fill={u.p.b} stroke={u.p.o} strokeWidth=".8" />
     <Crack u={u} d="M10 58 L22 52 L18 68 L30 76" w={2} /><Crack u={u} d="M86 54 L76 60 L82 72 L70 80" w={2} /></>),
+
+  // ═════════ 추가 전설 ═════════
+  // 수습 기사
+  kn_l_valkyrie: (u) => (<>
+    <Glow u={u} soft><path d="M48 40 Q26 18 4 22 Q18 30 20 40 Q8 42 4 52 Q22 48 30 52 Q22 58 22 68 Q38 56 48 50 Z M48 40 Q70 18 92 22 Q78 30 76 40 Q88 42 92 52 Q74 48 66 52 Q74 58 74 68 Q58 56 48 50 Z" fill={u.h} stroke={u.p.b} strokeWidth="1.2" strokeLinejoin="round" /></Glow>
+    <Glow u={u}><Sword u={u} t="translate(48 50) rotate(180) scale(.62) translate(-48 -48)" /></Glow>
+    <path d="M30 88 H66 M48 70 V96" stroke={GOLD} strokeWidth="3" strokeLinecap="round" /><Spark x={48} y={14} r={3.6} c={GOLD} /></>),
+  kn_l_pillars: (u) => (<>
+    <ellipse cx="48" cy="74" rx="40" ry="12" fill="none" stroke={GOLD} strokeWidth="2" />
+    <Glow u={u}>{[...Array(12)].map((_, i) => { const a = (i / 12) * Math.PI * 2, x = 48 + Math.cos(a) * 38, y = 74 + Math.sin(a) * 11, h = 26 + (Math.sin(a) + 1) * 14; return <rect key={i} x={x - 2.6} y={y - h} width="5.2" height={h} rx="2" fill={i % 3 ? u.h : GOLD} opacity={0.55 + (Math.sin(a) + 1) * 0.22} />; })}</Glow>
+    <Glow u={u}><path d="M42 74 L48 6 L54 74 Z" fill="#fff" /></Glow><circle cx="48" cy="74" r="6" fill={GOLD} /></>),
+  kn_l_blades: (u) => (<>
+    <Rings u={u} rs={[30]} w={1.6} /><circle cx="48" cy="48" r="10" fill={u.d} stroke={GOLD} strokeWidth="2" />
+    <Glow u={u}>{[...Array(6)].map((_, i) => <Sword key={i} u={u} t={`rotate(${i * 60 + 15} 48 48) translate(48 18) rotate(90) scale(.34) translate(-48 -48)`} />)}</Glow>
+    <polygon points={star(48, 48, 4, 7, 3)} fill="#fff" /></>),
+  // 군인
+  so_l_artillery: (u) => (<>
+    <path d="M0 92 L96 92" stroke={u.p.b} strokeWidth="2" />
+    <Glow u={u}>{[[20, 80, 11], [46, 70, 14], [74, 78, 12]].map(([x, y, r], i) => <Burst key={i} u={u} cx={x} cy={y} r={r} n={8} rot={i} />)}</Glow>
+    {[[14, 6, 26, 56], [40, 2, 46, 48], [70, 4, 72, 58]].map(([x1, y1, x2, y2], i) => <g key={i}><line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#fff" strokeWidth="2" strokeDasharray="5 4" /><path d={`M${x2 - 4} ${y2 - 9} L${x2} ${y2} L${x2 + 4} ${y2 - 9} Z`} fill={u.p.a} /></g>)}</>),
+  so_l_railgun: (u) => (<>
+    <path d="M0 52 L96 40" stroke={u.p.b} strokeWidth="18" opacity=".35" filter={u.gs} /><Glow u={u}><path d="M30 49 L96 40" stroke="#fff" strokeWidth="5" strokeLinecap="round" /></Glow>
+    <g transform="rotate(-7 48 48)"><rect x="4" y="44" width="40" height="14" rx="2" fill="#2c3440" stroke={u.p.o} strokeWidth="1.4" /><rect x="10" y="40" width="34" height="4" fill={u.p.b} /><rect x="10" y="58" width="34" height="4" fill={u.p.b} />{[16, 24, 32].map((x) => <rect key={x} x={x} y="46" width="3" height="10" fill={u.p.a} />)}</g>
+    {[[60, 30], [74, 52], [86, 32]].map(([x, y], i) => <Spark key={i} x={x} y={y} r={2.6} c={i % 2 ? GOLD : "#fff"} />)}</>),
+  so_l_drones: (u) => (<>
+    {[[22, 26], [74, 22], [48, 46], [18, 66], [78, 64]].map(([x, y], i) => <g key={i} transform={`translate(${x} ${y}) scale(${i === 2 ? 1 : 0.7})`}><ellipse cx="-12" cy="-8" rx="9" ry="2" fill={u.p.a} opacity=".6" /><ellipse cx="12" cy="-8" rx="9" ry="2" fill={u.p.a} opacity=".6" /><path d="M-11 0 Q0 -10 11 0 Q8 9 0 10 Q-8 9 -11 0 Z" fill={u.d} stroke={u.p.o} strokeWidth="1.3" /><circle r="4" cy="1" fill="#ff4a2a" /></g>)}
+    <Glow u={u}><Burst u={u} cx={50} cy={84} r={12} n={9} /></Glow></>),
+  // 견습 궁수
+  ar_l_sky: (u) => (<>
+    <Glow u={u}>{[...Array(9)].map((_, i) => <Arrow key={i} u={u} c={i % 2 ? GOLD : undefined} t={`translate(${8 + i * 10} ${(i % 3) * 8 - 6}) rotate(180 0 0) scale(.3) translate(-48 -90)`} />)}</Glow>
+    <ellipse cx="48" cy="88" rx="40" ry="6" fill={u.p.b} opacity=".5" filter={u.gs} />{[[16, 86], [36, 90], [60, 88], [80, 86]].map(([x, y], i) => <Spark key={i} x={x} y={y} r={2.2} />)}</>),
+  ar_l_tempest: (u) => (<>
+    <Glow u={u} soft><Spiral u={u} n={3} r={40} w={5} /></Glow><Spiral u={u} n={3} r={40} w={1.6} />
+    <Glow u={u}>{[0, 120, 240].map((r) => <Arrow key={r} u={u} c={GOLD} t={`rotate(${r} 48 48) translate(70 30) rotate(60) scale(.34) translate(-48 -48)`} />)}</Glow><circle cx="48" cy="48" r="5" fill="#fff" /></>),
+  ar_l_hunt: (u) => (<>
+    <Glow u={u} soft><circle cx="48" cy="56" r="26" fill="none" stroke="#ff4a3a" strokeWidth="3" /></Glow>
+    <path d="M48 26 V40 M48 72 V86 M18 56 H32 M64 56 H78" stroke="#ff4a3a" strokeWidth="3" strokeLinecap="round" />
+    <path d="M38 64 Q48 44 58 64 Q48 58 38 64 Z M42 50 L36 42 M54 50 L60 42" fill="#3a0a06" stroke="#ff4a3a" strokeWidth="1.6" />
+    <Glow u={u}><Arrow u={u} c={GOLD} t="translate(0 -18) scale(1 .7) rotate(180 48 48)" /></Glow></>),
+  // 빙설의 소환사
+  fr_l_glacier: (u) => (<>
+    <Glow u={u}>{[[0, 0.9], [-26, 0.62], [26, 0.62], [-44, 0.42], [44, 0.42]].map(([x, s], i) => <Shard key={i} u={u} t={`translate(${48 + x} 92) scale(${s}) translate(-48 -90)`} />)}</Glow>
+    <Crack u={u} d="M8 92 L26 84 L40 90 L56 82 L72 90 L90 84" w={2} /><Spark x={12} y={18} r={2.6} /><Spark x={84} y={14} r={2.2} /></>),
+  fr_l_aurora: (u) => (<>
+    {["#7affc8", "#b28cff", "#8fdcff"].map((c, i) => <path key={i} d={`M0 ${22 + i * 10} Q24 ${8 + i * 10} 48 ${22 + i * 10} T96 ${22 + i * 10} V${58 + i * 6} Q72 ${48 + i * 6} 48 ${60 + i * 6} T0 ${58 + i * 6} Z`} fill={c} opacity={0.32 - i * 0.05} filter={u.gs} />)}
+    {[...Array(9)].map((_, i) => <line key={i} x1={8 + i * 10} y1={24 + (i % 3) * 6} x2={8 + i * 10} y2={74} stroke={i % 2 ? "#7affc8" : "#b28cff"} strokeWidth="2" opacity=".7" />)}
+    <Glow u={u}><polygon points={star(48, 78, 6, 10, 5)} fill="#fff" /></Glow></>),
+  fr_l_wyrm: (u) => (<>
+    <Glow u={u}><path d="M10 80 Q24 56 40 66 Q56 76 62 54 Q68 32 86 26" fill="none" stroke={u.p.b} strokeWidth="12" strokeLinecap="round" /></Glow>
+    <path d="M10 80 Q24 56 40 66 Q56 76 62 54 Q68 32 86 26" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeDasharray="4 5" />
+    <path d="M78 20 L94 18 L88 28 L94 36 L80 32 Z" fill={u.m} stroke={u.p.o} strokeWidth="1.3" strokeLinejoin="round" /><circle cx="84" cy="25" r="1.8" fill="#fff" />
+    <path d="M80 18 L76 6 M86 18 L88 6" stroke={u.p.a} strokeWidth="2.4" strokeLinecap="round" /><Spark x={20} y={22} r={3} /></>),
+  // 화염술사
+  py_l_dragon: (u) => (<>
+    <Glow u={u}><path d="M48 14 C78 14 86 42 70 58 C56 72 30 66 30 48 C30 36 42 32 50 38" fill="none" stroke={u.p.b} strokeWidth="11" strokeLinecap="round" /></Glow>
+    <path d="M48 14 C78 14 86 42 70 58 C56 72 30 66 30 48 C30 36 42 32 50 38" fill="none" stroke="#fff3c0" strokeWidth="3" strokeLinecap="round" />
+    <Flame u={u} t="translate(30 0) scale(.42)" /><circle cx="47" cy="12" r="2" fill="#fff" /><Flame u={u} t="translate(4 52) scale(.4)" /></>),
+  py_l_nova: (u) => (<>
+    <Rings u={u} rs={[42, 34, 26]} w={2.6} /><Glow u={u}><polygon points={star(48, 48, 16, 30, 12, 0.1)} fill={u.h} /></Glow>
+    <circle cx="48" cy="48" r="13" fill="#fff" /><circle cx="48" cy="48" r="18" fill="none" stroke={GOLD} strokeWidth="2" /></>),
+  py_l_volcano: (u) => (<>
+    <Glow u={u} soft><path d="M48 18 C40 30 56 30 48 44" stroke={u.p.a} strokeWidth="6" fill="none" strokeLinecap="round" /></Glow>
+    <path d="M6 92 L38 44 H58 L90 92 Z" fill="#3a1a0a" stroke={u.p.o} strokeWidth="1.4" strokeLinejoin="round" /><path d="M38 44 H58 L52 56 L48 50 L44 58 Z" fill={u.h} />
+    <path d="M44 58 L38 76 L46 74 L40 92 M52 56 L60 74 L54 76 L62 92" stroke={u.p.b} strokeWidth="3" fill="none" strokeLinejoin="round" />
+    <Glow u={u}>{[[18, 26], [78, 22], [28, 8], [68, 6]].map(([x, y], i) => <circle key={i} cx={x} cy={y} r={4 - i * 0.4} fill={u.m} />)}</Glow></>),
+  // 기계공학자
+  me_l_mech: (u) => (<>
+    <path d="M36 0 H60 L56 40 H40 Z" fill={u.p.b} opacity=".3" filter={u.gs} />
+    <path d="M20 88 L30 60 H66 L76 88 Z" fill={u.d} stroke={u.p.o} strokeWidth="1.5" strokeLinejoin="round" /><rect x="34" y="40" width="28" height="22" rx="4" fill="#cfd8e2" stroke={u.p.o} strokeWidth="1.4" />
+    <rect x="58" y="44" width="30" height="5" rx="2" fill="#8fa3b8" stroke={u.p.o} strokeWidth="1" /><rect x="58" y="53" width="30" height="5" rx="2" fill="#8fa3b8" stroke={u.p.o} strokeWidth="1" />
+    <Glow u={u}><circle cx="48" cy="51" r="5" fill={u.p.b} /><path d="M88 46 L96 40 M88 56 L96 62" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" /></Glow></>),
+  me_l_emp: (u) => (<>
+    <Glow u={u}><Rings u={u} rs={[40, 30, 20]} w={3} /></Glow>
+    <Glow u={u}><path d="M50 22 L38 50 H50 L44 74 L62 42 H50 L56 22 Z" fill={u.h} stroke={u.p.o} strokeWidth="1.2" strokeLinejoin="round" /></Glow>
+    <path d="M10 30 L18 36 L12 42 M86 30 L78 36 L84 42 M12 66 L20 62 L14 56 M84 66 L76 62 L82 56" fill="none" stroke={u.p.a} strokeWidth="2" strokeLinejoin="round" /></>),
+  me_l_swarm: (u) => (<>
+    <Glow u={u} soft><circle cx="48" cy="48" r="28" fill={u.p.b} opacity=".35" /></Glow>
+    {[...Array(46)].map((_, i) => { const a = i * 2.4, r = 6 + (i % 9) * 3.6; return <circle key={i} cx={48 + Math.cos(a) * r} cy={48 + Math.sin(a) * r} r={i % 5 ? 1.4 : 2.2} fill={i % 3 ? u.p.a : "#fff"} />; })}
+    <Glow u={u}><circle cx="48" cy="48" r="6" fill="#fff" /></Glow></>),
+  // 시공의 방랑자
+  ch_l_echoes: (u) => (<>
+    {[[-26, 0.5], [26, 0.5], [-13, 0.75], [13, 0.75]].map(([x, o], i) => <g key={i} opacity={o}><circle cx={48 + x} cy="26" r="7" fill={u.m} /><path d={`M${36 + x} 80 Q${36 + x} 42 ${48 + x} 38 Q${60 + x} 42 ${60 + x} 80 Z`} fill={u.m} /></g>)}
+    <Glow u={u}><circle cx="48" cy="26" r="8" fill={GOLD} /><path d="M35 82 Q35 40 48 36 Q61 40 61 82 Z" fill={GOLD} /></Glow>
+    <path d="M6 88 L90 10" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" /></>),
+  ch_l_clock: (u) => (<>
+    <Glow u={u} soft><ellipse cx="48" cy="60" rx="44" ry="26" fill={u.d} stroke={GOLD} strokeWidth="2.4" /></Glow>
+    {[...Array(12)].map((_, i) => { const a = (i * Math.PI) / 6; return <line key={i} x1={48 + Math.sin(a) * 34} y1={60 - Math.cos(a) * 20} x2={48 + Math.sin(a) * 40} y2={60 - Math.cos(a) * 23.5} stroke={GOLD} strokeWidth={i % 3 ? 1.4 : 3} />; })}
+    <Glow u={u}><line x1="48" y1="60" x2="82" y2="48" stroke="#fff" strokeWidth="3" strokeLinecap="round" /><line x1="48" y1="60" x2="36" y2="46" stroke={GOLD} strokeWidth="4" strokeLinecap="round" /></Glow>
+    <Glow u={u}><polygon points={star(48, 18, 8, 12, 5)} fill={u.h} /></Glow></>),
+  ch_l_haste: (u) => (<>
+    {[0, 1, 2].map((i) => <g key={i} opacity={1 - i * 0.3} transform={`translate(${-i * 14} 0)`}><Clock u={u} r={22} h={-0.8} m={1.4} /></g>)}
+    <path d="M70 30 L86 30 M74 48 L94 48 M70 66 L86 66" stroke={GOLD} strokeWidth="3" strokeLinecap="round" /><Spark x={84} y={16} r={2.6} c={GOLD} /></>),
+  // 원펀맨
+  op_l_meteor: (u) => (<>
+    <path d="M4 4 L58 58" stroke={u.p.b} strokeWidth="20" opacity=".35" filter={u.gs} strokeLinecap="round" />
+    <ellipse cx="62" cy="86" rx="32" ry="7" fill="#1a0a02" stroke={u.p.b} strokeWidth="2" /><Crack u={u} d="M34 88 L46 82 L58 90 L74 82 L90 88" w={2} c={GOLD} />
+    <Glow u={u}><Fist u={u} t="translate(60 58) rotate(135) scale(.62) translate(-48 -48)" /></Glow><Spark x={20} y={60} r={2.4} /></>),
+  op_l_vacuum: (u) => (<>
+    {[-28, -14, 0, 14, 28].map((a, i) => <g key={i} transform={`rotate(${a} 48 90)`}><path d="M42 84 Q48 30 54 84" fill="none" stroke={i === 2 ? "#fff" : u.p.b} strokeWidth={i === 2 ? 4 : 2.6} opacity=".85" /><ellipse cx="48" cy="30" rx="8" ry="4" fill="none" stroke={u.p.a} strokeWidth="2" /></g>)}
+    <Glow u={u}><Fist u={u} t="translate(48 74) scale(.5) translate(-48 -48)" /></Glow></>),
+  op_l_clap: (u) => (<>
+    <Glow u={u} soft><path d="M0 50 L44 46 M96 50 L52 46" stroke={u.p.b} strokeWidth="12" strokeLinecap="round" /></Glow>
+    <path d="M0 50 L44 46 M96 50 L52 46" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+    <Glow u={u}><Fist u={u} t="translate(34 46) rotate(90) scale(.5) translate(-48 -48)" /><Fist u={u} t="translate(62 46) rotate(-90) scale(.5) translate(-48 -48)" /></Glow>
+    <Crack u={u} d="M4 86 L22 80 L36 88 L48 80 L60 88 L74 80 L92 86" w={2} c={GOLD} /></>),
+  // 혈마법사
+  bl_l_eclipse: (u) => (<>
+    <Glow u={u}><circle cx="48" cy="42" r="30" fill={u.m} /></Glow><circle cx="56" cy="38" r="27" fill="#0a0104" />
+    <path d="M34 66 Q30 80 34 92 M48 72 Q46 84 48 94 M62 66 Q66 80 62 92" stroke={u.p.b} strokeWidth="2.4" fill="none" strokeLinecap="round" /><Spark x={14} y={14} r={2.4} c={u.p.a} /></>),
+  bl_l_thorns: (u) => (<>
+    <ellipse cx="48" cy="80" rx="42" ry="10" fill="none" stroke={u.p.b} strokeWidth="1.6" opacity=".7" />
+    <Glow u={u}>{[...Array(9)].map((_, i) => { const x = 8 + i * 10, h = 30 + ((i * 37) % 30); return <path key={i} d={`M${x - 4} 84 L${x} ${84 - h} L${x + 4} 84 Z`} fill={i % 2 ? u.m : u.d} stroke={u.p.o} strokeWidth="1" />; })}</Glow>
+    <Drop u={u} t="translate(48 30) scale(.3) translate(-48 -48)" /></>),
+  bl_l_wraith: (u) => (<>
+    <Glow u={u} soft><path d="M48 14 Q70 18 72 42 Q74 62 84 78 Q66 72 60 86 Q54 74 48 88 Q42 74 36 86 Q30 72 12 78 Q22 62 24 42 Q26 18 48 14 Z" fill={u.d} stroke={u.p.b} strokeWidth="1.6" strokeLinejoin="round" /></Glow>
+    <path d="M38 36 L44 40 L38 44 Z M58 36 L52 40 L58 44 Z" fill="#fff" /><path d="M40 52 Q48 60 56 52" stroke={u.p.a} strokeWidth="2" fill="none" />
+    <path d="M4 30 L28 50 M92 30 L68 50" stroke={u.p.b} strokeWidth="3" strokeLinecap="round" /></>),
+  // 차원파쇄자
+  ri_l_mirror: (u) => (<>
+    {[...Array(6)].map((_, i) => { const a = (i / 6) * Math.PI * 2, x = 48 + Math.cos(a) * 34, y = 48 + Math.sin(a) * 34; return <g key={i}><line x1={x} y1={y} x2={96 - x} y2={96 - y} stroke={i % 2 ? "#fff" : u.p.b} strokeWidth="1.8" opacity=".75" /><ellipse cx={x} cy={y} rx="7" ry="9" fill="#0a0318" stroke={u.p.b} strokeWidth="2" transform={`rotate(${(a * 180) / Math.PI} ${x} ${y})`} /></g>; })}
+    <Glow u={u}><polygon points={star(48, 48, 6, 11, 5)} fill="#fff" /></Glow></>),
+  ri_l_star: (u) => (<>
+    <path d="M86 4 L52 50" stroke={u.p.b} strokeWidth="14" opacity=".35" filter={u.gs} strokeLinecap="round" />
+    <Glow u={u}><polygon points={star(46, 54, 4, 24, 8, 0.4)} fill="#0a0318" stroke={u.p.b} strokeWidth="2.4" /></Glow>
+    <polygon points={star(46, 54, 4, 10, 4, 0.4)} fill={u.p.a} /><Crack u={u} d="M10 88 L24 80 L20 92 M80 86 L70 80 L74 92" w={2} /></>),
+  ri_l_storm: (u) => (<>
+    {[[6, 20, 90, 70], [10, 80, 86, 14], [4, 48, 92, 44], [30, 4, 62, 92]].map(([x1, y1, x2, y2], i) => <g key={i}><line x1={x1} y1={y1} x2={x2} y2={y2} stroke={u.p.b} strokeWidth="6" opacity=".4" filter={u.gs} /><line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#fff" strokeWidth="1.8" /></g>)}
+    <Glow u={u}><polygon points={star(48, 46, 8, 12, 4)} fill={u.h} /></Glow>{[[20, 30], [76, 64], [70, 22]].map(([x, y], i) => <Spark key={i} x={x} y={y} r={2.4} c={i % 2 ? GOLD : "#fff"} />)}</>),
 };
 
 export function hasTraitArt(id: string): boolean { return id in ART; }

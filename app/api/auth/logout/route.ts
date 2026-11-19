@@ -1,7 +1,6 @@
-import { NextResponse } from "next/server";
-import { destroySession } from "@/lib/auth";
+import { endSession } from "@/lib/server/auth";
 
 export async function POST() {
-  await destroySession();
-  return NextResponse.json({ ok: true });
+  try { await endSession(); } catch (e) { console.error("logout failed:", e); }
+  return Response.json({ ok: true });
 }

@@ -318,8 +318,10 @@ export class Vfx {
    * 밝기·크기를 키운다(스킬 런타임이 각성 특성의 시전 구간에서만 켠다).
    */
   evo: number | null = null;
+  /** 초월(전설 Lv10) — evo 색으로 더 강하게 물들이고 더 크고 밝게 */
+  trans = false;
   private evoCache = new Map<number, number>();
-  private tint(hex: number, amt = 0.55): number {
+  private tint(hex: number, amt = this.trans ? 0.68 : 0.55): number {
     const evo = this.evo; if (evo == null) return hex;
     const key = hex * 31 + evo + amt; let r = this.evoCache.get(key);
     if (r == null) { r = new THREE.Color(hex).lerp(new THREE.Color(evo), amt).getHex(); this.evoCache.set(key, r); }
@@ -335,10 +337,25 @@ export class Vfx {
       blendSetup(m);
     }
     const u = m.uniforms;
-    if (this.evo != null) { color = this.tint(color); hot = this.tint(hot, 0.3); int *= 1.3; }
+    if (this.evo != null) { color = this.tint(color); hot = this.tint(hot, 0.3); int *= this.trans ? 1.45 : 1.3; }
     (u.uColor.value as THREE.Color).setHex(color); (u.uHot.value as THREE.Color).setHex(hot);
     u.uInt.value = int; u.uBody.value = body; u.uP.value = p; u.uT.value = 0; u.uSeed.value = Math.random() * 10; u.uTime.value = this.time;
     return m;
+  }
+  /** 셰이더 예열용: 이펙트 재질 전 종류를 하나씩 담은 그룹. 예열 렌더 후 release()로 재질을 풀에 반납(이후 재사용 → 프로그램 유지) */
+  warmGroup(): { obj: THREE.Group; release: () => void } {
+    const g = new THREE.Group(); const used: Fx["mats"] = [];
+    for (const kind of Object.keys(FRAGS) as MatKind[]) {
+      const mat = this.mat(kind, 0xffffff, 0xffffff, 0, 0);
+      const m = new THREE.Mesh(kind === "slash" ? this.arcGeo(2.5, 0.46) : kind === "pillar" ? this.geo.cyl : this.geo.plane, mat);
+      m.scale.setScalar(0.001); g.add(m); used.push({ kind, mat });
+    }
+    let done = false;
+    return { obj: g, release: () => {
+      if (done) return; done = true;
+      for (const u of used) { let arr = this.pool.get(u.kind); if (!arr) { arr = []; this.pool.set(u.kind, arr); } arr.push(u.mat); }
+      for (const m of [...g.children]) if ((m as THREE.Mesh).material && used.some((u) => u.mat === (m as THREE.Mesh).material)) g.remove(m);
+    } };
   }
   /** 커스텀 이펙트 등록 — upd(k:0..1 진행도) */
   add(obj: THREE.Object3D, life: number, upd?: Fx["upd"], mats: Fx["mats"] = [], ownGeo?: THREE.BufferGeometry[], onEnd?: () => void): Fx {
@@ -357,9 +374,10 @@ export class Vfx {
     if (this.count >= MAXP) return;
     const s = this.sim, i = this.count++ * STR;
     const evo = this.evo != null;
-    const hdr = (o.hdr ?? 1.6) * (evo ? 1.2 : 1);
+    const tr = evo && this.trans;
+    const hdr = (o.hdr ?? 1.6) * (tr ? 1.3 : evo ? 1.2 : 1);
     const c0 = this.col(evo ? this.tint(o.color) : o.color), c1 = this.col(evo ? this.tint(o.color1 ?? o.color) : (o.color1 ?? o.color));
-    if (evo) o = { ...o, size: o.size * 1.15, size1: (o.size1 ?? o.size) * 1.15 };
+    if (evo) { const k = tr ? 1.3 : 1.15; o = { ...o, size: o.size * k, size1: (o.size1 ?? o.size) * k }; }
     s[i] = x; s[i + 1] = y; s[i + 2] = z; s[i + 3] = vx; s[i + 4] = vy; s[i + 5] = vz;
     s[i + 6] = 0; s[i + 7] = o.life; s[i + 8] = o.size; s[i + 9] = o.size1 ?? o.size;
     s[i + 10] = c0[0] * hdr; s[i + 11] = c0[1] * hdr; s[i + 12] = c0[2] * hdr;

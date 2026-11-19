@@ -1,10 +1,13 @@
 import Link from "next/link";
-import { SITE_NAME, SITE_DESCRIPTION, OWNER_NAME, OWNER_EMAIL } from "@/lib/site";
+import { SITE_NAME, OWNER_NAME, OWNER_EMAIL } from "@/lib/site";
 
 const FOOTER_LINKS = [
   { title: "사이트", links: [{ href: "/about", label: "소개" }, { href: "/guide", label: "사용법" }, { href: "/sources", label: "자료 출처" }] },
   { title: "안내", links: [{ href: "/contact", label: "문의" }, { href: "/privacy", label: "개인정보처리방침" }] },
 ];
+
+// 게임 구성 요약(푸터 한 칸) — 숫자는 content3d / progress3d 실제 데이터 기준
+const GAME_FACTS = ["캐릭터 10종", "스테이지 8개", "오래 생존하기 · 랭킹", "특성 Lv8 각성", "룬 성장"];
 
 const GOLD = {
   backgroundImage: "linear-gradient(180deg,#ffe9a0 0%,#ffb43a 50%,#e8731c 100%)",
@@ -25,12 +28,13 @@ export default function SiteFooter({ className = "", variant = "full", plain = f
           <span className="text-slate-500">·</span>
           <span>로그라이크 생존 액션</span>
           <span className="text-slate-500">·</span>
-          <span className="text-amber-200/70">학교 프로젝트</span>
+          <span className="text-amber-200/70">프로젝트</span>
         </div>
       </footer>
     );
   }
 
+  const sub = plain ? "text-slate-300" : "text-slate-400";
   return (
     <footer className={`relative z-10 w-full max-w-5xl ${className}`}>
       {/* 상단 엠버 악센트 라인 */}
@@ -44,13 +48,19 @@ export default function SiteFooter({ className = "", variant = "full", plain = f
           <div className="text-center sm:text-left">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/ui/logo-pandus.webp" alt={`${SITE_NAME} ROGUELIKE SURVIVAL`} draggable={false} className="mx-auto -ml-2 h-20 w-auto select-none sm:mx-0" />
-            <p className={`mt-1.5 max-w-xs text-xs font-medium leading-relaxed ${plain ? "text-slate-300" : "text-slate-400"}`}>
-              학생 {OWNER_NAME}이 만든 개인 프로젝트입니다. {SITE_DESCRIPTION}이며, 게임 방법과 자료 출처는 소개 페이지에 적어 두었습니다.
+            <p className={`mt-1.5 max-w-xs text-xs font-medium leading-relaxed ${sub}`}>
+              몰려오는 몬스터를 쓰러뜨리며 버티는 3D 로그라이크 생존 액션. 브라우저에서 설치 없이 바로 플레이할 수 있습니다.
             </p>
           </div>
 
-          {/* 링크 */}
-          <nav className={`flex justify-center gap-12 text-xs font-bold ${plain ? "text-slate-300" : "text-slate-400"} sm:justify-end`}>
+          {/* 링크 + 게임 구성 */}
+          <nav className={`flex flex-wrap justify-center gap-x-12 gap-y-5 text-xs font-bold ${sub} sm:justify-end`}>
+            {!plain && ( // 로그인 화면(plain)에서는 숨김
+              <div className="flex flex-col gap-2">
+                <span className="text-[10px] font-black uppercase tracking-wider text-amber-700/80">게임</span>
+                {GAME_FACTS.map((f) => <span key={f}>{f}</span>)}
+              </div>
+            )}
             {FOOTER_LINKS.map((col) => (
               <div key={col.title} className="flex flex-col gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-amber-700/80">{col.title}</span>
@@ -64,7 +74,7 @@ export default function SiteFooter({ className = "", variant = "full", plain = f
 
         {/* 하단 저작권 바 */}
         <div className={`mt-6 flex flex-col items-center justify-between gap-1.5 border-t ${plain ? "border-white/10 text-slate-400" : "border-amber-900/25 text-slate-500"} pt-4 text-[11px] font-semibold sm:flex-row`}>
-          <span>© {year} {OWNER_NAME}. 글과 게임은 모두 직접 만들었습니다.</span>
+          <span>© {year} {OWNER_NAME} · {SITE_NAME}</span>
           <span>문의 : <a href={`mailto:${OWNER_EMAIL}`} className="transition-colors hover:text-amber-300">{OWNER_EMAIL}</a></span>
         </div>
       </div>

@@ -1,21 +1,14 @@
-import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { currentAccount, publicUser } from "@/lib/server/auth";
+import { loadUserData } from "@/lib/server/userdata";
 
+// 세션 복원: 로그인 상태면 계정 + 서버 세이브를 돌려준다
 export async function GET() {
   try {
-    const user = await getCurrentUser();
-    if (!user) return NextResponse.json({ user: null });
-    return NextResponse.json({
-      user: {
-        username: user.username,
-        displayName: user.display_name,
-        bestScore: user.best_score,
-        bestStage: user.best_stage,
-        gamesPlayed: user.games_played,
-      },
-    });
+    const acc = await currentAccount();
+    if (!acc) return Response.json({ user: null });
+    return Response.json({ user: publicUser(acc), ...(await loadUserData(acc.id)) });
   } catch (e) {
     console.error("me failed:", e);
-    return NextResponse.json({ user: null }, { status: 200 });
+    return Response.json({ user: null, error: "서버에 연결할 수 없습니다." }, { status: 500 });
   }
 }

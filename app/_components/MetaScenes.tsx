@@ -1,12 +1,19 @@
 "use client";
 
 // 메인 메뉴의 메타 화면(MMORPG 스타일): 룬 각인소 · 명예의 전당(랭킹) · 오래 생존하기(무한 던전)
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   RUNES, RUNE_MAX, RUNE_BY_ID, BOARDS, HERO_RUNES, HERO_RUNE_MAX, HERO_RUNE_BY_CHAR, HERO_STAT, SURV_TIERS,
-  runeCost, heroRuneCost, runeTotal, upgradeRune, upgradeHeroRune, leaderboard, boardValue, loadRanking, runePower, tierOf, claimTier,
+  runeCost, heroRuneCost, runeTotal, upgradeRune, upgradeHeroRune, leaderboard, boardValue, loadRanking, fetchRanking, runePower, tierOf, claimTier,
   type Progress, type RuneId, type Board, type RankRecord,
 } from "@/lib/game/progress3d";
+
+/** 전체 유저 랭킹(서버) — 캐시로 먼저 그리고, 서버 응답이 오면 갱신 */
+function useRanking(): RankRecord[] {
+  const [all, setAll] = useState<RankRecord[]>(() => loadRanking());
+  useEffect(() => { let alive = true; void fetchRanking().then((r) => { if (alive) setAll([...r]); }); return () => { alive = false; }; }, []);
+  return all;
+}
 import type { SaveData } from "@/lib/game/save3d";
 import { CHARACTERS, charEmblem, type Grade } from "@/lib/game/content3d";
 import {
@@ -405,7 +412,7 @@ const BOARD_ICON: Record<Board, React.ReactNode> = { score: <IconSwords classNam
 export function RankingScene({ me, onBack }: { me: string; onBack: () => void }) {
   const [board, setBoard] = useState<Board>("score");
   const [cls, setCls] = useState<string>("all");
-  const all = useMemo(() => loadRanking(), []);
+  const all = useRanking();
   const rows = useMemo(() => leaderboard(board, cls === "all" ? all : all.filter((r) => r.charId === cls)), [board, cls, all]);
   const unit = BOARDS.find((b) => b.id === board)!.unit;
   const fmt = (r: RankRecord) => board === "survival" ? fmtTime(r.time) : `${boardValue(board, r).toLocaleString()}${unit}`;
@@ -547,8 +554,9 @@ function Laurel({ color, className = "" }: { color: string; className?: string }
 
 // ═════════════════════════════════ 오래 생존하기 ═════════════════════════════════
 export function SurvivalScene({ me, progress, heroId, heroName, onStart, onBack, onProgress }: { me: string; progress: Progress; heroId: string; heroName: string; onStart: () => void; onBack: () => void; onProgress: (p: Progress) => void }) {
-  const top = useMemo(() => leaderboard("survival").slice(0, 10), []);
-  const recent = useMemo(() => loadRanking().filter((r) => r.username === me && r.mode === "survival").sort((a, b) => b.at - a.at).slice(0, 5), [me]);
+  const all = useRanking();
+  const top = useMemo(() => leaderboard("survival", all).slice(0, 10), [all]);
+  const recent = useMemo(() => all.filter((r) => r.username === me && r.mode === "survival").sort((a, b) => b.at - a.at).slice(0, 5), [all, me]);
   const ti = tierOf(progress.bestSurvival), tier = SURV_TIERS[ti], next = SURV_TIERS[ti + 1];
   const toNext = next ? Math.min(1, (progress.bestSurvival - tier.min) / (next.min - tier.min)) : 1;
   const c = charOf(heroId), hr = HERO_RUNE_BY_CHAR[heroId], hrLv = progress.heroRunes[heroId] ?? 0;

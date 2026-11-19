@@ -117,8 +117,9 @@ export default function MenuScene({ heroImg, heroName, stageIcon, stageName }: {
                 <div style={{ clipPath: BADGE_CLIP, padding: "0.09cqw", background: "#7f9fd0", filter: "drop-shadow(0 0.35cqw 0.7cqw rgba(0,0,0,0.6))" }}>
                   <div className="flex items-center" style={{ clipPath: BADGE_CLIP, gap: "0.7cqw", padding: "0.36cqw 1.7cqw 0.36cqw 1.35cqw", background: "linear-gradient(180deg,#16244a,#0a1228)" }}>
                     {heroImg && (
-                      <span className="shrink-0 overflow-hidden" style={{ width: "2.5cqw", height: "2.5cqw", borderRadius: "0.3cqw", border: "0.07cqw solid #7f9fd0", background: "#060d22" }}>
-                        <img src={heroImg} alt="" draggable={false} className="block max-w-none select-none" style={{ width: "140%", marginLeft: "-20%", marginTop: "-12%" }} />
+                      <span className="flex shrink-0 items-center justify-center overflow-hidden" style={{ width: "2.5cqw", height: "2.5cqw", borderRadius: "0.3cqw", border: "0.07cqw solid #7f9fd0", background: "#060d22" }}>
+                        {/* 문양을 칸 정중앙에 — 예전엔 140% 확대 + 좌상단 오프셋으로 잘려 한쪽으로 치우쳐 보였다 */}
+                        <img src={heroImg} alt="" draggable={false} className="block h-full w-full select-none object-contain object-center" />
                       </span>
                     )}
                     <div className="text-left" style={{ lineHeight: 1.15 }}>

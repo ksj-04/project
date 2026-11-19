@@ -1,28 +1,26 @@
-// 영구 저장 — localStorage 기반
+// 영구 저장 — 서버(DB) 기반. 로그인 시 서버 세이브로 메모리 캐시를 채우고,
+// 바뀔 때마다 cloud.ts 가 서버로 올린다(어느 기기에서 로그인해도 같은 데이터).
 import {
   CHARACTERS, STARTER_ID, STAGES, GRADE_META, getCharacter,
   PULL_COST_SINGLE, PULL_COST_TEN, PULL_MILESTONES,
   CHAR_MAX_LEVEL, upgradeCopyCost, upgradeGoldCost, rollGachaChar,
   type Grade,
 } from "./content3d";
-
-const KEY = "survival3d_save_v2";
-const OLD_KEY = "survival3d_save_v1";
+import { queueSave } from "./cloud";
 
 // ───────── 계정 연동 (사용자별 저장 / 관리자 모드) ─────────
 let activeUser: string | null = null;
 let adminMode = false;
+let cache: SaveData | null = null; // 현재 계정의 세이브(서버 원본의 메모리 사본)
 
-// 로그인한 사용자/관리자 여부를 설정 — 이후 모든 저장/불러오기가 해당 계정에 적용된다.
-export function setActiveUser(username: string | null, admin = false) {
+// 로그인한 사용자/관리자 여부를 설정 — serverSave 는 서버에서 받은 세이브(없으면 새 계정 기본값)
+export function setActiveUser(username: string | null, admin = false, serverSave?: unknown) {
   activeUser = username;
   adminMode = admin;
+  cache = username ? normalizeSave(serverSave) : null;
 }
 export function isAdminActive(): boolean { return adminMode; }
 export function activeUsername(): string | null { return activeUser; }
-function storageKey(): string {
-  return activeUser ? `${KEY}:${activeUser}` : KEY;
-}
 
 // 관리자: 모든 캐릭터 해금 + 최대 강화 + 재화·모든 스테이지 클리어
 const ADMIN_GOLD = 999_999_999;
@@ -70,47 +68,39 @@ export function loadSave(): SaveData {
   return adminMode ? applyAdmin(d) : d;
 }
 
-function readSave(): SaveData {
-  if (typeof window === "undefined") return defaults();
+/** 서버에서 받은(또는 손상된) 세이브를 현재 게임 규칙에 맞게 정리 */
+function normalizeSave(raw: unknown): SaveData {
   const base = defaults();
+  if (!raw || typeof raw !== "object") return base;
+  const d = raw as Partial<SaveData>;
   const ids = new Set(CHARACTERS.map((c) => c.id));
-  try {
-    const raw = window.localStorage.getItem(storageKey());
-    if (raw) {
-      const d = JSON.parse(raw) as Partial<SaveData>;
-      let owned = Array.isArray(d.owned) ? d.owned.filter((id) => ids.has(id)) : [];
-      if (!owned.includes(STARTER_ID)) owned = [STARTER_ID, ...owned];
-      const selected = typeof d.selected === "string" && owned.includes(d.selected) ? d.selected : STARTER_ID;
-      const charLevel: Record<string, number> = d.charLevel && typeof d.charLevel === "object" ? { ...d.charLevel } : {};
-      for (const id of owned) if (!charLevel[id]) charLevel[id] = 1;
-      return {
-        gold: typeof d.gold === "number" ? d.gold : 0,
-        owned, copies: d.copies && typeof d.copies === "object" ? d.copies : {},
-        charLevel, selected,
-        sensitivity: typeof d.sensitivity === "number" ? d.sensitivity : 1,
-        clearedStages: Array.isArray(d.clearedStages) ? d.clearedStages : [],
-        tickets: typeof d.tickets === "number" ? d.tickets : 3,
-        pullTotal: typeof d.pullTotal === "number" ? d.pullTotal : 0,
-        selectorTickets: typeof d.selectorTickets === "number" ? d.selectorTickets : 0,
-        milestonesClaimed: Array.isArray(d.milestonesClaimed) ? d.milestonesClaimed : [],
-      };
-    }
-    // v1 → v2 마이그레이션 (실버 → 골드, 클리어 기록만 승계)
-    const old = window.localStorage.getItem(OLD_KEY);
-    if (old) {
-      const o = JSON.parse(old) as { silver?: number; clearedStages?: string[]; sensitivity?: number };
-      base.gold = typeof o.silver === "number" ? o.silver : 0;
-      base.clearedStages = Array.isArray(o.clearedStages) ? o.clearedStages : [];
-      base.sensitivity = typeof o.sensitivity === "number" ? o.sensitivity : 1;
-      writeSave(base);
-    }
-    return base;
-  } catch { return base; }
+  let owned = Array.isArray(d.owned) ? d.owned.filter((id) => ids.has(id)) : [];
+  if (!owned.includes(STARTER_ID)) owned = [STARTER_ID, ...owned];
+  const selected = typeof d.selected === "string" && owned.includes(d.selected) ? d.selected : STARTER_ID;
+  const charLevel: Record<string, number> = d.charLevel && typeof d.charLevel === "object" ? { ...d.charLevel } : {};
+  for (const id of owned) if (!charLevel[id]) charLevel[id] = 1;
+  return {
+    gold: typeof d.gold === "number" ? d.gold : 0,
+    owned, copies: d.copies && typeof d.copies === "object" ? { ...d.copies } : {},
+    charLevel, selected,
+    sensitivity: typeof d.sensitivity === "number" ? d.sensitivity : 1,
+    clearedStages: Array.isArray(d.clearedStages) ? [...d.clearedStages] : [],
+    tickets: typeof d.tickets === "number" ? d.tickets : 3,
+    pullTotal: typeof d.pullTotal === "number" ? d.pullTotal : 0,
+    selectorTickets: typeof d.selectorTickets === "number" ? d.selectorTickets : 0,
+    milestonesClaimed: Array.isArray(d.milestonesClaimed) ? [...d.milestonesClaimed] : [],
+  };
+}
+
+function readSave(): SaveData {
+  // 호출자가 결과를 수정해 writeSave 하므로 사본을 돌려준다
+  return cache ? normalizeSave(cache) : defaults();
 }
 
 export function writeSave(data: SaveData) {
-  if (typeof window === "undefined") return;
-  try { window.localStorage.setItem(storageKey(), JSON.stringify(data)); } catch { /* ignore */ }
+  if (!activeUser) return;
+  cache = normalizeSave(data);
+  queueSave(cache);
 }
 
 export function clearStage(id: string): SaveData {

@@ -15,7 +15,7 @@ const REAPER_SKILLS = [
   { clip: /Proc_Skill_Harvest/, name: "영혼 수확", color: 0xb06bff, cast: RP_HARVEST.dur },
 ];
 import { SkillRuntime, type SkillHost } from "./skills";
-import { TRAIT_BY_ID, TRAIT_EVO, EVO_LV, ACTIVE_TRAITS, traitsFor, skillTraitsFor, legendTraitsFor, palOf, evoEffectText, masteryText, type FxPalette, type TraitDef } from "./traits";
+import { TRAIT_BY_ID, TRAIT_EVO, EVO_LV, TRAIT_TRANS, TRANS_LV, TRANS_COLOR, transEffectText, ACTIVE_TRAITS, traitsFor, skillTraitsFor, legendTraitsFor, palOf, evoEffectText, masteryText, type FxPalette, type TraitDef } from "./traits";
 import { loadCharacterModel, loadEnemyTemplate, loadEnvModel, loadTerrainModel, loadInstanceTemplate, loadMergedTemplate, type LoadedCharModel, type EnemyTemplate } from "./modelLoader";
 
 // 툰 외곽선(OutlineEffect)으로 씬을 렌더해 컴포저 버퍼에 쓰는 커스텀 패스.
@@ -58,8 +58,8 @@ export interface ShopItem { id: string; title: string; description: string; icon
 /** 일시정지 화면 '보유 버프' 항목 — stacks=중첩(레벨) 수, max=최대(0이면 무제한) */
 export interface BuffInfo {
   id: string; title: string; description: string; icon: string; rarity: Rarity; kind: "skill" | "stat" | "shop"; stacks: number; max: number;
-  evolved?: boolean; baseTitle?: string; base?: number; // 각성 여부 / 각성 전 원래 이름 / 고유 레벨 최대치(스킬)
-  detail: { label: string; text: string; tone?: "evo" | "next" | "mastery" }[]; // 마우스 오버 툴팁 상세
+  evolved?: boolean; transcended?: boolean; baseTitle?: string; base?: number; // 각성/초월 여부 / 원래 이름 / 고유 레벨 최대치(스킬)
+  detail: { label: string; text: string; tone?: "evo" | "next" | "mastery" | "trans" }[]; // 마우스 오버 툴팁 상세
 }
 /** 일시정지 화면 '능력치' 항목 — up=기본값보다 강화됨(강조 표시) */
 export interface StatInfo { key: string; label: string; value: string; up: boolean; }
@@ -71,7 +71,7 @@ export interface Engine3DCallbacks {
   onGameOver: (result: GameResult3D) => void;
   onPause: (paused: boolean) => void;
   onMiniKill?: () => void;
-  onNotice?: (text: string, kind?: "legend" | "evolve") => void; // 전설 전환/진화 알림
+  onNotice?: (text: string, kind?: "legend" | "evolve" | "transcend") => void; // 전설 전환/진화/초월 알림
 }
 
 type Mode = "playing" | "levelup" | "paused" | "gameover";
@@ -193,32 +193,42 @@ const STAGE_BOSS_DEFS: Record<number, StageBossDef> = {
 //          meteor/breath/plague/graves = 삼두룡/좀비왕. chan=hit 이후 지속 시간, leap=[도약 시작, 착지] 구간(보스가 실제로 이동)
 type BossPattern = "thornRing" | "leapSlam" | "sunBeams" | "sandstorm" | "frostRoar" | "iceLeap" | "cards" | "diveBomb" | "sandLine" | "spearThrow" | "venom" | "burrow" | "meteor" | "breath" | "plague" | "graves"
   | "abyssCleave" | "shadowBlink" | "swordRain" | "abyssNova" | "dimensionRend"                                       // 최종보스 1페이지
-  | "voidLeap" | "voidBreath" | "tentacleHell" | "voidStars" | "gravityCollapse" | "voidOrbs" | "apocalypseRoar";      // 최종보스 2페이지
-interface BossSkill { name: string; color: number; pattern: BossPattern; dmgMul: number; cast: number; hit: number; chan?: number; leap?: [number, number] }
+  | "voidLeap" | "voidBreath" | "tentacleHell" | "voidStars" | "gravityCollapse" | "voidOrbs" | "apocalypseRoar"       // 최종보스 2페이지
+  // 추가 스킬 — 스테이지 보스 각 1개 + 최종보스 1·2페이지 각 3개
+  | "rootPrison" | "sunSeal" | "avalanche" | "lavaRift" | "deathLegion" | "roulette" | "quicksand" | "curseHunt"
+  | "abyssCross" | "bladeDance" | "abyssEclipse" | "laserGrid" | "blackHole" | "cataclysm";
+/** anim: 시전 모션으로 재사용할 기존 스킬 클립 번호(새 스킬은 전용 클립이 없어 같은 보스의 클립을 빌려 쓴다 — cast/hit도 그 클립 기준) */
+interface BossSkill { name: string; color: number; pattern: BossPattern; dmgMul: number; cast: number; hit: number; chan?: number; leap?: [number, number]; anim?: number }
 const BOSS_SKILLS: Record<string, BossSkill[]> = {
   spirit: [
     { name: "가시덩굴 회오리", color: 0x8ee05a, pattern: "thornRing", dmgMul: 1.2, cast: 1.62, hit: 1.05 },
     { name: "대지 도약 강타", color: 0x9ce86a, pattern: "leapSlam", dmgMul: 1.5, cast: 2.45, hit: 1.75, leap: [0.5, 1.7] },
+    { name: "정령수의 뿌리 감옥", color: 0x7ee04a, pattern: "rootPrison", dmgMul: 1.4, cast: 1.62, hit: 1.05, anim: 0 },
   ],
   cleopatra: [
     { name: "태양신의 심판", color: 0xffd24a, pattern: "sunBeams", dmgMul: 1.4, cast: 3.0, hit: 1.3 },
     { name: "사막의 모래폭풍", color: 0xe8c27a, pattern: "sandstorm", dmgMul: 0.35, cast: 2.8, hit: 1.7 },
+    { name: "파라오의 태양 봉인", color: 0xffc83a, pattern: "sunSeal", dmgMul: 1.5, cast: 3.0, hit: 1.3, anim: 0 },
   ],
   yeti: [
     { name: "빙하의 포효", color: 0x9fe8ff, pattern: "frostRoar", dmgMul: 1.1, cast: 1.64, hit: 0.75 },
     { name: "빙산 강타", color: 0xbff4ff, pattern: "iceLeap", dmgMul: 1.5, cast: 2.67, hit: 1.85, leap: [0.6, 1.75] },
+    { name: "만년설 대눈사태", color: 0xaee8ff, pattern: "avalanche", dmgMul: 1.3, cast: 1.64, hit: 0.75, anim: 0 },
   ],
   joker: [
     { name: "죽음의 카드", color: 0xcf5bff, pattern: "cards", dmgMul: 0.7, cast: 2.1, hit: 1.6 },
     { name: "마술사의 강림", color: 0xb84dff, pattern: "diveBomb", dmgMul: 1.5, cast: 2.9, hit: 0.9 },
+    { name: "죽음의 룰렛", color: 0xff4adf, pattern: "roulette", dmgMul: 1.6, cast: 2.1, hit: 1.6, anim: 0 },
   ],
   mummy: [
     { name: "사막의 창격", color: 0xe0b860, pattern: "sandLine", dmgMul: 1.3, cast: 2.8, hit: 1.25 },
     { name: "저주받은 창", color: 0xc79a3a, pattern: "spearThrow", dmgMul: 1.4, cast: 2.4, hit: 1.5 },
+    { name: "왕가의 저주 추적", color: 0xe8b84a, pattern: "curseHunt", dmgMul: 1.2, cast: 2.8, hit: 1.25, anim: 0 },
   ],
   scorpion: [
     { name: "독침 난사", color: 0xb04dff, pattern: "venom", dmgMul: 0.8, cast: SC_VENOM.dur, hit: SC_VENOM.shots[0] },
     { name: "모래 잠행", color: 0xd8b070, pattern: "burrow", dmgMul: 1.6, cast: SC_BURROW.dur, hit: SC_BURROW.hit },
+    { name: "독사막 유사지옥", color: 0xc06aff, pattern: "quicksand", dmgMul: 1.7, cast: SC_VENOM.dur, hit: SC_VENOM.shots[0], anim: 0 },
   ],
   // 10웨이브 최종보스 — 1페이지 「심연의 군주」(대검) 스킬 5개
   final1: [
@@ -227,6 +237,9 @@ const BOSS_SKILLS: Record<string, BossSkill[]> = {
     { name: "공허의 검우", color: 0xb06bff, pattern: "swordRain", dmgMul: 1.2, cast: F1.rain.dur, hit: F1.rain.hit },
     { name: "심연 폭발", color: 0x6a2aff, pattern: "abyssNova", dmgMul: 1.8, cast: F1.nova.dur, hit: F1.nova.hit, chan: F1.nova.chan },
     { name: "차원 절단", color: 0xd08cff, pattern: "dimensionRend", dmgMul: 1.7, cast: F1.rend.dur, hit: F1.rend.hit },
+    { name: "심연 십자 낙인", color: 0xa85cff, pattern: "abyssCross", dmgMul: 1.5, cast: F1.cleave.dur, hit: F1.cleave.hit, anim: 0 },
+    { name: "공허의 검무", color: 0xc48bff, pattern: "bladeDance", dmgMul: 1.0, cast: F1.rain.dur, hit: F1.rain.hit, anim: 2 },
+    { name: "심연의 일식", color: 0x7a2aff, pattern: "abyssEclipse", dmgMul: 2.2, cast: F1.nova.dur, hit: F1.nova.hit, anim: 3 },
   ],
   // 10웨이브 최종보스 — 2페이지 「공허의 포식자」 스킬 7개
   final2: [
@@ -237,15 +250,20 @@ const BOSS_SKILLS: Record<string, BossSkill[]> = {
     { name: "중력 붕괴", color: 0x8a4dff, pattern: "gravityCollapse", dmgMul: 2.0, cast: F2.gravity.dur, hit: F2.gravity.hit, chan: F2.gravity.chan },
     { name: "공허 구체", color: 0xc06aff, pattern: "voidOrbs", dmgMul: 0.8, cast: F2.orbs.dur, hit: F2.orbs.shots[0] },
     { name: "종말의 포효", color: 0xffe08a, pattern: "apocalypseRoar", dmgMul: 1.3, cast: F2.roar.dur, hit: F2.roar.hit },
+    { name: "천공 섬멸 격자포", color: 0xffd24a, pattern: "laserGrid", dmgMul: 1.4, cast: F2.roar.dur, hit: F2.roar.hit, anim: 6 },
+    { name: "사건의 지평선", color: 0x9a4dff, pattern: "blackHole", dmgMul: 1.8, cast: F2.gravity.dur, hit: F2.gravity.hit, anim: 4 },
+    { name: "멸망의 성운 낙하", color: 0xff9a3a, pattern: "cataclysm", dmgMul: 1.5, cast: F2.stars.dur, hit: F2.stars.hit, anim: 3 },
   ],
   // 절차적 애니(bossAnim.ts) 보스 — 타이밍은 클립과 같은 상수를 공유
   dragon: [
     { name: "천공의 운석우", color: 0xff5a1a, pattern: "meteor", dmgMul: 1.1, cast: DRAGON_METEOR.dur, hit: DRAGON_METEOR.hit },
     { name: "삼중 화염 브레스", color: 0xff7a1a, pattern: "breath", dmgMul: 0.32, cast: DRAGON_BREATH.dur, hit: DRAGON_BREATH.start, chan: DRAGON_BREATH.end - DRAGON_BREATH.start },
+    { name: "용암 대지 분열", color: 0xff4a10, pattern: "lavaRift", dmgMul: 1.3, cast: DRAGON_METEOR.dur, hit: DRAGON_METEOR.hit, anim: 0 },
   ],
   zombieking: [
     { name: "역병 토사", color: 0x8fe03a, pattern: "plague", dmgMul: 0.28, cast: ZK_PLAGUE.dur, hit: ZK_PLAGUE.start, chan: ZK_PLAGUE.end - ZK_PLAGUE.start },
     { name: "무덤의 손아귀", color: 0x9aff6a, pattern: "graves", dmgMul: 1.0, cast: ZK_GRAVES.dur, hit: ZK_GRAVES.hit },
+    { name: "망자의 군단", color: 0x6aff4a, pattern: "deathLegion", dmgMul: 1.4, cast: ZK_GRAVES.dur, hit: ZK_GRAVES.hit, anim: 1 },
   ],
 };
 // 보스별 발사 지점(본 이름 — 정규화 비교). 삼두룡은 리깅된 두 머리 + 그 사이(가운데 머리)를 추정. 전갈은 독침, 미라는 창 든 손.
@@ -529,7 +547,7 @@ export class Engine3D {
     this.scene.add(this.player);
     this.skills = new SkillRuntime(this.makeSkillHost(), this.ability);
     this.skills.skillMul = opts.skillDmgMult ?? 1; this.skills.cdMul = opts.cooldownMult ?? 1; // 영웅 전용 룬
-    if (!this.demo) { this.loadGoblinTemplate(); this.loadReaperTemplate(); }
+    if (!this.demo) { this.loadGoblinTemplate(); this.loadReaperTemplate(); this.queueFxWarm(); }
 
     this.initSharedAssets();
     this.enemyTypes = [
@@ -970,7 +988,7 @@ export class Engine3D {
       if (m.userData.sharedRes) { (m as THREE.InstancedMesh).dispose(); return; } // 인스턴스 프롭: 공유 템플릿 리소스는 유지(다음 방문 시 재업로드 방지)
       m.geometry?.dispose(); const mm = m.material; if (Array.isArray(mm)) mm.forEach((x) => x.dispose()); else mm?.dispose();
     });
-    this.envGroup.clear();
+    this.envGroup.clear(); this.coverChunks = [];
     this.grWater = undefined; this.grWaterBase = undefined; this.grWaterUniforms = undefined; this.grWindUniforms = undefined; this.grSparkle = undefined; this.grMist = undefined; this.grMistSpeed = undefined; this.ambPts = undefined; this.ambVel = undefined; this.lavaUniforms = undefined; // 이전 개울/폭포/파티클/용암 참조 해제
     // 초원(테마0): Height Map 선생성(지형 메시 버텍스가 이 높이를 사용) / 그 외 테마는 절차적 공식 유지
     if (this.themeIndex === 0) this.buildHeightmap(); else this.heightmap = null;
@@ -2269,6 +2287,17 @@ export class Engine3D {
   }
   // 맵 전체에 깔린 InstancedMesh(지면 커버·식생 수만 개)를 64m 타일로 나눠 envGroup에 추가 —
   // 하나로 두면 frustumCulled=false라 카메라 뒤·화면 밖까지 매 프레임 전부 그렸다. 타일별로 시야/그림자 절두체 컬링.
+  // 지면 장식 타일 거리 컷: 플레이어에서 먼 타일은 통째로 숨긴다(맵 전체 120만~240만 삼각형의 대부분이 이것)
+  private coverChunks: THREE.InstancedMesh[] = []; private coverT = 0;
+  private updateCoverLod(dt: number) {
+    if ((this.coverT -= dt) > 0) return; this.coverT = 0.25;
+    const p = this.camera.position, D = 70; // 카메라에서 타일의 가장 가까운 가장자리까지 70 이내만 그림
+    for (const c of this.coverChunks) {
+      const bs = c.boundingSphere; if (!bs) continue;
+      const vis = Math.hypot(bs.center.x - p.x, bs.center.z - p.z) - bs.radius * 0.7 < D;
+      if (c.visible !== vis) c.visible = vis;
+    }
+  }
   private addChunked(inst: THREE.InstancedMesh, tile = 64) {
     const n = inst.count;
     if (n < 300) { this.envGroup.add(inst); return; }
@@ -2290,6 +2319,7 @@ export class Engine3D {
       c.computeBoundingSphere(); c.frustumCulled = true;
       if (c.boundingSphere) c.boundingSphere.radius += 2; // 바람 셰이더 흔들림 여유
       this.envGroup.add(c);
+      if (!c.castShadow) this.coverChunks.push(c); // 지면 장식(풀·조약돌 등) — 거리 컷 대상
     }
     inst.dispose(); // 원본(분할 전) 인스턴스 버퍼는 GPU에 올라가지 않음
   }
@@ -2332,6 +2362,7 @@ export class Engine3D {
   destroy() {
     this.destroyed = true;
     this.charAnim?.dispose(); this.charAnim = null;
+    this.warmRT?.dispose(); this.warmRT = null; this.hitSpriteKeep.dispose(); this.warmQ = []; this.warmKeep = [];
     cancelAnimationFrame(this.raf);
     this.unlockPointer();
     window.removeEventListener("keydown", this.bKeyDown); window.removeEventListener("keyup", this.bKeyUp); window.removeEventListener("resize", this.bResize);
@@ -2457,9 +2488,17 @@ export class Engine3D {
         if (evolved) detail.push({ label: "각성", text: `${evo.flavor} — ${evoEffectText(t.id)}`, tone: "evo" });
         else detail.push({ label: `Lv${EVO_LV} 각성`, text: `${evo.title}: ${evo.flavor} — ${evoEffectText(t.id)}`, tone: "next" });
       }
-      buffs.push({ id: t.id, title: evolved && evo ? evo.title : t.title, baseTitle: t.title, base: t.base, evolved, description: evolved && evo ? evo.flavor : t.desc, icon: "✦", rarity: t.rarity, kind: "skill", stacks: lv, max: t.max, detail });
+      const tr = TRAIT_TRANS[t.id], transcended = lv >= TRANS_LV;
+      if (tr) {
+        if (lv === TRANS_LV - 1) detail.push({ label: "초월 수련", text: active ? "이 스킬 피해 +20% · 재사용 -5%" : "기본 공격 피해 +10%", tone: "mastery" });
+        if (transcended) detail.push({ label: "초월", text: `${tr.flavor} — ${transEffectText(t.id)}`, tone: "trans" });
+        else detail.push({ label: `Lv${TRANS_LV} 초월`, text: `${tr.title}: ${tr.flavor} — ${transEffectText(t.id)}`, tone: "next" });
+      }
+      const title = transcended && tr ? tr.title : evolved && evo ? evo.title : t.title;
+      const desc = transcended && tr ? tr.flavor : evolved && evo ? evo.flavor : t.desc;
+      buffs.push({ id: t.id, title, baseTitle: t.title, base: t.base, evolved, transcended, description: desc, icon: "✦", rarity: t.rarity, kind: "skill", stacks: lv, max: t.max, detail });
     }
-    buffs.sort((a, b) => Number(!!b.evolved) - Number(!!a.evolved) || RANK[a.rarity] - RANK[b.rarity] || b.stacks - a.stacks);
+    buffs.sort((a, b) => Number(!!b.transcended) - Number(!!a.transcended) || Number(!!b.evolved) - Number(!!a.evolved) || RANK[a.rarity] - RANK[b.rarity] || b.stacks - a.stacks);
     // 스탯 강화/상점 누적 효과 문구
     const pctUp = (base: number, n: number) => `+${Math.round((Math.pow(base, n) - 1) * 100)}%`;
     const total: Record<string, (n: number) => string> = {
@@ -2516,7 +2555,7 @@ export class Engine3D {
     this.raf = requestAnimationFrame(this.loop);
     const rawDt = (t - this.lastT) / 1000;
     let dt = rawDt; this.lastT = t; if (dt > 0.05) dt = 0.05; else if (dt < 0) dt = 0; // 첫 프레임 rAF 시각이 start() 시각보다 이를 수 있음(음수 dt → 게임 시간 역행 방지)
-    if (this.mode === "playing") { this.update(dt); this.hudAccum += dt; if (this.hudAccum >= 0.1) { this.hudAccum = 0; this.pushHud(); } this.adaptQuality(rawDt); }
+    if (this.mode === "playing") { this.update(dt); this.hudAccum += dt; if (this.hudAccum >= 0.1) { this.hudAccum = 0; this.pushHud(); } this.adaptQuality(rawDt); this.warmStep(); }
     if (this.statsEl) this.renderer.info.reset(); // 프레임 시작 시 리셋 → 모든 패스 draw call 합산
     this.updateCamera(dt); this.composer.render();
     if (this.statsEl) this.updateStats(dt);
@@ -2556,7 +2595,7 @@ export class Engine3D {
       if ((this.regenHudT -= dt) <= 0) { this.regenHudT = 0.5; this.pushHud(); }
     }
     if (this.demo) this.demoPilot(dt);
-    this.updatePlayer(dt); this.updateSpawns(dt); this.updateWeapons(dt);
+    this.updatePlayer(dt); this.updateCoverLod(dt); this.updateSpawns(dt); this.updateWeapons(dt);
     this.updateProjectiles(dt); this.updateEnemies(dt); this.updateShocks(dt); this.updateBossFx(dt); this.updatePickups(dt);
     this.updatePortal(dt); this.updateChests(dt); this.updateParticles(dt); this.updateRings(dt); this.updateSlashes(dt); this.updateHitTexts(dt);
     this.updateAbilities(dt);
@@ -2833,17 +2872,58 @@ export class Engine3D {
     };
     await Promise.all([worker(), worker(), worker()]);
   }
-  // 새로 로드된 모델의 셰이더를 백그라운드에서 미리 컴파일 → 첫 등장 순간의 프레임 멈춤(셰이더 컴파일) 방지
+  // 새로 로드된 모델의 셰이더를 미리 컴파일 → 첫 등장 순간의 프레임 멈춤(셰이더 컴파일) 방지.
+  // compileAsync만으로는 그림자 깊이·외곽선 패스 변형이 빠지고, 로드 시점의 조명 상태로 컴파일돼 실제 등장 때 다시 컴파일됐다.
+  // → 예열 큐에 넣어 플레이 중 실제 장면 상태로 (1) 비동기 컴파일 후 (2) 4×4 오프스크린에 한 번 그려 모든 패스를 링크한다.
+  // 예열 복제본의 재질은 해제하지 않고 보관 — 마지막 사용 재질이 dispose되면 three가 셰이더 프로그램을 지우므로,
+  // 중간보스처럼 죽고(재질 해제) 40초 뒤 다시 나오는 적이 매번 재컴파일되던 끊김도 이것으로 사라진다.
   private prewarm(tpl: EnemyTemplate) {
     if (this.destroyed) return;
-    try { void this.renderer.compileAsync(skeletonClone(tpl.root), this.camera, this.scene).catch(() => { /* 무시 */ }); } catch { /* 무시 */ }
+    const o = skeletonClone(tpl.root);
+    o.traverse((c) => { if ((c as THREE.Mesh).isMesh) c.castShadow = true; });
+    this.warmQ.push(o);
   }
+  private warmQ: THREE.Object3D[] = []; private warmBusy = false; private warmRT: THREE.WebGLRenderTarget | null = null;
+  private warmKeep: THREE.Object3D[] = [];
+  private warmStep() {
+    if (this.warmBusy || this.warmQ.length === 0 || this.time < 0.3 || this.destroyed) return;
+    const o = this.warmQ.shift()!; this.warmBusy = true;
+    o.traverse((c) => { c.frustumCulled = false; });
+    const p = this.player.position; o.position.set(p.x, p.y, p.z);
+    const draw = () => {
+      if (this.destroyed) return;
+      this.scene.add(o);
+      const prev = this.renderer.getRenderTarget();
+      this.renderer.setRenderTarget(this.warmRT ??= new THREE.WebGLRenderTarget(4, 4));
+      try { this.outline.render(this.scene, this.camera); }
+      catch { /* 예열 실패는 무시(실제 등장 시 컴파일) */ }
+      finally { this.renderer.setRenderTarget(prev); this.scene.remove(o); this.warmKeep.push(o); this.warmBusy = false; }
+    };
+    let pr: Promise<unknown>;
+    try { pr = this.renderer.compileAsync(o, this.camera, this.scene); } catch { pr = Promise.resolve(); }
+    pr.then(draw, draw);
+  }
+  /** 이펙트 재질 전종 + 피격 텍스트 스프라이트 예열(첫 스킬 순간의 컴파일 끊김 방지) */
+  private queueFxWarm() {
+    const w = this.vfx.warmGroup();
+    this.hitSpriteKeep.map = this.makeTextTexture("!", "#ffffff");
+    const sp = new THREE.Sprite(this.hitSpriteKeep); sp.scale.setScalar(0.001); w.obj.add(sp);
+    this.warmQ.push(w.obj);
+    // 그룹은 warmKeep에 남지만 이펙트 재질은 풀로 돌려 재사용
+    const t = setInterval(() => { if (this.destroyed || this.warmKeep.includes(w.obj)) { clearInterval(t); w.release(); } }, 250);
+  }
+  // 피격 텍스트 스프라이트 셰이더 유지용(절대 dispose하지 않음 — 모든 텍스트가 사라질 때마다 프로그램이 지워지던 문제)
+  private hitSpriteKeep = new THREE.SpriteMaterial({ map: null, transparent: true, depthWrite: false, depthTest: false });
   // 사신(중간보스) 리깅 템플릿 로드 — 버텍스컬러라 외곽선 유지
   private async loadReaperTemplate() {
     let tpl: EnemyTemplate | null = null;
     try { tpl = await loadEnemyTemplate("reaper", false); } catch (e) { console.warn("[enemy-model] reaper 로드 오류:", e); }
     if (this.destroyed || !tpl) return;
     this.reaperTpl = tpl; this.prewarm(tpl);
+    // 실제 중간보스와 같은 경로(재질 복제 + 믹서)로 만든 인스턴스도 예열 — 낫 피벗 등 템플릿 외 부착물 포함
+    const a = this.makeAnimatedClone(tpl, REAPER_SKILLS.map((s) => tpl.anims.find((c) => s.clip.test(c.name)) ?? null));
+    a.obj.scale.setScalar(2.7 * REAPER_MODEL_HEIGHT); a.obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+    this.warmQ.push(a.obj);
   }
   // 스테이지 최종보스 모델 로드(있는 것만; 없으면 절차적 buildBoss 폴백).
   // 현재 스테이지 보스만 로드 — 예전엔 시작하자마자 8종 보스(~50MB)를 전부 받아 맵/몬스터 로딩과 대역폭을 다퉜다.
@@ -3750,10 +3830,19 @@ export class Engine3D {
         if (e.obj.visible !== vis) e.obj.visible = vis; // 화면 밖 → 렌더·그림자 패스 모두 생략
         const camD = Math.hypot(op.x - cam.x, op.z - cam.z);
         animStep = !vis ? 0.25 : camD > 60 ? 1 / 15 : camD > 38 ? 1 / 30 : 0; // 멀수록 뼈대 애니 갱신 빈도↓
-        // 그림자: 플레이어 근처만 캐스팅(히스테리시스로 경계에서 깜빡임 방지)
+        // 그림자: 플레이어 근처만 캐스팅(히스테리시스로 경계에서 깜빡임 방지) — 40→24로 줄여 그림자 패스 드로우콜 대폭 감소
         if (e.meshes) {
-          const want = e.shadowOn ? dist < 46 : dist < 40;
+          const want = e.shadowOn ? dist < 28 : dist < 24;
           if (want !== e.shadowOn) { e.shadowOn = want; for (const m of e.meshes) m.castShadow = want; }
+        }
+        // 외곽선: 카메라에서 먼 몬스터는 외곽선 패스 생략(멀리선 두께가 1px 미만이라 차이가 거의 안 보임)
+        const m0 = e.flashMats[0];
+        if (m0) {
+          if (m0.userData.olBase === undefined) for (const m of e.flashMats) m.userData.olBase = m.userData.outlineParameters?.visible !== false;
+          if (m0.userData.olBase) {
+            const cur = m0.userData.outlineParameters?.visible !== false, want = cur ? camD < 40 : camD < 35;
+            if (want !== cur) for (const m of e.flashMats) m.userData.outlineParameters = { ...(m.userData.outlineParameters ?? {}), visible: want };
+          }
         }
       }
       if (e.model) {
@@ -3864,7 +3953,7 @@ export class Engine3D {
         e.curSkill = idx; e.skillIdx = idx + 1;
         e.state = "skill"; e.stateTime = sk.cast; e.skilled = false; e.chanTick = 0; e.skillCd = (e.skillEvery ?? 10) * (e.phase2 ? 0.7 : 1);
         e.lockYaw = undefined;
-        const act = m?.skills?.[idx] ?? null;
+        const act = m?.skills?.[sk.anim ?? idx] ?? null;
         if (m && act) { m.skill = act; m.skilling = true; m.attacking = false; playOnce(act); }
         else { e.atkT = STATIC_ATK_DUR * 1.6; } // 클립 없는 보스: 절차적 돌진 연출로 대체
         this.bossSkillStart(e, sk, nx, nz);
@@ -3974,6 +4063,385 @@ export class Engine3D {
       this.vfx.circle(p.x, this.terrainHeight(p.x, p.z), p.z, 5, 0xd08cff, { hot: 0xffffff, life: sk.hit, spin: 6, int: 2.4 });
     }
   }
+  // ===================== 추가 보스 스킬 =====================
+  // 공통 도우미: 지면 위 선분 예고 리본
+  private groundLine(ax: number, az: number, bx: number, bz: number, w: number, color: number, life: number, hot = 0xffffff, int = 1.2) {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 18; i++) { const u = i / 18, x = ax + (bx - ax) * u, z = az + (bz - az) * u; pts.push(new THREE.Vector3(x, this.terrainHeight(x, z) + 0.35, z)); }
+    this.vfx.ribbon(pts, w, color, { hot, life, int, body: 0.35 });
+  }
+  /** 선분들 중 하나라도 플레이어와 가까우면 1회 피해 */
+  private hitLines(lines: { ax: number; az: number; bx: number; bz: number }[], w: number, dmg: number): boolean {
+    if (this.invuln > 0) return false; const p = this.player.position;
+    for (const l of lines) if (this.segDist(p.x, p.z, l.ax, l.az, l.bx, l.bz) < w) { this.hurtPlayer(dmg); return true; }
+    return false;
+  }
+  /** 예고 원 → delay 뒤 폭발(판정 + 연출 콜백) */
+  private warnBlast(x: number, z: number, r: number, delay: number, color: number, hot: number, dmg: number, fx: (gy: number) => void, jumpable = false) {
+    const gy = this.terrainHeight(x, z);
+    this.vfx.circle(x, gy, z, r, color, { hot, life: delay + 0.12, spin: 3, int: 2.2 });
+    this.after(delay, () => { fx(gy); this.hitAt(x, z, r, dmg, jumpable); });
+  }
+  /** 일정 시간 플레이어를 (cx,cz) 쪽으로 끌어당김 — 보스가 죽으면 즉시 중단 */
+  private pullPlayer(e: Enemy, cx: number, cz: number, dur: number, speed: number, radius: number) {
+    for (let t = 0; t < dur; t += 0.05) this.after(t, () => {
+      if (e.dead) return; const p = this.player.position; const dx = cx - p.x, dz = cz - p.z, d = Math.hypot(dx, dz);
+      if (d < 0.5 || d > radius) return;
+      const k = Math.min(d - 0.4, speed * 0.05) / d; p.x += dx * k; p.z += dz * k;
+    });
+  }
+  /** 하늘에서 내리꽂히는 유성 줄기(낙하 직전 섬광) */
+  private skyStreak(x: number, z: number, color: number, hot: number, h = 26) {
+    const gy = this.terrainHeight(x, z);
+    for (let i = 0; i < 6; i++) this.vfx.emit(x + (Math.random() - 0.5) * 0.8, gy + h - i * 1.5, z + (Math.random() - 0.5) * 0.8, 0, -90, 0, { life: 0.26, size: 1.3, size1: 0.4, color: hot, color1: color, hdr: 3, stretch: 2.4 });
+  }
+
+  /** 새 스킬 패턴 처리 — 처리했으면 true */
+  private bossSkillExtra(e: Enemy, sk: BossSkill, dmg: number): boolean {
+    const x = e.obj.position.x, z = e.obj.position.z, gy = this.terrainHeight(x, z);
+    const p = this.player.position, px = p.x, pz = p.z, pgy = this.terrainHeight(px, pz);
+    const toP = Math.atan2(px - x, pz - z), P2 = e.phase2;
+    const shake = (v: number) => { this.camShake = Math.min(1.2, this.camShake + v); };
+    const C = sk.color;
+    switch (sk.pattern) {
+      // ───── 정령의 신: 뿌리 감옥 — 가시 고리로 가두고 안쪽에서 뿌리가 차례로 폭발, 마지막에 정령수 대폭발 ─────
+      case "rootPrison": {
+        const R = P2 ? 8 : 7;
+        shake(0.45); this.sfx.blip(70, 0.45, "sawtooth", 0.08);
+        this.vfx.circle(px, pgy, pz, R, C, { hot: 0xeaffd0, life: 2.4, spin: -1.6, int: 2.4 });
+        this.vfx.circle(px, pgy, pz, R * 0.55, 0x4a8a1a, { hot: 0xd8ffa0, life: 2.4, spin: 2.4, int: 1.6 });
+        this.leafStorm(px, pgy, pz, R);
+        this.after(0.2, () => this.spikeRing(px, pz, R, 0x3a5a1a, 0x9ce86a, 4.6, dmg * 0.5)); // 감옥 벽(점프로 넘기)
+        const n = P2 ? 5 : 4;
+        for (let i = 0; i < n; i++) {
+          const a = Math.random() * Math.PI * 2, d = R * (0.35 + Math.random() * 0.45);
+          const bx = px + Math.cos(a) * d, bz = pz + Math.sin(a) * d;
+          this.after(0.35 + i * 0.22, () => this.warnBlast(bx, bz, 2.6, 0.7, C, 0xeaffd0, dmg * 0.8, (g) => {
+            this.spikeBurst(bx, bz, 9, 2, 4, 0.5, 0x4a3018, 0x9ce86a); this.vfx.pillar(bx, g, bz, 1.6, 9, C, { hot: 0xeaffd0, life: 0.6, int: 2.2 });
+            this.leafStorm(bx, g, bz, 2.4); shake(0.18); this.sfx.blip(120, 0.15, "square", 0.05);
+          }));
+        }
+        this.after(0.6, () => this.warnBlast(px, pz, R * 0.5, 1.5, 0xc8ff6a, 0xffffff, dmg * 1.3, (g) => {
+          this.vfx.pillar(px, g, pz, R * 0.5, 26, C, { hot: 0xffffff, life: 1.1, int: 3 });
+          this.vfx.shockwave(px, g, pz, R * 1.6, C, { hot: 0xffffff, life: 0.8, int: 2.6 });
+          this.spikeBurst(px, pz, 16, R * 0.5, 6, 0.7, 0x4a3018, 0xc8ff6a); this.leafStorm(px, g, pz, R);
+          this.vfx.motes(px, g, pz, R * 0.6, 40, 0xd8ffa0, 8, 0.24); this.vfx.flash(px, g + 3, pz, C, 70, 24, 0.5);
+          shake(0.6); this.sfx.blip(55, 0.6, "sawtooth", 0.1);
+        }));
+        return true;
+      }
+      // ───── 클레오파트라: 태양 봉인 — 플레이어 둘레 네 오벨리스크를 잇는 태양 광선 결계(변 + 대각선) ─────
+      case "sunSeal": {
+        const S = P2 ? 9 : 8, rot = Math.random() * Math.PI / 2;
+        const cs: [number, number][] = [0, 1, 2, 3].map((k) => { const a = rot + Math.PI / 4 + k * Math.PI / 2; return [px + Math.cos(a) * S, pz + Math.sin(a) * S]; });
+        const lines = [[0, 1], [1, 2], [2, 3], [3, 0], [0, 2], [1, 3]].map(([i, j]) => ({ ax: cs[i][0], az: cs[i][1], bx: cs[j][0], bz: cs[j][1] }));
+        shake(0.4); this.sfx.blip(220, 0.5, "triangle", 0.07);
+        for (const [cx, cz] of cs) { // 오벨리스크 강림
+          const g = this.terrainHeight(cx, cz);
+          this.vfx.pillar(cx, g, cz, 0.9, 30, 0xffd24a, { hot: 0xffffff, life: 2.2, int: 2.6 });
+          this.spikeBurst(cx, cz, 4, 0.5, 5.5, 0.7, 0xc8a050, 0xfff0a0);
+          this.vfx.circle(cx, g, cz, 2.2, 0xffd24a, { hot: 0xffffff, life: 2.2, spin: 4, int: 2.4 });
+        }
+        for (const l of lines) this.groundLine(l.ax, l.az, l.bx, l.bz, 2.6, 0xffc83a, 1.15, 0xfff4c0, 1.1);
+        this.vfx.circle(px, pgy, pz, S * 0.8, 0xffd24a, { hot: 0xffffff, life: 1.3, spin: 1.2, int: 1.4 });
+        this.after(1.15, () => {
+          for (const l of lines) {
+            const a = new THREE.Vector3(l.ax, this.terrainHeight(l.ax, l.az) + 1.2, l.az), b = new THREE.Vector3(l.bx, this.terrainHeight(l.bx, l.bz) + 1.2, l.bz);
+            this.vfx.lightning(a, b, 0xffd24a, { width: 1.1, jag: 0.3, branches: 3, hot: 0xffffff, life: 0.35 });
+            this.groundLine(l.ax, l.az, l.bx, l.bz, 3.2, 0xffe08a, 0.4, 0xffffff, 3);
+            for (let u = 0.15; u < 1; u += 0.25) { const mx = l.ax + (l.bx - l.ax) * u, mz = l.az + (l.bz - l.az) * u; this.vfx.burst(mx, this.terrainHeight(mx, mz) + 1, mz, 0xffd24a, 6, 7, 0xffffff); }
+          }
+          this.hitLines(lines, 1.6, dmg);
+          this.vfx.flash(px, pgy + 4, pz, 0xffd24a, 90, 30, 0.5); this.vfx.shockwave(px, pgy, pz, S * 1.4, 0xffd24a, { hot: 0xffffff, life: 0.6, int: 2.4 });
+          shake(0.55); this.sfx.blip(880, 0.3, "sawtooth", 0.06); this.sfx.blip(110, 0.5, "sawtooth", 0.08);
+        });
+        return true;
+      }
+      // ───── 설인 예티: 대눈사태 — 부채꼴 세 갈래로 빙산 가시가 연쇄 돌진 ─────
+      case "avalanche": {
+        const ways = P2 ? [-0.5, -0.25, 0, 0.25, 0.5] : [-0.35, 0, 0.35]; const L = 36;
+        shake(0.5); this.sfx.blip(60, 0.5, "sawtooth", 0.09);
+        this.vfx.shockwave(x, gy, z, 12, C, { hot: 0xffffff, life: 0.6, int: 2.2 }); this.snowBurst(x, gy, z, 8);
+        for (const off of ways) {
+          const a = toP + off, dx = Math.sin(a), dz = Math.cos(a);
+          this.groundLine(x, z, x + dx * L, z + dz * L, 3.6, C, 0.55, 0xffffff, 1.0);
+          for (let k = 0; k < 18; k++) {
+            const d = e.radius + 1 + k * 2, sx = x + dx * d, sz = z + dz * d;
+            this.after(0.55 + k * 0.05, () => {
+              const g = this.terrainHeight(sx, sz);
+              this.vfx.spike(sx, g, sz, 3.4 + Math.random() * 1.8, 1.1, 0x9fd8ff, 0xffffff, { life: 1.3, tiltX: dz * 0.4, tiltZ: -dx * 0.4 });
+              if (k % 3 === 0) { this.snowBurst(sx, g, sz, 2); this.vfx.shockwave(sx, g, sz, 3, 0xbff4ff, { hot: 0xffffff, life: 0.35, int: 1.6 }); }
+              if (this.hitAt(sx, sz, 2.2, dmg)) this.slowPlayer(1.6);
+              if (k % 4 === 0) this.sfx.blip(300 - k * 10, 0.05, "square", 0.03);
+            });
+          }
+        }
+        return true;
+      }
+      // ───── 삼두룡: 용암 대지 분열 — 보스에서 방사형으로 대지가 갈라지며 용암이 분출, 균열에 용암 웅덩이 ─────
+      case "lavaRift": {
+        const n = P2 ? 8 : 6, L = 32;
+        shake(0.7); this.sfx.blip(45, 0.7, "sawtooth", 0.1);
+        this.vfx.explosion(x, gy, z, 8, 0xff5a1a, 0xffd0a0, { deep: 0x8a1004, smoke: true });
+        for (let i = 0; i < n; i++) {
+          const a = toP + (i / n) * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
+          this.groundLine(x, z, x + dx * L, z + dz * L, 3, 0xff4a10, 0.95, 0xffd080, 1.4);
+          for (let k = 0; k < 11; k++) {
+            const d = e.radius + 1.5 + k * 2.8, sx = x + dx * d, sz = z + dz * d;
+            this.after(0.95 + k * 0.045, () => {
+              const g = this.terrainHeight(sx, sz);
+              this.vfx.pillar(sx, g, sz, 1.2, 7 + Math.random() * 4, 0xff5a1a, { hot: 0xffe0a0, life: 0.55, int: 2.6 });
+              if (k % 2 === 0) this.vfx.explosion(sx, g, sz, 2.4, 0xff6a1a, 0xfff0c0, { smoke: false, decal: true, deep: 0x5a0a02 });
+              if (k % 4 === 1) this.addPool(sx, sz, 2.2, 3.5, dmg * 0.18, 0xff5a1a, 0x3a0802);
+              this.hitAt(sx, sz, 2.1, dmg);
+            });
+          }
+        }
+        this.after(0.95, () => { shake(0.6); this.sfx.blip(70, 0.5, "sawtooth", 0.09); });
+        return true;
+      }
+      // ───── 좀비왕: 망자의 군단 — 역병 노바 + 사방에 무덤이 열리며 좀비 군단 소환 ─────
+      case "deathLegion": {
+        const R = P2 ? 13 : 11;
+        shake(0.5); this.sfx.blip(50, 0.6, "sawtooth", 0.1);
+        this.vfx.circle(x, gy, z, R, C, { hot: 0xeaffd0, life: 1.1, spin: -2.6, int: 2.4 });
+        this.vfx.smoke(x, gy + 0.4, z, 10, 3.4, 0x1e2a16, 2.6, R * 0.6);
+        this.after(1.0, () => {
+          this.vfx.shockwave(x, gy, z, R * 1.1, C, { hot: 0xffffff, life: 0.7, int: 2.6 });
+          this.vfx.pillar(x, gy, z, 3, 22, 0x6aff4a, { hot: 0xeaffd0, life: 0.9, int: 2.4 });
+          this.spikeRing(x, z, R * 0.6, 0xcfc6a8, 0x9aff6a, 3.6, dmg * 0.6);
+          this.hitAt(x, z, R, dmg, true); // 점프로 회피 가능한 노바
+          shake(0.6);
+        });
+        const summon = P2 ? 6 : 4;
+        for (let i = 0; i < summon; i++) {
+          const a = (i / summon) * Math.PI * 2 + Math.random() * 0.4, d = 6 + Math.random() * 3, gx = x + Math.cos(a) * d, gz = z + Math.sin(a) * d;
+          const g = this.terrainHeight(gx, gz);
+          this.vfx.decal(gx, g, gz, 2.2, 0x1a2412, 0x6aa040, 3);
+          this.after(1.2 + i * 0.12, () => {
+            this.spikeBurst(gx, gz, 6, 1.6, 2.8, 0.35, 0xcfc6a8, 0x9aff6a); this.vfx.burst(gx, g + 0.6, gz, 0x9aff6a, 14, 7, 0xeaffd0);
+            if (!this.preview && !e.dead) this.spawnEnemy("zombie", { x: gx, z: gz });
+          });
+        }
+        for (let i = 0; i < 3; i++) { const a = Math.random() * Math.PI * 2, d = 2 + Math.random() * 6; this.after(1.3, () => this.addPool(px + Math.cos(a) * d, pz + Math.sin(a) * d, 2.6, 4, dmg * 0.15, 0x8fe03a, 0x1a2a0a)); }
+        return true;
+      }
+      // ───── 조커: 죽음의 룰렛 — 플레이어 둘레 8칸 중 안전칸 2개만 남기고 전부 폭발 ─────
+      case "roulette": {
+        const R = 10, N = 8, safe0 = Math.floor(Math.random() * N), safe = new Set([safe0, (safe0 + 1) % N]);
+        const rot = Math.random() * Math.PI * 2;
+        shake(0.35); this.sfx.blip(660, 0.2, "square", 0.05);
+        this.vfx.circle(px, pgy, pz, R, C, { hot: 0xffffff, life: 1.6, spin: 6, int: 2 });
+        for (let k = 0; k < N; k++) { // 칸 경계선
+          const a = rot + (k / N) * Math.PI * 2; this.groundLine(px, pz, px + Math.cos(a) * R, pz + Math.sin(a) * R, 0.5, 0xffffff, 1.5, 0xffffff, 1.4);
+        }
+        for (let k = 0; k < N; k++) {
+          const a = rot + ((k + 0.5) / N) * Math.PI * 2, cx = px + Math.cos(a) * R * 0.58, cz = pz + Math.sin(a) * R * 0.58, g = this.terrainHeight(cx, cz);
+          if (safe.has(k)) { this.vfx.circle(cx, g, cz, 2.6, 0x7aff4a, { hot: 0xffffff, life: 1.5, spin: -4, int: 2 }); continue; }
+          this.vfx.circle(cx, g, cz, 3.2, k % 2 ? 0xff4adf : 0xb84dff, { hot: 0xffffff, life: 1.45, spin: 5, int: 2.4 });
+          this.after(1.45 + k * 0.03, () => {
+            this.vfx.explosion(cx, g, cz, 3.6, k % 2 ? 0xff4adf : 0xb84dff, 0xffffff, { smoke: false });
+            for (let c = 0; c < 6; c++) this.confetti(cx, g + 1, cz, 8);
+          });
+        }
+        this.after(1.45, () => {
+          const q = this.player.position, d = Math.hypot(q.x - px, q.z - pz);
+          if (d < R) { let a = Math.atan2(q.z - pz, q.x - px) - rot; a = ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2); const k = Math.floor(a / (Math.PI * 2 / N)); if (!safe.has(k) && this.invuln <= 0) this.hurtPlayer(dmg); }
+          shake(0.55); this.sfx.blip(90, 0.4, "sawtooth", 0.08); this.sfx.blip(1320, 0.15, "square", 0.04);
+        });
+        return true;
+      }
+      // ───── 전갈: 유사지옥 — 플레이어를 소용돌이 중심으로 끌어당긴 뒤 독침 분출 ─────
+      case "quicksand": {
+        const R = P2 ? 12 : 10, dur = 1.9;
+        shake(0.4); this.sfx.blip(80, 0.6, "sawtooth", 0.07);
+        this.vfx.circle(px, pgy, pz, R, 0xd8b070, { hot: 0xfff0c0, life: dur + 0.4, spin: 7, int: 1.8 });
+        this.vfx.circle(px, pgy, pz, 3.6, C, { hot: 0xffffff, life: dur + 0.4, spin: -9, int: 2.6 });
+        this.vfx.decal(px, pgy, pz, R * 0.8, 0x3a2a14, 0xd8b070, dur + 1.5);
+        for (let t = 0; t < dur; t += 0.1) this.after(t, () => { // 모래 소용돌이 입자
+          for (let k = 0; k < 4; k++) { const a = Math.random() * Math.PI * 2, d = 2 + Math.random() * R; this.vfx.emit(px + Math.cos(a) * d, pgy + 0.3, pz + Math.sin(a) * d, -Math.sin(a) * 9 - Math.cos(a) * 4, 0.6, Math.cos(a) * 9 - Math.sin(a) * 4, { tex: 2, life: 0.8, size: 0.8, size1: 1.6, color: 0xc8a060, hdr: 1, alpha: 0.55, add: 0, drag: 1 }); }
+        });
+        this.pullPlayer(e, px, pz, dur, P2 ? 4.2 : 3.4, R + 2);
+        this.after(dur, () => this.warnBlast(px, pz, 3.8, 0.35, C, 0xffffff, dmg, (g) => {
+          this.spikeBurst(px, pz, 14, 3.4, 6, 0.6, 0x3a1a4a, 0xc06aff); this.vfx.burst(px, g + 1, pz, C, 30, 12, 0xffffff);
+          this.vfx.pillar(px, g, pz, 3.5, 14, C, { hot: 0xffffff, life: 0.7, int: 2.6 });
+          this.addPool(px, pz, 4, 4, dmg * 0.2, 0xb04dff, 0x2a0a3a); shake(0.6); this.sfx.blip(60, 0.5, "sawtooth", 0.1);
+        }));
+        return true;
+      }
+      // ───── 미라: 왕가의 저주 추적 — 플레이어 위치를 쫓는 저주 낙인 4연타 → 대형 모래 기둥 ─────
+      case "curseHunt": {
+        const n = P2 ? 5 : 4;
+        shake(0.3); this.sfx.blip(140, 0.4, "sawtooth", 0.06);
+        for (let i = 0; i < n; i++) this.after(i * 0.5, () => {
+          if (e.dead) return; const q = this.player.position, qx = q.x, qz = q.z;
+          this.warnBlast(qx, qz, 3.2, 0.7, C, 0xfff0c0, dmg, (g) => {
+            this.vfx.pillar(qx, g, qz, 2.6, 16, 0xe8b84a, { hot: 0xfff4d0, life: 0.6, int: 2.6 });
+            this.spikeBurst(qx, qz, 8, 2.4, 3.6, 0.45, 0xc8a050, 0xfff0a0); this.vfx.smoke(qx, g + 0.4, qz, 5, 2.4, 0x6a5638, 2.4, 1.6);
+            this.vfx.decal(qx, g, qz, 3, 0x2a1a06, 0xe8b84a, 3); shake(0.25); this.sfx.blip(100, 0.2, "sawtooth", 0.06);
+          });
+        });
+        this.after(n * 0.5 + 0.2, () => { if (e.dead) return; const q = this.player.position, qx = q.x, qz = q.z;
+          this.warnBlast(qx, qz, 5.5, 0.9, 0xffd24a, 0xffffff, dmg * 1.4, (g) => {
+            this.vfx.pillar(qx, g, qz, 5, 34, 0xe8b84a, { hot: 0xffffff, life: 1, int: 3 });
+            this.vfx.shockwave(qx, g, qz, 14, 0xe8b84a, { hot: 0xffffff, life: 0.7, int: 2.6 });
+            this.spikeBurst(qx, qz, 18, 5, 5, 0.6, 0xc8a050, 0xfff0a0); this.vfx.flash(qx, g + 3, qz, 0xffd24a, 80, 26, 0.5);
+            shake(0.7); this.sfx.blip(50, 0.6, "sawtooth", 0.1);
+          });
+        });
+        return true;
+      }
+
+      // ═════ 심연의 군주(최종보스 1페이지) ═════
+      // 심연 십자 낙인: 플레이어 위치에 거대한 십자 참격 3연(매번 45° 회전, 위치 재조준)
+      case "abyssCross": {
+        const n = P2 ? 4 : 3, L = 28;
+        for (let i = 0; i < n; i++) this.after(i * 0.75, () => {
+          if (e.dead) return; const q = this.player.position, cx = q.x, cz = q.z, g = this.terrainHeight(cx, cz);
+          const base = Math.random() * Math.PI / 2 + i * Math.PI / 4;
+          const lines = [0, Math.PI / 2].map((o) => { const a = base + o, dx = Math.sin(a) * L, dz = Math.cos(a) * L; return { ax: cx - dx, az: cz - dz, bx: cx + dx, bz: cz + dz }; });
+          for (const l of lines) this.groundLine(l.ax, l.az, l.bx, l.bz, 2.8, C, 0.8, 0xf0e0ff, 1.1);
+          this.vfx.circle(cx, g, cz, 4, C, { hot: 0xffffff, life: 0.8, spin: 6, int: 2.4 });
+          this.sfx.blip(260, 0.1, "square", 0.04);
+          this.after(0.8, () => {
+            for (const l of lines) {
+              const yaw = Math.atan2(l.bx - l.ax, l.bz - l.az);
+              this.groundLine(l.ax, l.az, l.bx, l.bz, 3.6, 0xd8b0ff, 0.35, 0xffffff, 3.2);
+              for (const u of [0.2, 0.5, 0.8]) { const mx = l.ax + (l.bx - l.ax) * u, mz = l.az + (l.bz - l.az) * u; this.vfx.slash(mx, this.terrainHeight(mx, mz) + 1.6, mz, yaw + Math.PI / 2, { radius: 7, color: C, hot: 0xffffff, arc: 1.6, width: 0.3, tilt: Math.PI / 2, life: 0.32, int: 2.6, sparks: 8 }); }
+            }
+            this.vfx.pillar(cx, g, cz, 2, 24, 0x7a2aff, { hot: 0xffffff, life: 0.5, int: 2.6 }); this.vfx.decal(cx, g, cz, 5, 0x0c0414, C, 3);
+            this.hitLines(lines, 1.7, dmg); shake(0.5); this.sfx.blip(110, 0.25, "sawtooth", 0.08);
+          });
+        });
+        return true;
+      }
+      // 공허의 검무: 영혼검 10자루가 군주를 중심으로 회전하며 나선형으로 퍼져나감
+      case "bladeDance": {
+        const n = P2 ? 12 : 10, life = 2.6, R0 = 3, R1 = 24, spin = 2.2, cx = x, cz = z;
+        shake(0.4); this.sfx.blip(180, 0.5, "sawtooth", 0.06);
+        this.vfx.circle(cx, gy, cz, R1, C, { hot: 0xf0e0ff, life: 0.5, spin: 3, int: 1.2 });
+        for (let i = 0; i < n; i++) {
+          const a0 = (i / n) * Math.PI * 2;
+          const sw = this.vfx.fresMesh(this.vfx.geo.crystal, 0x6a2aff, 0xf0e0ff, 0.9, 2.2);
+          sw.mesh.scale.set(0.32, 0.12, 2.6);
+          let last = 0;
+          this.vfx.add(sw.mesh, life, (k) => {
+            const t = k * life, r = R0 + (R1 - R0) * Math.min(1, t / (life * 0.85)), a = a0 + t * spin * (1 + (1 - t / life) * 0.6);
+            const sx = cx + Math.cos(a) * r, sz = cz + Math.sin(a) * r, g = this.terrainHeight(sx, sz);
+            sw.mesh.position.set(sx, g + 1.4 + Math.sin(t * 6 + i) * 0.3, sz); sw.mesh.rotation.set(0.25, -a, 0);
+            sw.mat.uniforms.uT.value = Math.min(1, t * 4) * (1 - Math.max(0, (t - life + 0.3) / 0.3));
+            if (t - last > 0.03) { last = t; this.vfx.emit(sx, g + 1.4, sz, 0, 0.5, 0, { life: 0.35, size: 0.7, size1: 0.1, color: 0xf0e0ff, color1: C, hdr: 2.4 }); if (!e.dead) this.hitAt(sx, sz, 1.5, dmg * 0.6); }
+          }, [sw.entry]);
+        }
+        for (let t = 0.2; t < life; t += 0.4) this.after(t, () => this.sfx.blip(220 + Math.random() * 80, 0.06, "square", 0.03));
+        return true;
+      }
+      // 심연의 일식: 플레이어 상공에 검은 태양 → 붕괴하며 대폭발 + 12갈래 심연창 방사
+      case "abyssEclipse": {
+        const cx = px, cz = pz, g = pgy, R = P2 ? 10 : 9, T = 1.8, H = 15;
+        shake(0.5); this.sfx.blip(40, 1.2, "sawtooth", 0.09);
+        const sun = this.vfx.fresMesh(this.vfx.geo.sphere, 0x08020e, 0x9b4dff, 1, 2.4);
+        this.vfx.add(sun.mesh, T + 0.15, (k) => {
+          const t = k * (T + 0.15), s = t < T ? 1 + t * 2.4 : (1 + T * 2.4) * (1 - (t - T) / 0.15);
+          sun.mesh.position.set(cx, g + H - Math.max(0, t - T + 0.4) * 12, cz); sun.mesh.scale.setScalar(Math.max(0.05, s));
+          if (Math.random() < 0.6) { const a = Math.random() * Math.PI * 2, d = s * 2.6; this.vfx.emit(cx + Math.cos(a) * d, g + H + (Math.random() - 0.5) * d, cz + Math.sin(a) * d, -Math.cos(a) * 6, 0, -Math.sin(a) * 6, { life: 0.4, size: 0.4, size1: 0.05, color: 0xe0c0ff, color1: C, hdr: 2.6, stretch: 0.8 }); }
+        }, [sun.entry]);
+        this.vfx.circle(cx, g, cz, R, C, { hot: 0xffffff, life: T + 0.1, spin: -2, int: 2.4 });
+        this.vfx.circle(cx, g, cz, R * 0.5, 0x3a0a6a, { hot: 0xd0a0ff, life: T + 0.1, spin: 4, int: 2 });
+        this.vfx.pillar(cx, g, cz, 0.6, H, C, { hot: 0xffffff, life: T, int: 1.2 });
+        this.after(T, () => {
+          this.vfx.explosion(cx, g, cz, R, 0x6a2aff, 0xf0e0ff, { deep: 0x12041e, smoke: true });
+          this.vfx.pillar(cx, g, cz, R * 0.7, 40, C, { hot: 0xffffff, life: 1, int: 3.2 });
+          for (let k = 0; k < 3; k++) this.after(k * 0.12, () => this.vfx.shockwave(cx, g, cz, R * (1.6 + k * 0.8), k === 1 ? 0xffffff : C, { hot: 0xffffff, life: 0.7, int: 2.6 }));
+          this.vfx.flash(cx, g + 4, cz, C, 140, 40, 0.7);
+          this.hitAt(cx, cz, R, dmg); shake(1); this.sfx.blip(35, 1, "sawtooth", 0.12);
+          // 12갈래 심연창: 예고 0.6초 후 분출
+          const lines = Array.from({ length: 12 }, (_, i) => { const a = (i / 12) * Math.PI * 2 + 0.13; return { ax: cx + Math.cos(a) * R, az: cz + Math.sin(a) * R, bx: cx + Math.cos(a) * (R + 22), bz: cz + Math.sin(a) * (R + 22) }; });
+          for (const l of lines) this.groundLine(l.ax, l.az, l.bx, l.bz, 2, C, 0.6, 0xf0e0ff, 1);
+          this.after(0.6, () => {
+            for (const l of lines) for (let u = 0; u <= 1; u += 0.2) { const sx = l.ax + (l.bx - l.ax) * u, sz = l.az + (l.bz - l.az) * u; this.vfx.spike(sx, this.terrainHeight(sx, sz), sz, 4.5, 0.6, 0x1a0a28, 0xb06bff, { life: 1, delay: u * 0.2 }); }
+            this.hitLines(lines, 1.4, dmg * 0.6); shake(0.4); this.sfx.blip(90, 0.3, "sawtooth", 0.07);
+          });
+        });
+        return true;
+      }
+
+      // ═════ 공허의 포식자(최종보스 2페이지) ═════
+      // 천공 섬멸 격자포: 하늘에서 평행 광선 다발이 3차례(가로·세로·대각) 내리쏟아져 격자로 전장을 지짐
+      case "laserGrid": {
+        const n = 6, gap = 6, L = 36;
+        shake(0.5); this.sfx.blip(70, 0.8, "sawtooth", 0.08);
+        for (let w = 0; w < 3; w++) this.after(w * 1.05, () => {
+          if (e.dead) return; const q = this.player.position, cx = q.x, cz = q.z;
+          const a = toP + [Math.PI / 2, 0, Math.PI / 4][w], ux = Math.sin(a), uz = Math.cos(a), vx = uz, vz = -ux; // u=광선 방향, v=간격 방향
+          const sh = (w === 1 ? 0.5 : 0) * gap + (Math.random() - 0.5) * 1.2;
+          const lines = Array.from({ length: n }, (_, i) => { const o = (i - (n - 1) / 2) * gap + sh; const mx = cx + vx * o, mz = cz + vz * o; return { ax: mx - ux * L, az: mz - uz * L, bx: mx + ux * L, bz: mz + uz * L }; });
+          for (const l of lines) this.groundLine(l.ax, l.az, l.bx, l.bz, 2.2, C, 0.85, 0xffffff, 1.2);
+          this.sfx.blip(440 + w * 110, 0.15, "square", 0.04);
+          this.after(0.85, () => {
+            for (const l of lines) {
+              this.groundLine(l.ax, l.az, l.bx, l.bz, 3.4, 0xffe08a, 0.4, 0xffffff, 3.4);
+              for (let u = 0; u <= 1; u += 0.25) { const sx = l.ax + (l.bx - l.ax) * u, sz = l.az + (l.bz - l.az) * u, g = this.terrainHeight(sx, sz);
+                this.vfx.pillar(sx, g, sz, 1.1, 40, C, { hot: 0xffffff, life: 0.4, int: 3 });
+                if (u === 0.5) this.vfx.explosion(sx, g, sz, 2.4, 0xffb030, 0xffffff, { smoke: false }); }
+            }
+            this.hitLines(lines, 1.5, dmg); shake(0.6); this.sfx.blip(120, 0.3, "sawtooth", 0.08);
+          });
+        });
+        return true;
+      }
+      // 사건의 지평선: 플레이어 곁에 블랙홀 — 강착원반이 돌며 빨아들이다 내파 → 대폭발
+      case "blackHole": {
+        const a = Math.random() * Math.PI * 2, cx = px + Math.cos(a) * 7, cz = pz + Math.sin(a) * 7, g = this.terrainHeight(cx, cz), T = 2.8, R = 9;
+        shake(0.6); this.sfx.blip(30, 1.5, "sawtooth", 0.1);
+        const core = this.vfx.fresMesh(this.vfx.geo.sphere, 0x020004, 0xc06aff, 1, 2.8);
+        this.vfx.add(core.mesh, T + 0.2, (k) => {
+          const t = k * (T + 0.2), s = t < T ? Math.min(2.8, 0.3 + t * 2) : 2.8 * (1 - (t - T) / 0.2);
+          core.mesh.position.set(cx, g + 3.2, cz); core.mesh.scale.setScalar(Math.max(0.05, s));
+          for (let j = 0; j < 3; j++) { const b = Math.random() * Math.PI * 2, d = 4 + Math.random() * 10; this.vfx.emit(cx + Math.cos(b) * d, g + 3.2 + (Math.random() - 0.5) * 1.6, cz + Math.sin(b) * d, -Math.cos(b) * d * 1.6 - Math.sin(b) * 8, 0, -Math.sin(b) * d * 1.6 + Math.cos(b) * 8, { life: 0.55, size: 0.35, size1: 0.05, color: j ? 0xffc04a : 0xe0b0ff, color1: 0x6a2aff, hdr: 2.6, stretch: 0.9 }); }
+        }, [core.entry]);
+        for (let t = 0; t < T; t += 0.45) this.after(t, () => { this.vfx.circle(cx, g + 3.2, cz, 6.5, 0xffb030, { hot: 0xffffff, life: 0.55, spin: 9, int: 1.8 }); this.vfx.circle(cx, g, cz, R, C, { hot: 0xffffff, life: 0.5, spin: -5, int: 1.6 }); });
+        this.pullPlayer(e, cx, cz, T, 5.4, 28);
+        for (let t = 0.4; t < T; t += 0.5) this.after(t, () => { if (!e.dead) this.hitAt(cx, cz, 3, dmg * 0.35); });
+        this.after(T, () => {
+          this.vfx.explosion(cx, g, cz, R, 0x8a4dff, 0xffffff, { deep: 0x12041e, smoke: true });
+          this.vfx.pillar(cx, g, cz, 4, 60, 0xffc04a, { hot: 0xffffff, life: 0.9, int: 3.4 });
+          for (let k = 0; k < 4; k++) this.after(k * 0.1, () => this.vfx.shockwave(cx, g, cz, R + k * 7, k % 2 ? 0xffc04a : C, { hot: 0xffffff, life: 0.8, int: 2.6 }));
+          this.vfx.motes(cx, g, cz, R, 70, 0xffd28a, 12, 0.3); this.vfx.flash(cx, g + 3, cz, 0xffc04a, 160, 44, 0.8);
+          this.hitAt(cx, cz, R, dmg); shake(1.1); this.sfx.blip(28, 1.2, "sawtooth", 0.12);
+        });
+        return true;
+      }
+      // 멸망의 성운 낙하: 보스를 중심으로 3겹 고리의 유성우가 바깥으로 번지고, 마지막에 플레이어에게 거대 유성
+      case "cataclysm": {
+        shake(0.6); this.sfx.blip(40, 1, "sawtooth", 0.1);
+        this.vfx.pillar(x, gy, z, 5, 70, C, { hot: 0xffffff, life: 1.2, int: 2.6 });
+        for (let ring = 0; ring < 3; ring++) {
+          const r = 9 + ring * 8, cnt = 9 + ring * 5, delay = 0.8 + ring * 0.5, rot = Math.random();
+          for (let k = 0; k < cnt; k++) {
+            const a = rot + (k / cnt) * Math.PI * 2, mx = x + Math.cos(a) * r, mz = z + Math.sin(a) * r;
+            this.after(ring * 0.25, () => this.warnBlast(mx, mz, 3, delay - ring * 0.25, 0xff7a2a, 0xffe0a0, dmg * 0.8, (g) => {
+              this.vfx.explosion(mx, g, mz, 3.2, 0xff8a2a, 0xfff0c0, { smoke: k % 3 === 0, deep: 0x5a1a04 });
+            }));
+            this.after(delay - 0.22, () => this.skyStreak(mx, mz, 0xff7a2a, 0xffffff));
+          }
+          this.after(delay, () => { shake(0.45); this.sfx.blip(70 - ring * 10, 0.35, "sawtooth", 0.08); });
+        }
+        this.after(2.3, () => { if (e.dead) return; const q = this.player.position, qx = q.x, qz = q.z;
+          this.after(0.9, () => this.skyStreak(qx, qz, 0xffc04a, 0xffffff, 34));
+          this.warnBlast(qx, qz, 7, 1.15, 0xffc04a, 0xffffff, dmg * 1.5, (g) => {
+            this.vfx.explosion(qx, g, qz, 8, 0xffa030, 0xffffff, { deep: 0x5a1004, smoke: true });
+            this.vfx.pillar(qx, g, qz, 6, 50, 0xffd24a, { hot: 0xffffff, life: 1, int: 3.2 });
+            for (let k = 0; k < 3; k++) this.after(k * 0.12, () => this.vfx.shockwave(qx, g, qz, 12 + k * 8, k === 1 ? 0xffffff : 0xffc04a, { hot: 0xffffff, life: 0.8, int: 2.8 }));
+            this.vfx.flash(qx, g + 4, qz, 0xffc04a, 160, 44, 0.8); shake(1.2); this.sfx.blip(30, 1.2, "sawtooth", 0.12);
+          });
+        });
+        return true;
+      }
+    }
+    return false;
+  }
+
   // 점-선분 거리(XZ)
   private segDist(px: number, pz: number, ax: number, az: number, bx: number, bz: number) {
     const vx = bx - ax, vz = bz - az, l2 = vx * vx + vz * vz || 1; const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / l2));
@@ -4038,6 +4506,7 @@ export class Engine3D {
     const dmg = e.damage * sk.dmgMul; const p = this.player.position;
     const toP = Math.atan2(p.x - x, p.z - z);
     const shake = (v: number) => { this.camShake = Math.min(1.2, this.camShake + v); };
+    if (this.bossSkillExtra(e, sk, dmg)) return; // 추가 스킬(아래 bossSkillExtra)
     switch (sk.pattern) {
       case "meteor": { // 천공의 운석우: 플레이어 주변에 예고 원 → 불덩이 연속 낙하
         shake(0.5); this.sfx.blip(60, 0.6, "sawtooth", 0.1);
@@ -4707,6 +5176,7 @@ export class Engine3D {
     else if (Math.random() < 0.03) this.dropPickup(e.obj.position, "heal", 1);
   }
   private hurtPlayer(dmg: number) {
+    if (this.godMode) return; // 관리자 무적
     // 성기사: 보호막이 피해를 막고 신성 폭발
     if (this.shield > 0) { this.shield = 0; this.invuln = 0.6; this.playerBlast(this.player.position.x, this.player.position.z, 6, 30 * this.damageMult, 0xffe6a3); this.spawnHitText(this.player.position.clone(), "방어!", "#ffe6a3"); this.abTimerA = 4; return; }
     if (this.ability === "assassin" && Math.random() < 0.24) { this.spawnHitText(this.player.position.clone(), "회피!", "#9fe6ff"); this.invuln = 0.25; return; } // 그림자 암살자 회피
@@ -4948,7 +5418,22 @@ export class Engine3D {
 
   // ----- 레벨업 (희귀도 특성) -----
   private gainXp(amount: number) { this.xp += amount * this.xpMult; this.tryLevelUp(); }
-  private tryLevelUp() { if (this.mode !== "playing") return; if (this.xp < this.xpToNext) return; this.xp -= this.xpToNext; this.level++; this.xpToNext = Math.floor(this.xpToNext * 1.35); this.mode = "levelup"; this.unlockPointer(); this.sfx.blip(520, 0.12, "triangle", 0.06); this.lastRollKind = "normal"; this.cb.onLevelUp(this.rollChoices(3)); this.pushHud(); }
+  // 레벨업 성장 — 오래 생존하기: 체력 +150, 공격력 +3%, 이동 속도 +0.4 ↔ 받는 피해 +0.15배, 체력 재생 -0.05/초
+  //               게임 시작(스테이지): 위 수치의 절반(이동 속도는 +0.2)
+  private levelGrowth() {
+    const k = this.survival ? 1 : 0.5;
+    const hp = 150 * k;
+    this.maxHp += hp; this.hp = Math.min(this.maxHp, this.hp + hp);
+    this.damageMult *= 1 + 0.03 * k;
+    this.moveSpeed += this.survival ? 0.4 : 0.2; // 이동 속도는 별도 수치(생존 0.4 · 스테이지 0.2)
+    this.dmgTakenMult += 0.15 * k;
+    this.regen = Math.max(0, this.regen - 0.05 * k);
+    this.spawnHitText(this.player.position.clone().setY(this.player.position.y + 1.2), `+${hp} HP`, "#7dff9a");
+  }
+  private godMode = false;
+  /** 관리자 전용: 무적 on/off */
+  setGodMode(b: boolean) { this.godMode = b; if (b && this.hp < this.maxHp) { this.hp = this.maxHp; this.pushHud(); } }
+  private tryLevelUp() { if (this.mode !== "playing") return; if (this.xp < this.xpToNext) return; this.xp -= this.xpToNext; this.level++; this.levelGrowth(); this.xpToNext = Math.floor(this.xpToNext * 1.35); this.mode = "levelup"; this.unlockPointer(); this.sfx.blip(520, 0.12, "triangle", 0.06); this.lastRollKind = "normal"; this.cb.onLevelUp(this.rollChoices(3)); this.pushHud(); }
 
   // ----- 강화 선택 새로고침(리롤) — 레벨업/상자 선택지를 다시 뽑는다. 한 게임당 총 REROLLS_PER_GAME 회(충전 없음) -----
   private rerollsLeft = REROLLS_PER_GAME;
@@ -4990,7 +5475,9 @@ export class Engine3D {
   }
   // 특성 선택 카드 — 다음 레벨이 숙련 구간이면 숙련 효과, Lv8 이면 각성 이름/효과를 보여준다
   private traitChoice(t: TraitDef, lv: number): Upgrade3D {
-    const next = lv + 1, evo = TRAIT_EVO[t.id];
+    const next = lv + 1, evo = TRAIT_EVO[t.id], tr = TRAIT_TRANS[t.id];
+    if (next === TRANS_LV && tr) return { id: t.id, title: `${tr.title} Lv.${next}`, description: `초월 — ${tr.flavor} (${transEffectText(t.id)})`, icon: "✦", rarity: t.rarity };
+    if (next > EVO_LV && tr) return { id: t.id, title: `${evo?.title ?? t.title} Lv.${next}`, description: `초월 수련 — ${ACTIVE_TRAITS.has(t.id) ? "이 스킬 피해 +20% · 재사용 -5%" : "기본 공격 피해 +10%"} · Lv${TRANS_LV} 초월「${tr.title}」까지 ${TRANS_LV - next}단계`, icon: "✦", rarity: t.rarity };
     if (next === EVO_LV && evo) return { id: t.id, title: `${evo.title} Lv.${next}`, description: `각성 — ${evo.flavor} (${evoEffectText(t.id)})`, icon: "✦", rarity: t.rarity };
     if (next > t.base) return { id: t.id, title: `${t.title} Lv.${next}`, description: `숙련 — ${masteryText(t.id)} · Lv${EVO_LV} 각성까지 ${EVO_LV - next}단계`, icon: "✦", rarity: t.rarity };
     return { id: t.id, title: lv > 0 ? `${t.title} Lv.${next}` : t.title, description: t.desc, icon: "✦", rarity: t.rarity };
@@ -5000,6 +5487,12 @@ export class Engine3D {
       this.skills.add(id); this.sfx.blip(980, 0.14, "triangle", 0.05);
       const evo = TRAIT_EVO[id];
       if (this.skills.raw(id) === EVO_LV && evo) { this.cb.onNotice?.(`${TRAIT_BY_ID[id].title} → ${evo.title}`, "evolve"); this.announce(`각성 · ${evo.title}`, "#ffe08a"); }
+      const tr = TRAIT_TRANS[id];
+      if (this.skills.raw(id) === TRANS_LV && tr) {
+        this.cb.onNotice?.(`${evo?.title ?? TRAIT_BY_ID[id].title} → ${tr.title}`, "transcend");
+        const c = "#" + (TRANS_COLOR[this.ability] ?? 0xffffff).toString(16).padStart(6, "0");
+        this.announce(`초월 · ${tr.title}`, c); this.camShake = Math.min(1.4, this.camShake + 1);
+      }
       return;
     }
     this.pickCounts[id] = (this.pickCounts[id] ?? 0) + 1; // 스탯 강화 중첩 수(일시정지 '보유 버프' 표시용)

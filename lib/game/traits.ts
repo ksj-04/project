@@ -14,6 +14,8 @@ export type TraitRarity = "common" | "rare" | "epic" | "legendary";
  */
 export interface TraitDef { id: string; char: string; title: string; desc: string; rarity: TraitRarity; max: number; base: number; }
 export const EVO_LV = 8;
+/** 전설 특성 전용 — Lv9 초월 수련, Lv10 '초월'(각성을 넘어선 최종 형태) */
+export const TRANS_LV = 10;
 
 // 캐릭터별 이펙트 팔레트 (c=주색, hot=고열/하이라이트, deep=어두운 심도색)
 export interface FxPalette { c: number; hot: number; deep: number; }
@@ -33,8 +35,8 @@ export const DEFAULT_PAL: FxPalette = { c: 0xffe14a, hot: 0xffffff, deep: 0xff8a
 export function palOf(ability: string): FxPalette { return FX_PAL[ability] ?? DEFAULT_PAL; }
 
 const T = (id: string, char: string, title: string, desc: string, rarity: TraitRarity, base = 5): TraitDef => ({ id, char, title, desc, rarity, max: EVO_LV, base });
-/** 전설 스킬 — 골드 상자 전용, 최대 Lv3 (레벨마다 피해 +50% · 재사용 시간 감소) */
-const LG = (id: string, char: string, title: string, desc: string): TraitDef => T(id, char, title, desc, "legendary", 3);
+/** 전설 스킬 — 골드 상자 전용, 고유 Lv3 (레벨마다 피해 +50% · 재사용 시간 감소) → Lv8 각성 → Lv10 초월 */
+const LG = (id: string, char: string, title: string, desc: string): TraitDef => ({ ...T(id, char, title, desc, "legendary", 3), max: TRANS_LV });
 
 export const TRAITS: TraitDef[] = [
   // ───────── 수습 기사 ─────────
@@ -137,6 +139,38 @@ export const TRAITS: TraitDef[] = [
   LG("ri_l_end", "rift", "종말의 일섬", "화면 전체를 가르는 참격 — 체력이 절반 이하인 적은 즉시 소멸한다"),
   LG("ri_l_hole", "rift", "초거대 특이점", "전장을 집어삼키는 블랙홀을 열어 모든 적을 빨아들인 뒤 내파시킨다"),
   LG("ri_l_lord", "rift", "균열의 지배자", "균열 파쇄 피해 3배 · 범위 대폭 증가 · 필요 균열 -2 · 차원 붕괴 처치 수 -8"),
+
+  // ═══════════ 추가 전설(캐릭터당 3종) ═══════════
+  LG("kn_l_valkyrie", "knight", "발키리 강하", "빛의 날개로 하늘 높이 솟구친 뒤 적진 한가운데로 내리꽂혀 십자 성광과 검기 8줄기를 터뜨린다"),
+  LG("kn_l_pillars", "knight", "성역의 열두 기둥", "주위에 빛의 기둥 12개가 시계방향으로 차례차례 솟고, 마지막에 중앙으로 모여 대폭발한다"),
+  LG("kn_l_blades", "knight", "성검 호위진", "빛의 성검 6자루가 몸 주위를 끊임없이 돌며 닿는 적을 베어낸다"),
+  LG("so_l_artillery", "skiskel", "포병 일제 사격", "후방 포병대에 좌표를 불러 155mm 포탄 세 줄을 적진 깊숙이까지 걸어가며 쏟아붓는다"),
+  LG("so_l_railgun", "skiskel", "전술 레일건", "전자기 충전 후 극초음속 탄을 발사 — 일직선상의 모든 것을 관통하고 궤적을 따라 폭발한다"),
+  LG("so_l_drones", "skiskel", "자폭 드론 편대", "자폭 드론 8기를 띄워 적을 하나씩 추적해 들이받고 폭발시킨다"),
+  LG("ar_l_sky", "archer", "천공 낙화살", "하늘로 쏜 화살 한 발이 수십 발로 갈라져 넓은 지역에 화살 폭우가 내린다"),
+  LG("ar_l_tempest", "archer", "폭풍의 화살진", "회오리 화살 3발이 나선으로 퍼지며 적을 휘감아 갈가리 찢는다"),
+  LG("ar_l_hunt", "archer", "사냥꾼의 표식", "가장 강한 적 5마리에 표식을 새긴 뒤 하늘에서 황금 화살로 꿰뚫는다 — 빈사의 적은 즉시 처치"),
+  LG("fr_l_glacier", "frost", "빙하 붕괴", "전방으로 거대한 빙벽이 솟아 적을 얼린 뒤, 빙벽이 무너지며 한 번 더 산산이 부순다"),
+  LG("fr_l_aurora", "frost", "오로라 장막", "하늘에서 오로라 장막이 내려와 주변 모든 적을 얼리고 계속 피해를 준다"),
+  LG("fr_l_wyrm", "frost", "빙룡 강림", "얼음 비늘의 빙룡이 전장을 휘감아 날며 닿는 모든 적을 얼려 부순다"),
+  LG("py_l_dragon", "pyro", "화염룡 소환", "화염룡이 몸 주위를 세 바퀴 휘감아 돌며 모든 것을 불태운다"),
+  LG("py_l_nova", "pyro", "초신성", "작은 별을 압축했다가 폭발시켜 거대한 화염 파동으로 주변을 소멸시킨다"),
+  LG("py_l_volcano", "pyro", "화산 분화", "적진 한가운데 화산을 솟게 해 용암탄을 사방으로 쏟아내고 용암 바다를 남긴다"),
+  LG("me_l_mech", "mechanic", "강습 포탑 투하", "궤도에서 강습 포탑을 투하 — 착지 충격 후 6초간 주변 적에게 쌍열 레이저를 난사한다"),
+  LG("me_l_emp", "mechanic", "EMP 폭풍", "전자기 펄스를 방출해 주변 모든 적을 기절시키고 연쇄 방전으로 지진다"),
+  LG("me_l_swarm", "mechanic", "나노 스웜", "나노봇 구름이 곁을 따라다니며 닿는 적을 갉아먹는다"),
+  LG("ch_l_echoes", "chrono", "과거의 잔영", "과거의 자신 4명을 불러내 적진을 사방에서 동시에 베어 가른다"),
+  LG("ch_l_clock", "chrono", "천체 시계", "발밑에 거대한 시계판을 펼쳐 시침·분침이 한 바퀴 돌며 베고, 정각에 시간 폭발을 일으킨다"),
+  LG("ch_l_haste", "chrono", "가속된 시간", "자신의 시간만 빨라진다 — 공격 속도 대폭 증가 · 4초마다 시간 파동으로 주변 적을 느리게 하고 피해"),
+  LG("op_l_meteor", "onepunch", "유성 낙하 정권", "하늘 높이 뛰어올라 유성처럼 적진에 떨어지며 대지를 함몰시킨다"),
+  LG("op_l_vacuum", "onepunch", "진공 정권", "허공을 내질러 거대한 진공 주먹 5발이 부채꼴로 모든 것을 꿰뚫는다"),
+  LG("op_l_clap", "onepunch", "천지 박수", "두 손을 마주쳐 좌우로 대지를 가르는 충격파를 일으키고 주변을 날려버린다"),
+  LG("bl_l_eclipse", "bloodmage", "핏빛 일식", "핏빛 달이 해를 가리며 주변 모든 적이 피를 흘리고, 흘린 피는 체력으로 흡수된다"),
+  LG("bl_l_thorns", "bloodmage", "혈가시 숲", "발밑에서 피의 가시가 세 겹 고리로 퍼져 솟구친다"),
+  LG("bl_l_wraith", "bloodmage", "혈귀 소환", "혈귀가 적 8마리 사이를 번개처럼 오가며 베고, 벨 때마다 체력을 흡수한다"),
+  LG("ri_l_mirror", "rift", "차원 거울", "주위에 차원 거울 6개를 열어 중심을 가로지르는 공허 광선을 일제히 쏜다"),
+  LG("ri_l_star", "rift", "공허의 별", "공허의 별이 떨어져 검은 폭발을 일으키고 주변에 균열을 흩뿌린다"),
+  LG("ri_l_storm", "rift", "차원검 난무", "주변 적 사이를 차원검이 12번 연달아 가로지르며 벨 때마다 균열을 남긴다"),
 ];
 
 export const TRAIT_BY_ID: Record<string, TraitDef> = Object.fromEntries(TRAITS.map((t) => [t.id, t]));
@@ -158,6 +192,12 @@ export const ACTIVE_TRAITS = new Set<string>([
   "op_barrage", "op_serious", "op_after", "op_upper", "op_l_one", "op_l_flurry", "op_l_flip",
   "bl_lance", "bl_pool", "bl_bats", "bl_moon", "bl_l_rain", "bl_l_spear",
   "ri_blade", "ri_storm", "ri_void", "ri_l_end", "ri_l_hole",
+  // 추가 전설(ch_l_haste 만 상시형)
+  "kn_l_valkyrie", "kn_l_pillars", "kn_l_blades", "so_l_artillery", "so_l_railgun", "so_l_drones",
+  "ar_l_sky", "ar_l_tempest", "ar_l_hunt", "fr_l_glacier", "fr_l_aurora", "fr_l_wyrm",
+  "py_l_dragon", "py_l_nova", "py_l_volcano", "me_l_mech", "me_l_emp", "me_l_swarm",
+  "ch_l_echoes", "ch_l_clock", "op_l_meteor", "op_l_vacuum", "op_l_clap",
+  "bl_l_eclipse", "bl_l_thorns", "bl_l_wraith", "ri_l_mirror", "ri_l_star", "ri_l_storm",
 ]);
 /** 캐릭터별 각성 이펙트 색 — 기본 팔레트와 확연히 다른 '상위 속성' 색 */
 export const EVO_COLOR: Record<string, number> = {
@@ -275,7 +315,128 @@ export const TRAIT_EVO: Record<string, TraitEvo> = {
   ri_l_end: E("종말의 쌍섬", "종말의 일섬이 두 번 연속 화면을 가른다"),
   ri_l_hole: E("사건의 지평선", "초거대 특이점이 연이어 두 번 열린다"),
   ri_l_lord: E("균열의 절대자", "균열의 지배자를 넘어선 절대자가 된다", "파쇄 피해 추가 ×1.3"),
+  // 추가 전설
+  kn_l_valkyrie: E("천상 발키리", "성광 날개의 강하가 연이어 두 번 내리꽂힌다"),
+  kn_l_pillars: E("성역의 스물네 기둥", "빛의 기둥이 성광을 두르고 두 바퀴 연달아 솟는다"),
+  kn_l_blades: E("성광 검륜", "호위 성검이 성광으로 벼려져 더 빠르게 돈다"),
+  so_l_artillery: E("플라즈마 포격", "포병대의 포탄이 플라즈마 탄두로 바뀌어 두 번 쏟아진다"),
+  so_l_railgun: E("이중 레일건", "레일건이 플라즈마 탄으로 연속 두 번 발사된다"),
+  so_l_drones: E("플라즈마 자폭 편대", "자폭 드론이 플라즈마 탄두를 싣고 두 번 출격한다"),
+  ar_l_sky: E("태양의 낙화살", "하늘의 화살비가 황금빛으로 두 번 쏟아진다"),
+  ar_l_tempest: E("황금 폭풍진", "회오리 화살이 황금빛 폭풍이 되어 두 번 몰아친다"),
+  ar_l_hunt: E("신의 사냥", "황금 화살의 처형이 두 번 연달아 내리꽂힌다"),
+  fr_l_glacier: E("극광 빙하 붕괴", "극광 빙벽이 연이어 두 번 솟아 무너진다"),
+  fr_l_aurora: E("극야의 장막", "오로라 장막이 극광으로 짙어져 두 번 내려온다"),
+  fr_l_wyrm: E("극광 빙룡", "극광 비늘의 빙룡 두 마리가 연이어 날아오른다"),
+  py_l_dragon: E("청염룡", "화염룡이 청염룡이 되어 두 번 휘감는다"),
+  py_l_nova: E("청색 초신성", "초신성이 청염으로 타올라 두 번 폭발한다"),
+  py_l_volcano: E("청염 화산", "화산이 청염을 뿜으며 두 번 분화한다"),
+  me_l_mech: E("과부하 강습 포탑", "강습 포탑이 과부하 레이저로 무장해 두 기 투하된다"),
+  me_l_emp: E("과부하 EMP", "EMP가 과부하로 두 번 연속 방출된다"),
+  me_l_swarm: E("과부하 나노 스웜", "나노 구름이 과부하로 더 거세게 갉아먹는다"),
+  ch_l_echoes: E("황금 잔영", "과거의 잔영이 황금빛으로 두 번 소환된다"),
+  ch_l_clock: E("황금 천체 시계", "천체 시계가 황금빛으로 두 번 돈다"),
+  ch_l_haste: E("시간 질주", "자신의 시간이 한계까지 가속된다", "공격 속도 추가 ×1.25"),
+  op_l_meteor: E("진홍 유성 정권", "유성 낙하가 진홍빛으로 두 번 내리꽂힌다"),
+  op_l_vacuum: E("진공 정권·극", "진공 주먹이 진홍빛으로 두 번 몰아친다"),
+  op_l_clap: E("천지 박수·극", "천지 박수가 두 번 연속 대지를 가른다"),
+  bl_l_eclipse: E("흑혈 일식", "핏빛 일식이 흑혈로 짙어져 두 번 드리운다"),
+  bl_l_thorns: E("흑혈 가시 숲", "혈가시 숲이 흑혈로 두 번 솟는다"),
+  bl_l_wraith: E("흑혈귀", "혈귀가 흑혈귀가 되어 두 번 휘몰아친다"),
+  ri_l_mirror: E("공허의 만화경", "차원 거울이 공허를 머금고 두 번 열린다"),
+  ri_l_star: E("공허의 쌍성", "공허의 별이 연이어 두 개 떨어진다"),
+  ri_l_storm: E("차원검 대난무", "차원검 난무가 공허를 두르고 두 번 휘몰아친다"),
 };
+// ---------------------------------------------------------------------------
+// 초월(전설 Lv10) — 각성을 넘어선 최종 형태. 개요는 그대로, 규모·연출이 전장 단위로 커진다.
+// 발동형: 피해 추가 ×1.5 · 재사용 추가 -20% · 시전마다 두 번 연속 재발동(총 3회) · 시전 시 초월 강림(주변 초월 폭발)
+// 상시형: 기본 공격 피해 추가 ×1.5 · 5초마다 초월 공명 폭발 + 특성별 추가 수치
+// 초월 중에는 발밑에 초월 문장이 돌고, 이펙트가 초월색으로 더 크고 밝아진다.
+// ---------------------------------------------------------------------------
+/** 캐릭터별 초월 이펙트 색 — 각성색보다 한층 눈부신 백열 계열 */
+export const TRANS_COLOR: Record<string, number> = {
+  knight: 0xfff1b8,   // 백금 성광
+  skiskel: 0x9ffcff,  // 이온 섬광
+  archer: 0xfffbd0,   // 일륜(日輪)
+  frost: 0xe8d8ff,    // 성운 극광
+  pyro: 0xd8f0ff,     // 백염
+  mechanic: 0xffb8f4, // 특이점 과부하
+  chrono: 0xfff0c0,   // 영겁의 금
+  onepunch: 0xffb04a, // 황금 진홍
+  bloodmage: 0xff7ab0,// 진조의 혈광
+  rift: 0xb8fff0,     // 차원 백광
+};
+export interface TraitTrans { title: string; flavor: string; extra?: string; }
+const X = (title: string, flavor: string, extra?: string): TraitTrans => ({ title, flavor, extra });
+export const TRAIT_TRANS: Record<string, TraitTrans> = {
+  kn_l_aegis: X("천공 성역 아이기스", "무적 성채가 하늘까지 솟는 성역이 되어 세 번 폭발한다"),
+  kn_l_excalibur: X("성검 엑스칼리버·천멸", "하늘을 가르는 성검의 빛이 세 번 연속 전장을 소멸시킨다"),
+  kn_l_crusade: X("신의 성전", "천상의 성검이 백금빛 성전이 되어 하늘을 뒤덮는다"),
+  so_l_nuke: X("종말 열핵 연쇄", "열핵탄두 세 발이 연달아 떨어져 지평선까지 증발시킨다"),
+  so_l_gunship: X("천공 요새 건쉽", "건쉽이 이온 포격을 퍼붓는 하늘의 요새가 된다"),
+  so_l_minigun: X("이온 섬멸 개틀링", "개틀링이 이온 섬광을 쏟아내는 섬멸 병기가 된다", "공격 속도 추가 ×1.2 · 관통 추가 +3"),
+  ar_l_storm: X("일륜 천궁폭풍", "태양을 두른 유도 화살 폭풍이 세 번 몰아친다"),
+  ar_l_dragon: X("천룡 강림의 화살", "세 마리 천룡의 화살이 전장을 꿰뚫고 폭발한다"),
+  ar_l_deadeye: X("신궁 초월", "모든 화살이 일륜의 빛을 두른 신의 화살이 된다", "치명타 확률 추가 +15%"),
+  fr_l_iceage: X("절대 영겁 빙하기", "성운 극광의 빙하기가 세 번 연속 세계를 얼린다"),
+  fr_l_domain: X("극광 성역", "절대 영역이 성운 극광의 성역이 되어 모든 것을 부순다"),
+  fr_l_lances: X("성운 얼음창 폭풍", "극광 얼음창이 성운처럼 세 번 쏟아진다"),
+  py_l_sun: X("삼태양 대강림", "백염의 태양 셋이 연이어 떨어져 대지를 증발시킨다"),
+  py_l_hell: X("백염 화신", "지옥불 화신이 모든 것을 태우는 백염의 화신이 된다"),
+  py_l_apoc: X("천지개벽 유성우", "백염 유성이 하늘을 가득 메워 쏟아진다"),
+  me_l_sat: X("특이점 위성 포대", "위성포가 특이점 광선을 세 번 연속 내리꽂는다"),
+  me_l_legion: X("무한 드론 성단", "드론 군단이 특이점 과부하 레이저로 무장한다"),
+  me_l_storm: X("초전도 뇌신", "초전도 폭풍이 뇌신의 낙뢰가 되어 몰아친다"),
+  ch_l_world: X("영겁 정지", "세계의 시간이 세 번 연속 영겁 속에 멈춘다"),
+  ch_l_paradox: X("영겁 역설", "과거와 미래의 모든 타격이 영겁의 금빛으로 겹친다"),
+  ch_l_erase: X("시간선 소거", "존재 말소가 세 번 연속 시간선을 통째로 지운다"),
+  op_l_one: X("진·원 펀치", "필살의 일격이 세 번 연속 작렬해 하늘까지 갈라놓는다"),
+  op_l_flurry: X("무한 연속 펀치", "황금 진홍의 주먹 세례가 끝없이 몰아친다"),
+  op_l_flip: X("천지 전복", "대지가 세 번 연속 뒤집혀 하늘로 치솟는다"),
+  bl_l_lord: X("진조 초월", "불사의 진조가 혈광을 두른 초월자가 된다"),
+  bl_l_rain: X("혈광 대폭우", "핏빛 호우가 혈광의 대폭우가 되어 쏟아진다"),
+  bl_l_spear: X("진조의 처형창", "처형의 혈창이 세 번 연속 내리꽂힌다"),
+  ri_l_end: X("종말의 삼섬", "종말의 일섬이 세 번 연속 세계를 가른다"),
+  ri_l_hole: X("차원 붕괴 특이점", "초거대 특이점이 세 번 연속 열려 전장을 삼킨다"),
+  ri_l_lord: X("균열의 창조주", "균열의 절대자를 넘어 차원을 창조하는 자가 된다", "파쇄 피해 추가 ×1.5"),
+  // 추가 전설
+  kn_l_valkyrie: X("신들의 황혼 · 발키리", "백금 날개의 발키리가 세 번 연속 하늘에서 내리꽂힌다"),
+  kn_l_pillars: X("천상 성역", "백금빛 기둥이 성역을 이루어 세 바퀴 솟는다"),
+  kn_l_blades: X("천검 성륜", "백금 성검 성륜이 전장을 베어 가른다"),
+  so_l_artillery: X("이온 포병 군단", "이온 포탄 세 차례 일제 사격이 지평선을 갈아엎는다"),
+  so_l_railgun: X("궤도 레일 캐논", "이온 레일 캐논이 세 번 연속 전장을 관통한다"),
+  so_l_drones: X("이온 자폭 군단", "이온 자폭 드론 군단이 세 번 출격한다"),
+  ar_l_sky: X("일륜의 낙화살", "일륜의 화살비가 하늘을 메워 세 번 쏟아진다"),
+  ar_l_tempest: X("일륜 폭풍진", "일륜의 회오리 화살이 세 번 전장을 휩쓴다"),
+  ar_l_hunt: X("신궁의 심판", "일륜의 화살이 세 번 연속 강적을 꿰뚫는다"),
+  fr_l_glacier: X("성운 빙하 붕괴", "성운 극광의 빙벽이 세 번 솟아 세계를 가른다"),
+  fr_l_aurora: X("성운 오로라", "성운의 오로라가 세 번 내려와 모든 것을 얼린다"),
+  fr_l_wyrm: X("성운 빙룡왕", "성운의 빙룡왕이 세 번 전장을 휘감는다"),
+  py_l_dragon: X("백염 용왕", "백염 용왕이 세 번 휘감아 모든 것을 태운다"),
+  py_l_nova: X("백색 초신성", "백염의 초신성이 세 번 연속 폭발한다"),
+  py_l_volcano: X("백염 대분화", "백염 화산이 세 번 대분화해 대지를 녹인다"),
+  me_l_mech: X("특이점 강습 포대", "특이점 레이저 포탑 세 기가 투하된다"),
+  me_l_emp: X("특이점 펄스", "특이점 펄스가 세 번 연속 전장을 마비시킨다"),
+  me_l_swarm: X("특이점 스웜", "나노 구름이 특이점 과부하로 모든 것을 갉아먹는다"),
+  ch_l_echoes: X("영겁의 잔영", "영겁의 잔영이 세 번 소환되어 적진을 가른다"),
+  ch_l_clock: X("영겁의 천체 시계", "영겁의 시계가 세 번 돌아 시간을 폭발시킨다"),
+  ch_l_haste: X("영겁 가속", "시간 그 자체를 앞질러 달린다", "공격 속도 추가 ×1.2"),
+  op_l_meteor: X("천붕 유성 정권", "황금 진홍의 유성 정권이 세 번 대지를 함몰시킨다"),
+  op_l_vacuum: X("진공 정권·천", "황금 진홍의 진공 주먹이 세 번 하늘까지 꿰뚫는다"),
+  op_l_clap: X("천지 개벽 박수", "박수 세 번에 하늘과 땅이 갈라진다"),
+  bl_l_eclipse: X("진조의 일식", "진조의 혈광 일식이 세 번 드리운다"),
+  bl_l_thorns: X("진조의 가시 왕관", "혈광 가시 숲이 세 번 솟아 전장을 꿰뚫는다"),
+  bl_l_wraith: X("진조의 혈귀", "진조의 혈귀가 세 번 휘몰아친다"),
+  ri_l_mirror: X("무한 차원 거울", "무한의 거울이 세 번 열려 공허 광선을 쏟는다"),
+  ri_l_star: X("공허 성단 낙하", "공허의 별이 세 번 연속 떨어진다"),
+  ri_l_storm: X("차원검 천붕난무", "차원검이 세 번 연속 전장을 갈가리 벤다"),
+};
+/** 초월 효과의 수치 설명 */
+export function transEffectText(id: string): string {
+  const t = TRAIT_TRANS[id];
+  const base = ACTIVE_TRAITS.has(id) ? "피해 추가 ×1.5 · 재사용 추가 -20% · 시전마다 두 번 연속 재발동 · 시전 시 초월 폭발" : "기본 공격 피해 추가 ×1.5 · 5초마다 초월 공명 폭발";
+  return t?.extra ? `${base} · ${t.extra}` : base;
+}
 /** 각성 효과의 수치 설명(발동형/상시형 공통 규칙 + 특성별 추가) */
 export function evoEffectText(id: string): string {
   const e = TRAIT_EVO[id];

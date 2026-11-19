@@ -1,67 +1,30 @@
-import { NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
-import { ADMIN_USERNAME } from "@/lib/game/meta";
-import {
-  createSession,
-  hashPassword,
-  normalizeUsername,
-  validateDisplayName,
-  validatePassword,
-  validateUsername,
-} from "@/lib/auth";
+import { q, num } from "@/lib/server/db";
+import { body, fail, hashPassword, isReserved, publicUser, startSession, validateNickname, validatePassword, validateUsername } from "@/lib/server/auth";
 
-export async function POST(request: Request) {
-  let body: { username?: string; displayName?: string; password?: string };
+// 회원가입 → 계정 생성 + 빈 세이브 + 로그인 세션
+export async function POST(req: Request) {
+  const b = await body<{ username?: string; password?: string; displayName?: string }>(req);
+  if (!b) return fail("잘못된 요청입니다.");
+  const username = (b.username ?? "").trim(), password = b.password ?? "", nick = ((b.displayName ?? "").trim() || username).slice(0, 16);
+  const err = validateUsername(username) ?? validatePassword(password) ?? validateNickname(nick);
+  if (err) return fail(err);
+  if (isReserved(username, nick)) return fail("사용할 수 없는 아이디 또는 유저이름입니다.");
   try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "잘못된 요청입니다." }, { status: 400 });
-  }
-
-  const username = normalizeUsername(body.username ?? "");
-  const displayName = (body.displayName ?? "").trim();
-  const password = body.password ?? "";
-
-  const err =
-    validateUsername(username) ||
-    validateDisplayName(displayName) ||
-    validatePassword(password);
-  if (err) return NextResponse.json({ error: err }, { status: 400 });
-
-  const usernameCi = username.toLowerCase();
-
-  try {
-    const existing = getDb()
-      .prepare("SELECT id FROM users WHERE username_ci = ?")
-      .get(usernameCi);
-    if (existing) {
-      return NextResponse.json({ error: "이미 사용 중인 아이디입니다." }, { status: 409 });
-    }
-
+    const dup = await q<{ username_ci: string; display_ci: string }>(`SELECT username_ci, display_ci FROM accounts WHERE username_ci = $1 OR display_ci = $2`, [username.toLowerCase(), nick.toLowerCase()]);
+    if (dup.some((d) => d.username_ci === username.toLowerCase())) return fail("이미 사용 중인 아이디입니다.", 409);
+    if (dup.length) return fail("이미 사용 중인 유저이름입니다.", 409);
     const now = Date.now();
-    const isAdmin = usernameCi === ADMIN_USERNAME ? 1 : 0;
-    const result = getDb()
-      .prepare(
-        `INSERT INTO users (username, username_ci, display_name, pw_hash, created_at, updated_at, gold, diamond, is_admin)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(username, usernameCi, displayName, hashPassword(password), now, now, 800, 50, isAdmin);
-
-    await createSession(Number(result.lastInsertRowid));
-
-    return NextResponse.json({
-      user: { username, displayName, bestScore: 0, bestStage: 0 },
-    });
+    const rows = await q<{ id: unknown }>(
+      `INSERT INTO accounts (username, username_ci, display_name, display_ci, pw_hash, is_admin, created_at) VALUES ($1, $2, $3, $4, $5, 0, $6) RETURNING id`,
+      [username, username.toLowerCase(), nick, nick.toLowerCase(), await hashPassword(password), now]);
+    const id = num(rows[0]?.id);
+    await q(`INSERT INTO saves (account_id, save, progress, updated_at) VALUES ($1, '{}', '{}', $2)`, [id, now]);
+    await startSession(id);
+    return Response.json({ user: publicUser({ id, username, displayName: nick, isAdmin: false }), save: null, progress: null });
   } catch (e) {
-    // A UNIQUE-constraint race also lands here → report as a taken username.
-    const msg = e instanceof Error ? e.message : "";
-    if (msg.includes("UNIQUE")) {
-      return NextResponse.json({ error: "이미 사용 중인 아이디입니다." }, { status: 409 });
-    }
+    const msg = String(e);
+    if (/unique|duplicate/i.test(msg)) return fail("이미 사용 중인 아이디 또는 유저이름입니다.", 409);
     console.error("register failed:", e);
-    return NextResponse.json(
-      { error: "서버 오류로 회원가입에 실패했습니다. 잠시 후 다시 시도해 주세요." },
-      { status: 500 }
-    );
+    return fail("서버 오류로 회원가입에 실패했습니다. 잠시 후 다시 시도해 주세요.", 500);
   }
 }
