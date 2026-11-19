@@ -55,6 +55,11 @@ export interface Hud3D {
 }
 export interface Upgrade3D { id: string; title: string; description: string; icon: string; rarity: Rarity; }
 export interface ShopItem { id: string; title: string; description: string; icon: string; cost: number; level: number; maxLevel: number; }
+/** 일시정지 화면 '보유 버프' 항목 — stacks=중첩(레벨) 수, max=최대(0이면 무제한) */
+export interface BuffInfo { id: string; title: string; description: string; icon: string; rarity: Rarity; kind: "skill" | "stat" | "shop"; stacks: number; max: number; }
+/** 일시정지 화면 '능력치' 항목 — up=기본값보다 강화됨(강조 표시) */
+export interface StatInfo { key: string; label: string; value: string; up: boolean; }
+export interface BuildInfo { buffs: BuffInfo[]; stats: StatInfo[]; }
 export interface GameResult3D { kills: number; level: number; time: number; gold: number; chapter: number; survival: boolean; }
 export interface Engine3DCallbacks {
   onHud: (hud: Hud3D) => void;
@@ -2431,6 +2436,56 @@ export class Engine3D {
   setSensitivity(v: number) { this.camSensitivity = Math.max(0.2, Math.min(3, v)); }
   getGold() { return this.gold; }
   getShopItems(): ShopItem[] { return this.shop.map((s) => ({ id: s.id, title: s.title, icon: s.icon, description: s.desc, cost: Math.round(s.base * (s.level + 1)), level: s.level, maxLevel: s.max })); }
+  private pickCounts: Record<string, number> = {}; // 레벨업으로 고른 스탯 강화 id → 횟수
+  /** 일시정지 화면용: 지금까지 얻은 버프(특성·스탯 강화·상점)와 현재 능력치 */
+  getBuildInfo(): BuildInfo {
+    const RANK: Record<Rarity, number> = { legendary: 0, epic: 1, rare: 2, common: 3 };
+    const buffs: BuffInfo[] = [];
+    // 캐릭터 전용 스킬 특성(전설 포함)
+    for (const t of traitsFor(this.ability)) {
+      const lv = this.skills.L(t.id); if (lv <= 0) continue;
+      buffs.push({ id: t.id, title: t.title, description: t.desc, icon: "✦", rarity: t.rarity, kind: "skill", stacks: lv, max: t.max });
+    }
+    buffs.sort((a, b) => RANK[a.rarity] - RANK[b.rarity] || b.stacks - a.stacks);
+    // 레벨업 스탯 강화
+    const statDefs: Record<string, { title: string; description: string; icon: string; rarity: Rarity; max: number }> = {
+      ...Object.fromEntries(STAT_TRAITS.map((s) => [s.id, { ...s, max: this.ability === "onepunch" ? this.traitCap() : 0 }])),
+      double_jump: { title: "다단 점프", description: "공중에서 한 번 더 점프", icon: "🪽", rarity: "epic", max: 2 },
+      leg_transcend: { title: LEG_TRANSCEND.title, description: LEG_TRANSCEND.description, icon: LEG_TRANSCEND.icon, rarity: "legendary", max: 0 },
+    };
+    for (const [id, n] of Object.entries(this.pickCounts)) {
+      const d = statDefs[id]; if (!d || n <= 0) continue;
+      buffs.push({ id, title: d.title, description: d.description, icon: d.icon, rarity: d.rarity, kind: "stat", stacks: n, max: d.max });
+    }
+    // 상점 구매
+    for (const s of this.shop) if (s.level > 0) buffs.push({ id: s.id, title: s.title, description: s.desc, icon: s.icon, rarity: "common", kind: "shop", stacks: s.level, max: s.max >= 99 ? 0 : s.max });
+
+    const pct = (v: number) => `${Math.round(v * 100)}%`;
+    const m = this.skills.mods;
+    const crit = m.crit + this.critBonus;
+    const taken = this.dmgTakenMult * m.dmgTaken;
+    const stats: StatInfo[] = [
+      { key: "hp", label: "체력", value: `${Math.max(0, Math.round(this.hp))} / ${this.maxHp}`, up: this.maxHp > 100 },
+      { key: "dmg", label: "공격력", value: pct(this.damageMult), up: this.damageMult > 1.001 },
+      { key: "aspd", label: "공격 속도", value: pct(this.fireRateMult), up: this.fireRateMult > 1.001 },
+      { key: "skill", label: "스킬 피해", value: pct(this.skills.skillMul), up: this.skills.skillMul > 1.001 },
+      { key: "crit", label: "치명타 확률", value: `${Math.round(crit * 100)}%`, up: crit > 0 },
+      { key: "cd", label: "재사용 대기", value: pct(this.skills.cdMul), up: this.skills.cdMul < 0.999 },
+      { key: "taken", label: "받는 피해", value: pct(taken), up: taken < 0.999 },
+      { key: "move", label: "이동 속도", value: this.moveSpeed.toFixed(1), up: this.moveSpeed > 8.01 },
+      { key: "jump", label: "점프", value: `${this.maxJumps}단 · ${pct(this.jumpForce / 10)}`, up: this.maxJumps > 1 || this.jumpForce > 10.01 },
+      { key: "pickup", label: "획득 범위", value: this.pickupRange.toFixed(1), up: this.pickupRange > 4.51 },
+    ];
+    // 기본값이 아닐 때만 표시하는 부가 능력치
+    if (this.lifesteal > 0) stats.push({ key: "ls", label: "흡혈", value: `${(this.lifesteal * 100).toFixed(1)}%`, up: true });
+    if (this.regen > 0) stats.push({ key: "regen", label: "체력 재생", value: `${this.regen.toFixed(1)}/초`, up: true });
+    if (this.killHeal > 0) stats.push({ key: "kh", label: "처치 회복", value: `+${this.killHeal}`, up: true });
+    if (this.xpMult > 1.001) stats.push({ key: "xp", label: "경험치 획득", value: pct(this.xpMult), up: true });
+    if (this.bossDmgMult > 1.001) stats.push({ key: "boss", label: "보스 피해", value: pct(this.bossDmgMult), up: true });
+    if (m.pierce > 0) stats.push({ key: "pierce", label: "관통", value: `+${m.pierce}`, up: true });
+    if (m.ricochet > 0) stats.push({ key: "rico", label: "도탄", value: `+${m.ricochet}`, up: true });
+    return { buffs, stats };
+  }
   buyShopItem(id: string): boolean { const it = this.shop.find((s) => s.id === id); if (!it || it.level >= it.max) return false; const cost = Math.round(it.base * (it.level + 1)); if (this.gold < cost) return false; this.gold -= cost; it.level++; it.apply(); this.sfx.blip(660, 0.08, "square", 0.05); this.pushHud(); return true; }
 
   // ----- 루프 -----
@@ -4912,6 +4967,7 @@ export class Engine3D {
   }
   private applyUpgrade(id: string) {
     if (TRAIT_BY_ID[id]) { this.skills.add(id); this.sfx.blip(980, 0.14, "triangle", 0.05); return; } // 캐릭터 전용 특성
+    this.pickCounts[id] = (this.pickCounts[id] ?? 0) + 1; // 스탯 강화 중첩 수(일시정지 '보유 버프' 표시용)
     switch (id) {
       case "damage": this.damageMult *= 1.12; break;
       case "attack_speed": this.fireRateMult *= 1.12; break;

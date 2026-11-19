@@ -223,6 +223,8 @@ function keyFor(id: string): string | null {
   return ICONS[id] ? id : null;
 }
 
+export function hasBuffIcon(id: string): boolean { return keyFor(id) != null; }
+
 export function BuffIcon({ o, className = "" }: { o: { id: string; icon: string }; className?: string }) {
   const k = keyFor(o.id);
   if (!k) {

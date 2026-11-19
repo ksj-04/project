@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Engine3D, type EngineOptions, type GameResult3D, type Hud3D, type ShopItem, type Upgrade3D } from "@/lib/game/engine3d";
+import { Engine3D, type BuffInfo, type BuildInfo, type EngineOptions, type GameResult3D, type Hud3D, type ShopItem, type Upgrade3D } from "@/lib/game/engine3d";
 import { addGold, isAdminActive } from "@/lib/game/save3d";
 import type { RunReward } from "@/lib/game/progress3d";
 import { UpgradeCard, RerollButton } from "./UpgradeCards";
+import { BuffIcon, hasBuffIcon } from "./BuffIcons";
+import { TraitArt, hasTraitArt } from "./TraitIcons";
 
 type Phase = "playing" | "levelup" | "paused" | "over";
 
@@ -77,8 +79,13 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
     finally { setSummoning(false); }
   };
 
-  // 일시정지 진입 시 현재 카메라 고정 상태 동기화
-  useEffect(() => { if (phase === "paused") setLocked(engineRef.current?.isCameraLocked() ?? false); }, [phase]);
+  // 일시정지 진입 시 현재 카메라 고정 상태 + 보유 버프/능력치 동기화
+  const [build, setBuild] = useState<BuildInfo | null>(null);
+  useEffect(() => {
+    if (phase !== "paused") return;
+    setLocked(engineRef.current?.isCameraLocked() ?? false);
+    setBuild(engineRef.current?.getBuildInfo() ?? null);
+  }, [phase]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -182,7 +189,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
   const resume = () => { engineRef.current?.resume(); setShopOpen(false); };
   const restart = () => setRunId((n) => n + 1);
   const openShop = () => { setShopItems(engineRef.current?.getShopItems() ?? []); setShopOpen(true); };
-  const buy = (id: string) => { engineRef.current?.buyShopItem(id); setShopItems(engineRef.current?.getShopItems() ?? []); };
+  const buy = (id: string) => { engineRef.current?.buyShopItem(id); setShopItems(engineRef.current?.getShopItems() ?? []); setBuild(engineRef.current?.getBuildInfo() ?? null); };
 
   const hpPct = hud ? Math.max(0, (hud.hp / hud.maxHp) * 100) : 100;
   const xpPct = hud ? (hud.xp / hud.xpToNext) * 100 : 0;
@@ -416,8 +423,10 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
 
       {/* ESC 일시정지 메뉴 — 고퀄 장식 패널(삼중 금테 + 다크 그라데이션 + 비네트 + 코너 보석) */}
       {phase === "paused" && !shopOpen && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-black/65 px-4 py-10 backdrop-blur-md">
-          <div className="w-full max-w-[380px]">
+        <div className="absolute inset-0 z-20 flex justify-center overflow-y-auto bg-black/65 px-4 py-10 backdrop-blur-md">
+          {/* 좌: 일시정지 메뉴 / 우: 보유 버프·능력치 (좁은 화면에선 세로로 쌓임) */}
+          <div className="my-auto flex w-full max-w-[880px] flex-col items-center gap-7 lg:flex-row lg:items-stretch lg:justify-center">
+          <div className="w-full max-w-[380px] shrink-0">
             <OrnatePanel className="px-5 pb-6 pt-5 sm:px-7">
               {/* 제목(박스 안 상단) + 뒤 광채 */}
               <div className="relative mb-1 flex w-full flex-col items-center">
@@ -455,6 +464,8 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
                 </div>
               </div>
             </OrnatePanel>
+          </div>
+          {build && <BuildPanel build={build} />}
           </div>
         </div>
       )}
@@ -926,6 +937,107 @@ function OrnateDivider({ className = "" }: { className?: string }) {
       <span className="h-px flex-1" style={{ background: "linear-gradient(90deg,transparent,rgba(243,201,110,0.55))" }} />
       <span className="mx-2 h-2 w-2 rotate-45 rounded-[1px]" style={{ backgroundImage: "linear-gradient(135deg,#ffe9a8,#c6861c)", boxShadow: "0 0 7px rgba(251,191,36,0.85), inset 0 1px 1px rgba(255,255,255,0.6)" }} />
       <span className="h-px flex-1" style={{ background: "linear-gradient(90deg,rgba(243,201,110,0.55),transparent)" }} />
+    </div>
+  );
+}
+
+// ===== 일시정지 우측: 내 빌드(능력치 + 보유 버프와 중첩 수) =====
+const RARITY_UI: Record<BuffInfo["rarity"], { ko: string; c: string; g: string; bg: string }> = {
+  legendary: { ko: "전설", c: "#ffd36b", g: "255,190,60", bg: "linear-gradient(150deg,#ffcf5a,#a8610a 55%,#2a1402)" },
+  epic: { ko: "에픽", c: "#d9a6ff", g: "190,110,255", bg: "linear-gradient(150deg,#c36cf6,#6a1f9c 55%,#1d0631)" },
+  rare: { ko: "레어", c: "#8fd3ff", g: "56,170,255", bg: "linear-gradient(150deg,#4fb4f5,#17578f 55%,#061a31)" },
+  common: { ko: "일반", c: "#d5dce6", g: "148,163,184", bg: "linear-gradient(150deg,#aab4c3,#566173 55%,#141a24)" },
+};
+const KIND_KO: Record<BuffInfo["kind"], string> = { skill: "스킬", stat: "강화", shop: "상점" };
+// 상점/특수 강화 → 공용 벡터 아이콘 키
+const BUFF_ART: Record<string, string> = { s_hp: "max_hp", s_dmg: "damage", s_haste: "attack_speed", s_speed: "move_speed", s_magnet: "pickup", leg_transcend: "leg_power" };
+
+function BuffArt({ b }: { b: BuffInfo }) {
+  if (b.kind === "skill" && hasTraitArt(b.id)) return <TraitArt id={b.id} className="h-full w-full" />;
+  const key = BUFF_ART[b.id] ?? b.id;
+  return (
+    <span className="flex h-full w-full items-center justify-center" style={{ background: `radial-gradient(circle at 34% 24%, rgba(255,255,255,.45), rgba(255,255,255,0) 52%), ${RARITY_UI[b.rarity].bg}` }}>
+      {hasBuffIcon(key) ? <BuffIcon o={{ id: key, icon: b.icon }} className="h-[70%] w-[70%]" /> : <span className="text-xl leading-none">{b.icon}</span>}
+    </span>
+  );
+}
+
+function BuildPanel({ build }: { build: BuildInfo }) {
+  const total = build.buffs.reduce((s, b) => s + b.stacks, 0);
+  return (
+    <div className="w-full max-w-[460px]">
+      <OrnatePanel className="h-full px-4 pb-5 pt-5 sm:px-6">
+        {/* 제목 */}
+        <div className="flex w-full items-end justify-between">
+          <h3 className="bg-clip-text text-[22px] font-black tracking-[0.12em] text-transparent" style={{ backgroundImage: "linear-gradient(180deg,#fff6dc 10%,#f4d58a 50%,#c9963a 100%)", filter: "drop-shadow(0 2px 1px rgba(0,0,0,0.9))" }}>내 빌드</h3>
+          <span className="pb-1 text-[11px] font-black tracking-wide text-amber-100/70 [text-shadow:_0_1px_2px_#000]">
+            버프 <b className="text-amber-300">{build.buffs.length}</b>종 · 총 스택 <b className="text-amber-300">{total}</b>
+          </span>
+        </div>
+        <OrnateDivider className="my-3" />
+
+        {/* 능력치 */}
+        <div className="mb-2 w-full text-left text-[11px] font-black tracking-[0.3em] text-amber-200/70">능력치</div>
+        <div className="grid w-full grid-cols-2 gap-1.5">
+          {build.stats.map((s) => (
+            <div key={s.key} className="flex items-center justify-between rounded-lg px-2.5 py-1.5"
+              style={{ background: "linear-gradient(180deg,rgba(44,58,94,0.55),rgba(10,16,30,0.75))", border: "1px solid rgba(243,201,110,0.18)" }}>
+              <span className="text-[11px] font-bold text-slate-300/85">{s.label}</span>
+              <span className="text-[12px] font-black tabular-nums [text-shadow:_0_1px_2px_#000]" style={{ color: s.up ? "#ffd36b" : "#eef2f7" }}>{s.value}</span>
+            </div>
+          ))}
+        </div>
+
+        <OrnateDivider className="my-4" />
+
+        {/* 보유 버프 + 스택 */}
+        <div className="mb-2 w-full text-left text-[11px] font-black tracking-[0.3em] text-amber-200/70">보유 버프</div>
+        {build.buffs.length === 0 ? (
+          <div className="w-full rounded-xl border border-dashed border-amber-200/20 px-4 py-6 text-center text-xs font-bold text-slate-400">
+            아직 얻은 버프가 없습니다<br />레벨업·상자·상점으로 강화를 얻어 보세요
+          </div>
+        ) : (
+          <div className="flex max-h-[44vh] w-full flex-col gap-1.5 overflow-y-auto pr-1 [scrollbar-color:rgba(243,201,110,0.45)_transparent] [scrollbar-width:thin] lg:max-h-[max(150px,calc(100dvh-480px))]">
+            {build.buffs.map((b) => {
+              const r = RARITY_UI[b.rarity];
+              const maxed = b.max > 0 && b.stacks >= b.max;
+              return (
+                <div key={b.id} title={b.description} className="flex items-center gap-2.5 rounded-xl p-1.5 pr-2.5"
+                  style={{ background: `linear-gradient(90deg,rgba(${r.g},0.16),rgba(10,16,30,0.82) 45%)`, border: `1px solid rgba(${r.g},0.35)` }}>
+                  {/* 아이콘 */}
+                  <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg" style={{ boxShadow: `0 0 0 1.5px rgba(${r.g},0.85), 0 0 10px rgba(${r.g},0.45)` }}>
+                    <BuffArt b={b} />
+                  </div>
+                  {/* 이름 · 등급 · 설명 */}
+                  <div className="min-w-0 flex-1 text-left">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-[13px] font-black text-white [text-shadow:_0_1px_2px_#000]">{b.title}</span>
+                      <span className="shrink-0 rounded px-1 text-[9px] font-black leading-[14px]" style={{ color: r.c, border: `1px solid rgba(${r.g},0.6)` }}>{r.ko}</span>
+                      <span className="shrink-0 text-[9px] font-bold text-slate-400">{KIND_KO[b.kind]}</span>
+                    </div>
+                    <div className="truncate text-[10.5px] text-slate-400">{b.description}</div>
+                  </div>
+                  {/* 스택 */}
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className="text-[17px] font-black leading-none tabular-nums" style={{ color: maxed ? "#ffd36b" : "#ffffff", textShadow: `0 0 8px rgba(${r.g},0.8), 0 1px 2px #000` }}>
+                      ×{b.stacks}
+                    </span>
+                    {b.max > 0 && b.max <= 8 ? (
+                      <span className="flex gap-[3px]">
+                        {[...Array(b.max)].map((_, i) => (
+                          <span key={i} className="h-[5px] w-[5px] rotate-45 rounded-[1px]" style={{ background: i < b.stacks ? r.c : "rgba(255,255,255,0.14)", boxShadow: i < b.stacks ? `0 0 4px rgba(${r.g},0.9)` : "none" }} />
+                        ))}
+                      </span>
+                    ) : (
+                      <span className="text-[9px] font-bold text-slate-400">{b.max > 0 ? `최대 ${b.max}` : "무제한"}</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </OrnatePanel>
     </div>
   );
 }
