@@ -1,8 +1,9 @@
 // 계정 — 서버(DB) 기반. 회원가입/로그인하면 세션 쿠키가 발급되고,
 // 세이브·진행 데이터는 서버에 저장되어 어느 기기에서 로그인해도 이어서 할 수 있다.
 
-export interface SessionUser { username: string; displayName: string; isAdmin: boolean; }
-export type AuthResult = { ok: true; user: SessionUser; save: unknown; progress: unknown } | { ok: false; error: string };
+export interface SessionUser { username: string; displayName: string; isAdmin: boolean; needsRecovery?: boolean; }
+/** recoveryCode: 회원가입·비밀번호 재설정 직후 한 번만 내려오는 복구 코드 */
+export type AuthResult = { ok: true; user: SessionUser; save: unknown; progress: unknown; recoveryCode?: string } | { ok: false; error: string };
 
 export function validateUsername(u: string): string | null {
   const name = u.trim();
@@ -22,7 +23,7 @@ async function post(url: string, data?: unknown): Promise<{ status: number; json
   return { status: r.status, json };
 }
 function toResult(status: number, json: Record<string, unknown>): AuthResult {
-  if (status >= 200 && status < 300 && json.user) return { ok: true, user: json.user as SessionUser, save: json.save ?? null, progress: json.progress ?? null };
+  if (status >= 200 && status < 300 && json.user) return { ok: true, user: json.user as SessionUser, save: json.save ?? null, progress: json.progress ?? null, recoveryCode: typeof json.recoveryCode === "string" ? json.recoveryCode : undefined };
   return { ok: false, error: typeof json.error === "string" ? json.error : "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요." };
 }
 
@@ -42,6 +43,24 @@ export async function fetchMe(): Promise<{ user: SessionUser; save: unknown; pro
   } catch { return null; }
 }
 export async function logout(): Promise<void> { try { await post("/api/auth/logout"); } catch { /* ignore */ } }
+
+// ───── 계정 찾기(복구 코드) ─────
+const errOf = (json: Record<string, unknown>) => (typeof json.error === "string" ? json.error : "서버에 연결할 수 없습니다.");
+/** 로그인 상태에서 복구 코드 (재)발급 */
+export async function issueRecovery(): Promise<{ ok: true; code: string } | { ok: false; error: string }> {
+  try { const { status, json } = await post("/api/auth/recovery/issue"); return status === 200 && typeof json.recoveryCode === "string" ? { ok: true, code: json.recoveryCode } : { ok: false, error: errOf(json) }; }
+  catch { return { ok: false, error: "서버에 연결할 수 없습니다." }; }
+}
+/** 복구 코드 → 아이디 */
+export async function findId(code: string): Promise<{ ok: true; username: string; displayName: string } | { ok: false; error: string }> {
+  try { const { status, json } = await post("/api/auth/recovery/find", { code }); return status === 200 ? { ok: true, username: String(json.username), displayName: String(json.displayName) } : { ok: false, error: errOf(json) }; }
+  catch { return { ok: false, error: "서버에 연결할 수 없습니다." }; }
+}
+/** 복구 코드 + 새 비밀번호 → 재설정 후 바로 로그인(새 복구 코드 포함) */
+export async function resetPassword(code: string, password: string): Promise<AuthResult> {
+  try { const { status, json } = await post("/api/auth/recovery/reset", { code, password }); return toResult(status, json); }
+  catch { return { ok: false, error: "서버에 연결할 수 없습니다." }; }
+}
 
 /** 회원가입 실시간 중복 확인 */
 export async function checkTaken(username: string, nickname: string): Promise<{ usernameTaken: boolean; nicknameTaken: boolean }> {

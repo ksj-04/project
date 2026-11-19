@@ -1,4 +1,5 @@
 import { q, num, dbErrorReason } from "@/lib/server/db";
+import { issueRecoveryCode } from "@/lib/server/recovery";
 import { body, fail, hashPassword, isReserved, publicUser, startSession, validateNickname, validatePassword, validateUsername } from "@/lib/server/auth";
 
 // 회원가입 → 계정 생성 + 빈 세이브 + 로그인 세션
@@ -19,8 +20,9 @@ export async function POST(req: Request) {
       [username, username.toLowerCase(), nick, nick.toLowerCase(), await hashPassword(password), now]);
     const id = num(rows[0]?.id);
     await q(`INSERT INTO saves (account_id, save, progress, updated_at) VALUES ($1, '{}', '{}', $2)`, [id, now]);
+    const recoveryCode = await issueRecoveryCode(id); // 가입 직후 한 번만 보여주는 복구 코드
     await startSession(id);
-    return Response.json({ user: publicUser({ id, username, displayName: nick, isAdmin: false }), save: null, progress: null });
+    return Response.json({ user: publicUser({ id, username, displayName: nick, isAdmin: false }), save: null, progress: null, recoveryCode });
   } catch (e) {
     const msg = String(e);
     if (/unique|duplicate/i.test(msg)) return fail("이미 사용 중인 아이디 또는 유저이름입니다.", 409);

@@ -7,6 +7,8 @@ import {
   validateUsername,
   validatePassword,
   checkTaken,
+  findId,
+  resetPassword,
   type SessionUser,
 } from "@/lib/game/auth3d";
 import SiteFooter from "./SiteFooter";
@@ -21,8 +23,11 @@ const LOGIN_BG = "/login-castle.webp";
 // ── 검증 결과 ──
 type Status = { kind: "ok" | "err"; msg: string } | null;
 
-export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser, save: unknown, progress: unknown) => void }) {
-  const [mode, setMode] = useState<"login" | "signup">("login");
+export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser, save: unknown, progress: unknown, recovery?: { code: string; reason: "signup" | "reset" }) => void }) {
+  const [mode, setMode] = useState<"login" | "signup" | "recover">("login");
+  // 계정 찾기
+  const [rcode, setRcode] = useState("");
+  const [foundId, setFoundId] = useState("");
   const [id, setId] = useState("");
   const [nick, setNick] = useState("");
   const [pw, setPw] = useState("");
@@ -86,19 +91,26 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser, sav
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (mode === "signup" && pw !== pwc) { setError("비밀번호가 일치하지 않습니다."); return; }
+    if (mode !== "login" && pw !== pwc) { setError("비밀번호가 일치하지 않습니다."); return; }
     setBusy(true); setError("");
     void (async () => {
-      const res = mode === "login" ? await login(id, pw) : await register(id, pw, nick);
+      const res = mode === "login" ? await login(id, pw) : mode === "signup" ? await register(id, pw, nick) : await resetPassword(rcode, pw);
       setBusy(false);
-      if (res.ok) onAuth(res.user, res.save, res.progress); else setError(res.error);
+      if (res.ok) onAuth(res.user, res.save, res.progress, res.recoveryCode ? { code: res.recoveryCode, reason: mode === "signup" ? "signup" : "reset" } : undefined);
+      else setError(res.error);
     })();
   };
-  const swap = (m: "login" | "signup") => {
+  const lookupId = () => {
+    if (busy || !rcode.trim()) return;
+    setBusy(true); setError(""); setFoundId("");
+    void findId(rcode).then((r) => { setBusy(false); if (r.ok) setFoundId(r.username); else setError(r.error); });
+  };
+  const swap = (m: "login" | "signup" | "recover") => {
     if (m === mode) return;
-    setMode(m); setError("");
+    setMode(m); setError(""); setFoundId(""); setPw(""); setPwc("");
     setShowPw(false); setShowPwc(false);
   };
+  const codeOk = rcode.replace(/[^a-zA-Z0-9]/g, "").length === 12;
 
   // 눈 파티클
   useEffect(() => {
@@ -163,6 +175,52 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser, sav
               className="mt-0.5 cursor-pointer text-center text-[0.85rem] font-semibold text-slate-300 transition hover:text-cyan-100"
             >
               계정이 없으신가요? <span className="font-bold text-cyan-300">회원가입 →</span>
+            </button>
+            <button
+              type="button" onClick={() => swap("recover")}
+              className="-mt-1 cursor-pointer text-center text-[0.78rem] font-semibold text-slate-400 transition hover:text-cyan-100"
+            >
+              아이디·비밀번호를 잊으셨나요?
+            </button>
+          </form>
+        </AuthPanel>
+      ) : mode === "recover" ? (
+        /* ── 계정 찾기(복구 코드) ── */
+        <AuthPanel
+          frame="/signup-frame.png" aspect="516 / 630" width="32rem"
+          title="계정 찾기" subtitle="RECOVERY" titleTop="19%" subtitleTop="25.5%"
+          hollow={{ top: "29.4%", left: "14.3%", right: "15.5%", bottom: "13.5%" }}
+        >
+          <form onSubmit={submit} className="flex flex-col gap-1.5">
+            <Field
+              label="복구 코드" icon={<KeyIcon />}
+              value={rcode} onChange={(v) => { setRcode(v.toUpperCase()); setFoundId(""); }} autoFocus maxLength={16}
+              placeholder="XXXX-XXXX-XXXX" status={foundId ? { kind: "ok", msg: `아이디: ${foundId}` } : null}
+            />
+            <button
+              type="button" onClick={lookupId} disabled={busy || !codeOk}
+              className="rounded-lg border border-cyan-300/40 bg-cyan-400/10 py-1.5 text-[0.85rem] font-bold text-cyan-100 transition hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {foundId ? `아이디는 「${foundId}」 입니다` : "아이디 확인"}
+            </button>
+            <Field
+              label="새 비밀번호" icon={<LockIcon />}
+              value={pw} onChange={setPw} type={showPw ? "text" : "password"}
+              placeholder="새 비밀번호를 입력하세요." status={pwV}
+              reveal={showPw} onReveal={() => setShowPw((v) => !v)}
+            />
+            <Field
+              label="새 비밀번호 확인" icon={<LockIcon />}
+              value={pwc} onChange={setPwc} type={showPwc ? "text" : "password"}
+              placeholder="새 비밀번호를 다시 입력하세요." status={pwcV}
+              reveal={showPwc} onReveal={() => setShowPwc((v) => !v)}
+            />
+            <SubmitButton label="비밀번호 재설정" disabled={busy || !codeOk || pwV?.kind !== "ok" || pwcV?.kind !== "ok"} />
+            <button
+              type="button" onClick={() => swap("login")}
+              className="mt-0.5 cursor-pointer text-center text-[0.85rem] font-semibold text-slate-300 transition hover:text-cyan-100"
+            >
+              <span className="font-bold text-cyan-300">← 로그인으로</span>
             </button>
           </form>
         </AuthPanel>
@@ -359,6 +417,13 @@ function LockIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" />
+    </svg>
+  );
+}
+function KeyIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="8" cy="15" r="4" /><path d="M10.8 12.2 20 3M16 7l3 3M18 5l2 2" />
     </svg>
   );
 }

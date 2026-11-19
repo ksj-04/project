@@ -8,7 +8,7 @@ const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number)
 const COOKIE = "pd_session";
 const TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30일 — 다른 기기에서도 로그인하면 각자 세션이 생긴다
 
-export interface Account { id: number; username: string; displayName: string; isAdmin: boolean; }
+export interface Account { id: number; username: string; displayName: string; isAdmin: boolean; needsRecovery?: boolean; }
 
 export async function hashPassword(pw: string): Promise<string> {
   const salt = randomBytes(16);
@@ -60,12 +60,14 @@ export async function endSession() {
 }
 export async function currentAccount(): Promise<Account | null> {
   const token = (await cookies()).get(COOKIE)?.value; if (!token) return null;
-  const rows = await q<{ id: unknown; username: string; display_name: string; is_admin: unknown; expires_at: unknown }>(
-    `SELECT a.id, a.username, a.display_name, a.is_admin, s.expires_at FROM auth_sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token = $1`, [token]);
+  const rows = await q<{ id: unknown; username: string; display_name: string; is_admin: unknown; expires_at: unknown; recovery_hash: string | null }>(
+    `SELECT a.id, a.username, a.display_name, a.is_admin, a.recovery_hash, s.expires_at FROM auth_sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token = $1`, [token]);
   const r = rows[0]; if (!r || num(r.expires_at) < Date.now()) return null;
-  return { id: num(r.id), username: r.username, displayName: r.display_name, isAdmin: num(r.is_admin) === 1 };
+  return { id: num(r.id), username: r.username, displayName: r.display_name, isAdmin: num(r.is_admin) === 1, needsRecovery: !r.recovery_hash };
 }
-export const publicUser = (a: Account) => ({ username: a.username, displayName: a.displayName, isAdmin: a.isAdmin });
+/** 비밀번호 변경 등으로 이 계정의 모든 세션(모든 기기) 종료 */
+export async function endAllSessions(accountId: number) { await q(`DELETE FROM auth_sessions WHERE account_id = $1`, [accountId]); }
+export const publicUser = (a: Account) => ({ username: a.username, displayName: a.displayName, isAdmin: a.isAdmin, needsRecovery: !!a.needsRecovery });
 
 /** API 공통: JSON 본문 파싱 */
 export async function body<T>(req: Request): Promise<T | null> { try { return (await req.json()) as T; } catch { return null; } }

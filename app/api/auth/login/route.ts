@@ -8,11 +8,11 @@ export async function POST(req: Request) {
   const username = (b?.username ?? "").trim(), password = b?.password ?? "";
   if (!username || !password) return fail("아이디와 비밀번호를 입력해 주세요.");
   try {
-    const rows = await q<{ id: unknown; username: string; display_name: string; pw_hash: string; is_admin: unknown }>(
-      `SELECT id, username, display_name, pw_hash, is_admin FROM accounts WHERE username_ci = $1`, [username.toLowerCase()]);
+    const rows = await q<{ id: unknown; username: string; display_name: string; pw_hash: string; is_admin: unknown; recovery_hash: string | null }>(
+      `SELECT id, username, display_name, pw_hash, is_admin, recovery_hash FROM accounts WHERE username_ci = $1`, [username.toLowerCase()]);
     const r = rows[0];
     if (!r || !(await verifyPassword(password, r.pw_hash))) return fail("아이디 또는 비밀번호가 올바르지 않습니다.", 401);
-    const acc = { id: num(r.id), username: r.username, displayName: r.display_name, isAdmin: num(r.is_admin) === 1 };
+    const acc = { id: num(r.id), username: r.username, displayName: r.display_name, isAdmin: num(r.is_admin) === 1, needsRecovery: !r.recovery_hash };
     await startSession(acc.id);
     return Response.json({ user: publicUser(acc), ...(await loadUserData(acc.id)) });
   } catch (e) {

@@ -109,13 +109,18 @@ const SCHEMA = (pg: boolean) => [
   `DROP TABLE IF EXISTS users`,
 ];
 
-const g = globalThis as unknown as { __gameDbReady?: Promise<Backend> };
+// 스키마 버전 — 마이그레이션을 추가하면 올린다(개발 서버 핫리로드 시에도 다시 준비되도록 캐시 키에 포함)
+const SCHEMA_VERSION = 2;
+const g = globalThis as unknown as { __gameDbReady?: Promise<Backend>; __gameDbVer?: number };
 
 async function init(): Promise<Backend> {
   // Vercel 에서는 파일 DB 를 쓸 수 없다 — 연결 정보가 없으면 원인을 분명히 알린다
   if (DB_KIND === "sqlite" && ON_VERCEL) throw new Error("DB_NOT_CONFIGURED");
   const b = DB_KIND === "postgres" ? pgBackend() : await sqliteBackend();
   for (const s of SCHEMA(DB_KIND === "postgres")) await b.query(s);
+  // 마이그레이션: 계정 복구 코드 해시(이미 있으면 무시)
+  try { await b.query(`ALTER TABLE accounts ADD COLUMN recovery_hash TEXT`); } catch { /* 이미 있음 */ }
+  await b.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_recovery ON accounts(recovery_hash)`);
   // 관리자 계정 보장(아이디/비밀번호가 바뀌면 덮어씀)
   const now = Date.now();
   await b.query(
@@ -131,7 +136,10 @@ async function init(): Promise<Backend> {
 
 /** DB 쿼리(최초 호출 시 스키마·관리자 계정 준비) */
 export async function q<T extends Row = Row>(text: string, params: unknown[] = []): Promise<T[]> {
-  if (!g.__gameDbReady) g.__gameDbReady = init().catch((e) => { g.__gameDbReady = undefined; throw e; });
+  if (!g.__gameDbReady || g.__gameDbVer !== SCHEMA_VERSION) {
+    g.__gameDbVer = SCHEMA_VERSION;
+    g.__gameDbReady = init().catch((e) => { g.__gameDbReady = undefined; throw e; });
+  }
   const b = await g.__gameDbReady;
   return (await b.query(text, params)) as T[];
 }

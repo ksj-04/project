@@ -24,6 +24,8 @@ import { loadProgress, applyRunes, recordRun, setProgressCache, type Progress } 
 import { flushCloud, setCloudEnabled } from "@/lib/game/cloud";
 import { RuneScene, RankingScene, SurvivalScene } from "./_components/MetaScenes";
 import GuideScene from "./_components/GuideScene";
+import RecoveryCodeModal from "./_components/RecoveryCodeModal";
+import { issueRecovery } from "@/lib/game/auth3d";
 
 type Screen = "menu" | "select" | "stages" | "gacha" | "game" | "runes" | "ranking" | "survival" | "guide";
 
@@ -63,12 +65,20 @@ export default function Home() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [survivalRun, setSurvivalRun] = useState(false); // 이번 판이 오래 생존하기인지
 
+  // 복구 코드 안내(가입·재설정·재발급 직후 1회)
+  const [recovery, setRecovery] = useState<{ code: string; reason: "signup" | "reset" | "issue" | "first" } | null>(null);
   // 서버에서 받은 계정 데이터로 게임 상태 구성(로그인·세션 복원 공통)
   const enter = (u: SessionUser, serverSave: unknown, serverProgress: unknown) => {
     setActiveUser(u.username, u.isAdmin, serverSave);
     setProgressCache(serverProgress);
     setCloudEnabled(true);
     setUser(u); setSave(loadSave()); setProgress(loadProgress());
+    // 복구 코드가 없는 계정(복구 기능 이전에 가입) → 자동 발급해 안내
+    if (u.needsRecovery) void issueRecovery().then((r) => { if (r.ok) setRecovery({ code: r.code, reason: "first" }); });
+  };
+  const reissueRecovery = () => {
+    if (!window.confirm("복구 코드를 새로 발급할까요?\n이전 복구 코드는 더 이상 쓸 수 없게 됩니다.")) return;
+    void issueRecovery().then((r) => { if (r.ok) setRecovery({ code: r.code, reason: "issue" }); else window.alert(r.error); });
   };
   // 로그인 세션 복원(서버 세션 쿠키) — 예전 브라우저 저장 계정은 폐기
   useEffect(() => {
@@ -80,8 +90,9 @@ export default function Home() {
   const startRun = (survival: boolean) => { setSurvivalRun(survival); setRunKey((n) => n + 1); setScreen("game"); };
   useEffect(() => { if (screen === "select") setPreview(save.selected); }, [screen, save.selected]);
 
-  const handleAuth = (u: SessionUser, serverSave: unknown, serverProgress: unknown) => {
-    enter(u, serverSave, serverProgress);
+  const handleAuth = (u: SessionUser, serverSave: unknown, serverProgress: unknown, rc?: { code: string; reason: "signup" | "reset" }) => {
+    enter(rc ? { ...u, needsRecovery: false } : u, serverSave, serverProgress);
+    if (rc) setRecovery(rc);
     setScreen("menu");
   };
   const handleLogout = () => {
@@ -146,6 +157,7 @@ export default function Home() {
             ? <FrameBadge src="/ui/badge-admin.webp" size="46px" alt="관리자" glow="rgba(255,80,66,0.6)" />
             : user && <FramePlate src="/ui/plate-user.webp" text={user.displayName} size="46px" panel={{ left: 14, right: 12, top: 28, bottom: 28 }} fontSize="14px" color="#ece6d4" glow="rgba(210,180,120,0.4)" />}
           {screen === "menu" && <GuideButton onClick={() => setScreen("guide")} />}
+          {screen === "menu" && <RecoveryButton onClick={reissueRecovery} />}
           <FrameButton src="/ui/btn-logout.webp" size="46px" onClick={handleLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
         </div>
       </div>
@@ -248,6 +260,9 @@ export default function Home() {
           onClose={() => { setPullResults(null); setPullMilestones([]); }}
         />
       )}
+
+      {/* 복구 코드 안내 */}
+      {recovery && user && <RecoveryCodeModal code={recovery.code} username={user.username} reason={recovery.reason} onDone={() => setRecovery(null)} />}
 
       {/* 풀스크린 씬(메뉴·뽑기·선택·스테이지·룬·랭킹·생존)에는 푸터 없음 */}
       {!["menu", "gacha", "select", "stages", "runes", "ranking", "survival", "guide"].includes(screen) && <SiteFooter className="mt-auto pt-10" />}
@@ -495,6 +510,19 @@ function MenuButton({ img, label, onClick, glowColor }: { img: string; label: st
 }
 
 // 상단 바 작은 '가이드' 버튼 — 펼친 교본 선화 + 금테(다른 프레임 칩과 같은 높이)
+// 복구 코드 재발급(분실 대비) — 가이드 버튼과 같은 소형 명판
+function RecoveryButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button onClick={onClick} aria-label="복구 코드 재발급" title="복구 코드 재발급"
+      className="group flex h-[38px] items-center gap-1.5 rounded-lg px-2.5 transition hover:-translate-y-[1px] active:translate-y-0"
+      style={{ background: "linear-gradient(180deg,#1c263c,#0b111d)", border: "1px solid rgba(125,211,252,0.5)", boxShadow: "inset 0 1px 0 rgba(200,236,255,0.15), 0 3px 8px rgba(0,0,0,0.55)" }}>
+      <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="#7dd3fc" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" aria-hidden>
+        <circle cx="8" cy="15" r="4" /><path d="M10.8 12.2 20 3M16 7l3 3M18 5l2 2" />
+      </svg>
+      <span className="text-[13px] font-bold tracking-wider text-sky-100 [text-shadow:_0_1px_2px_#000] group-hover:text-white">복구 코드</span>
+    </button>
+  );
+}
 function GuideButton({ onClick }: { onClick: () => void }) {
   return (
     <button onClick={onClick} aria-label="가이드 — 게임 하는 방법" title="가이드"
