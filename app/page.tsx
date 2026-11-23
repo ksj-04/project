@@ -26,6 +26,8 @@ import { RuneScene, RankingScene, SurvivalScene } from "./_components/MetaScenes
 import GuideScene from "./_components/GuideScene";
 import RecoveryCodeModal from "./_components/RecoveryCodeModal";
 import { issueRecovery } from "@/lib/game/auth3d";
+import { menuAudio } from "@/lib/game/menuAudio";
+import SoundToggle from "./_components/SoundToggle";
 
 type Screen = "menu" | "select" | "stages" | "gacha" | "game" | "runes" | "ranking" | "survival" | "guide";
 
@@ -87,6 +89,9 @@ export default function Home() {
     void fetchMe().then((me) => { if (!alive) return; if (me) enter(me.user, me.save, me.progress); setAuthReady(true); });
     return () => { alive = false; };
   }, []);
+  // 사이트 음악/메뉴 효과음 — 게임 플레이 중엔 음악을 내리고, 메뉴로 돌아오면 다시 재생
+  useEffect(() => { menuAudio.install(); }, []);
+  useEffect(() => { menuAudio.setScene(screen !== "game"); }, [screen]);
   const startRun = (survival: boolean) => { setSurvivalRun(survival); setRunKey((n) => n + 1); setScreen("game"); };
   useEffect(() => { if (screen === "select") setPreview(save.selected); }, [screen, save.selected]);
 
@@ -109,13 +114,13 @@ export default function Home() {
 
   // 인증 게이트 — 로그인 전에는 로그인/회원가입 화면
   if (!authReady) return <main className="flex min-h-[100dvh] w-full items-center justify-center bg-[#05070f] text-white"><span className="text-sm font-bold text-slate-400">불러오는 중…</span></main>;
-  if (!user) return <AuthScreen onAuth={handleAuth} />;
+  if (!user) return <><AuthScreen onAuth={handleAuth} /><div className="fixed right-3 top-3 z-50"><SoundToggle /></div></>;
 
   if (screen === "game") {
     const char = getCharacter(save.selected);
     const base = applyRunes(buildEngineOptions(char, save.charLevel[char.id] ?? 1));
     const opts = survivalRun
-      ? { ...base, sensitivity: save.sensitivity, survival: true } // 오래 생존하기: 랜덤 맵·챕터 1부터
+      ? { ...base, sensitivity: save.sensitivity, survival: true } // 오래 생존하기: 전용 대형 맵 「태초의 왕국」·웨이브 1부터
       : { ...base, sensitivity: save.sensitivity, startTheme: stage.theme, startChapter: stage.startChapter };
     return (
       <Game3D
@@ -158,6 +163,7 @@ export default function Home() {
             : user && <FramePlate src="/ui/plate-user.webp" text={user.displayName} size="46px" panel={{ left: 14, right: 12, top: 28, bottom: 28 }} fontSize="14px" color="#ece6d4" glow="rgba(210,180,120,0.4)" />}
           {screen === "menu" && <GuideButton onClick={() => setScreen("guide")} />}
           {screen === "menu" && <RecoveryButton onClick={reissueRecovery} />}
+          <SoundToggle />
           <FrameButton src="/ui/btn-logout.webp" size="46px" onClick={handleLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
         </div>
       </div>
@@ -173,6 +179,7 @@ export default function Home() {
             <div className="pointer-events-auto grid w-full max-w-xl grid-cols-4 gap-1.5 sm:gap-2 lg:max-w-5xl lg:grid-cols-8">
               {MENU_ITEMS.map((m) => (
                 <MenuButton key={m.key} img={`/menu-btn/v3/${m.key}.webp`} label={m.label} glowColor={m.glow}
+                  sfx={m.key === "start" || m.key === "survival" ? "uiStart" : m.key === "gacha" || m.key === "runes" ? "uiMagic" : m.key === "exit" ? "uiBack" : "uiConfirm"}
                   onClick={() => {
                     switch (m.key) {
                       case "start": startRun(false); break;
@@ -497,9 +504,9 @@ function StageSelect({ stage, clearedStages, onSelect, onStart, onBack }: {
   );
 }
 // 메뉴 버튼 — 18.png에서 추출·업스케일한 고퀄 보석 타일 이미지(라벨 포함). 호버 시 부양+글로우.
-function MenuButton({ img, label, onClick, glowColor }: { img: string; label: string; onClick: () => void; glowColor: string }) {
+function MenuButton({ img, label, onClick, glowColor, sfx }: { img: string; label: string; onClick: () => void; glowColor: string; sfx: string }) {
   return (
-    <button onClick={onClick} aria-label={label}
+    <button onClick={onClick} aria-label={label} data-sfx={sfx} data-hover=""
       className="group relative block w-full transition-transform duration-200 hover:-translate-y-1.5 active:translate-y-0 active:scale-95">
       {/* 색상 글로우(항상 은은, 호버 시 강조) */}
       <span className="pointer-events-none absolute inset-[9%] rounded-2xl opacity-45 blur-md transition-opacity duration-200 group-hover:opacity-100" style={{ boxShadow: `0 0 22px ${glowColor}` }} />

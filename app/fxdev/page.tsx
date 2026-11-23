@@ -18,7 +18,7 @@ export default function FxDev() {
     const engine = new Engine3D(
       host,
       { onHud() {}, onLevelUp() {}, onGameOver() {}, onPause() {} },
-      { ...buildEngineOptions(char, 1), startTheme: Number(q.get("t") ?? "0") || 0, maxHp: 999999 }
+      { ...buildEngineOptions(char, 1), startTheme: Number(q.get("t") ?? "0") || 0, maxHp: 999999, survival: q.get("s") === "1" }
     );
     engine.start();
     engine.devGrantTraits(Number(q.get("lv") ?? "3") || 0);
