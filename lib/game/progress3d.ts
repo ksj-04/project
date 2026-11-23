@@ -74,9 +74,10 @@ export interface Progress {
   bestSurvivalWave: number;
   survivalRuns: number;
   tierClaimed: string[];                // 보상 수령한 생존 티어
+  runePity: Record<string, number>;     // 장인의 기운(실패 누적 확률 보너스, %p) — 키: 공용 룬 id 또는 "hero:<charId>"
 }
 function emptyRunes(): Record<RuneId, number> { return { might: 0, life: 0, swift: 0, fury: 0, ward: 0, regen: 0 }; }
-function defaults(): Progress { return { shards: 0, runes: emptyRunes(), heroRunes: {}, bestSurvival: 0, bestSurvivalWave: 0, survivalRuns: 0, tierClaimed: [] }; }
+function defaults(): Progress { return { shards: 0, runes: emptyRunes(), heroRunes: {}, bestSurvival: 0, bestSurvivalWave: 0, survivalRuns: 0, tierClaimed: [], runePity: {} }; }
 
 let pCache: unknown = null; // 현재 계정의 진행 데이터(서버 원본의 메모리 사본)
 /** 로그인 시 서버에서 받은 진행 데이터로 채운다(로그아웃 시 null) */
@@ -96,6 +97,9 @@ export function loadProgress(): Progress {
         survivalRuns: typeof o.survivalRuns === "number" ? o.survivalRuns : 0,
         heroRunes: Object.fromEntries(HERO_RUNES.map((h) => { const v = Number(o.heroRunes?.[h.charId]); return [h.charId, Number.isFinite(v) ? Math.max(0, Math.min(HERO_RUNE_MAX, Math.floor(v))) : 0]; })),
         tierClaimed: Array.isArray(o.tierClaimed) ? o.tierClaimed.filter((x) => typeof x === "string") : [],
+        runePity: o.runePity && typeof o.runePity === "object"
+          ? Object.fromEntries(Object.entries(o.runePity).filter(([, v]) => typeof v === "number" && v > 0).map(([k, v]) => [k, Math.min(100, v as number)]))
+          : {},
       });
     }
   } catch { /* ignore */ }
@@ -108,7 +112,40 @@ function writeProgress(p: Progress) {
   queueProgress(pCache);
 }
 
-export type RuneUpgrade = { ok: true; progress: Progress; save: SaveData } | { ok: false; reason: string };
+// ───────────────────────── 룬 각인(확률) ─────────────────────────
+// 다음 레벨로 올릴 때의 기본 성공 확률(%) — 인덱스 = 현재 레벨
+export const RUNE_RATE = [100, 95, 90, 80, 70, 60, 50, 40, 30, 20];
+export const HERO_RUNE_RATE = [100, 75, 55, 40, 25];
+/** 실패 시 쌓이는 장인의 기운(%p): 기본 확률의 30%, 최소 3%p */
+export const pityGain = (base: number) => Math.max(3, Math.round(base * 0.3));
+const pityKey = (kind: "common" | "hero", id: string) => (kind === "hero" ? `hero:${id}` : id);
+/** 현재 성공 확률 = 기본 + 장인의 기운(최대 100) */
+export function runeChance(p: Progress, kind: "common" | "hero", id: string): { base: number; bonus: number; total: number } {
+  const lv = kind === "hero" ? (p.heroRunes[id] ?? 0) : p.runes[id as RuneId];
+  const base = (kind === "hero" ? HERO_RUNE_RATE : RUNE_RATE)[lv] ?? 0;
+  const bonus = p.runePity?.[pityKey(kind, id)] ?? 0;
+  return { base, bonus, total: Math.min(100, base + bonus) };
+}
+
+export type RuneUpgrade =
+  | { ok: true; success: boolean; chance: number; level: number; pityGained: number; progress: Progress; save: SaveData }
+  | { ok: false; reason: string };
+// 재료는 성공·실패와 무관하게 소모. 실패해도 레벨은 내려가지 않고 장인의 기운이 쌓이며, 성공하면 기운 초기화.
+function rollRune(p: Progress, s: SaveData, kind: "common" | "hero", id: string, cost: { shards: number; gold: number }, apply: () => number): RuneUpgrade {
+  const ch = runeChance(p, kind, id), key = pityKey(kind, id);
+  p.shards -= cost.shards;
+  const success = Math.random() * 100 < ch.total;
+  let gained = 0, level: number;
+  if (success) { level = apply(); delete p.runePity[key]; }
+  else {
+    gained = Math.min(100 - ch.total, pityGain(ch.base));
+    p.runePity[key] = (p.runePity[key] ?? 0) + gained;
+    level = kind === "hero" ? (p.heroRunes[id] ?? 0) : p.runes[id as RuneId];
+  }
+  writeProgress(p);
+  if (!isAdminActive()) { s.gold -= cost.gold; writeSave(s); }
+  return { ok: true, success, chance: ch.total, level, pityGained: gained, progress: p, save: s };
+}
 export function upgradeRune(id: RuneId): RuneUpgrade {
   const p = loadProgress(), s = loadSave();
   const lv = p.runes[id];
@@ -116,9 +153,7 @@ export function upgradeRune(id: RuneId): RuneUpgrade {
   const c = runeCost(lv);
   if (p.shards < c.shards) return { ok: false, reason: "룬 조각이 부족합니다." };
   if (s.gold < c.gold) return { ok: false, reason: "골드가 부족합니다." };
-  p.shards -= c.shards; p.runes[id] = lv + 1; writeProgress(p);
-  if (!isAdminActive()) { s.gold -= c.gold; writeSave(s); }
-  return { ok: true, progress: p, save: s };
+  return rollRune(p, s, "common", id, c, () => (p.runes[id] = lv + 1));
 }
 
 /** 영웅 전용 룬 강화 — 보유한 영웅만 가능 */
@@ -131,9 +166,7 @@ export function upgradeHeroRune(charId: string): RuneUpgrade {
   const c = heroRuneCost(lv);
   if (p.shards < c.shards) return { ok: false, reason: "룬 조각이 부족합니다." };
   if (s.gold < c.gold) return { ok: false, reason: "골드가 부족합니다." };
-  p.shards -= c.shards; p.heroRunes[charId] = lv + 1; writeProgress(p);
-  if (!isAdminActive()) { s.gold -= c.gold; writeSave(s); }
-  return { ok: true, progress: p, save: s };
+  return rollRune(p, s, "hero", charId, c, () => (p.heroRunes[charId] = lv + 1));
 }
 
 /** 생존 티어 보상 수령 */

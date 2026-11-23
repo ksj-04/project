@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Engine3D, type BuffInfo, type BuildInfo, type EngineOptions, type GameResult3D, type Hud3D, type ShopItem, type Upgrade3D } from "@/lib/game/engine3d";
 import { addGold, isAdminActive } from "@/lib/game/save3d";
+import { UI, SceneTitle, Panel, SubHead, Btn, Slot, UiStyles, ShardIcon } from "./mmoUi";
 import type { RunReward } from "@/lib/game/progress3d";
 import { UpgradeCard, RerollButton } from "./UpgradeCards";
 import { BuffIcon, hasBuffIcon } from "./BuffIcons";
@@ -105,6 +106,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
       onNotice: (text, kind) => setNotice({ text, kind: kind ?? "legend" }),
     }, opts);
     engineRef.current = engine;
+    if (process.env.NODE_ENV !== "production") (window as unknown as { __eng?: unknown }).__eng = engine; // dev: 헤드리스 검증용
     engine.start();
     if (godRef.current) engine.setGodMode(true);
     return () => { engine.destroy(); engineRef.current = null; };
@@ -112,20 +114,24 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId]);
 
-  // 게임 오버 → 실버 지급 + 카운트업
+  // 게임 오버 → 골드·룬 조각 지급(1회)
   useEffect(() => {
     if (phase !== "over" || !result || awarded.current) return;
     awarded.current = true;
     addGold(result.gold);
     onEarnedSilver?.(result.gold);
     setReward(onResult?.(result) ?? null); // 랭킹 기록 + 룬 조각 지급
-    setCountSilver(0);
+  }, [phase, result, onEarnedSilver, onResult]);
+  // 획득 골드 카운트업 — 지급과 분리. (예전엔 같은 이펙트에 있어서, 보상 기록으로 부모가 리렌더되며
+  // onResult 가 새 함수가 되면 정리 함수가 애니메이션을 취소하고 awarded 가드로 재시작도 안 돼 "+0"에서 멈췄다)
+  useEffect(() => {
+    if (phase !== "over" || !result) return;
     const target = result.gold, dur = 900, t0 = performance.now();
     let raf = 0;
-    const step = (t: number) => { const k = Math.min(1, (t - t0) / dur); setCountSilver(Math.floor(target * k)); if (k < 1) raf = requestAnimationFrame(step); };
+    const step = (t: number) => { const k = Math.min(1, (t - t0) / dur); setCountSilver(Math.round(target * k)); if (k < 1) raf = requestAnimationFrame(step); };
     raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [phase, result, onEarnedSilver, onResult]);
+    return () => { cancelAnimationFrame(raf); setCountSilver(target); }; // 중간에 정리돼도 최종값은 보이게
+  }, [phase, result]);
 
   // 미니맵 그리기
   useEffect(() => {
@@ -158,14 +164,24 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
       const sx = rx * ca - rz * sa, sz = rx * sa + rz * ca;
       return [c + sx * scale, c + sz * scale] as const;
     };
+    // 적·보스는 점, 아이템(상자·생명력·자석)과 포탈은 아이콘 — 아이콘은 점 위에 그려 가려지지 않게
+    const icons: typeof hud.minimap.dots = [];
     for (const d of hud.minimap.dots) {
+      if (d.t === "c" || d.t === "h" || d.t === "m" || d.t === "p") { icons.push(d); continue; }
       const [mx, my] = toScreen(d.x, d.z);
-      if (d.t === "c") { ctx.fillStyle = "#ffcf4d"; ctx.strokeStyle = "#7a5a10"; ctx.lineWidth = 1; ctx.fillRect(mx - 3, my - 3, 6, 6); ctx.strokeRect(mx - 3, my - 3, 6, 6); continue; }
-      if (d.t === "h") { ctx.fillStyle = "#ff3b5c"; ctx.beginPath(); ctx.arc(mx, my, 3, 0, Math.PI * 2); ctx.fill(); continue; }
-      if (d.t === "m") { ctx.fillStyle = "#ff4b4b"; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(mx, my, 3.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); continue; }
       ctx.fillStyle = d.t === "b" ? "#ff3b3b" : d.t === "e" ? "#00e5ff" : "#f87171";
       const r = d.t === "b" ? 4 : d.t === "e" ? 2.5 : 1.6;
       ctx.beginPath(); ctx.arc(mx, my, r, 0, Math.PI * 2); ctx.fill();
+    }
+    for (const d of icons) {
+      const [mx, my] = toScreen(d.x, d.z);
+      // 범위 밖이면 원 테두리 안쪽에 붙여 방향만 표시
+      const dx = mx - c, dy = my - c, dl = Math.hypot(dx, dy), lim = R - 8;
+      const ix = dl > lim ? c + (dx / dl) * lim : mx, iy = dl > lim ? c + (dy / dl) * lim : my;
+      if (d.t === "c") drawMiniChest(ctx, ix, iy, !!d.gold);
+      else if (d.t === "h") drawMiniHeart(ctx, ix, iy);
+      else if (d.t === "m") drawMiniMagnet(ctx, ix, iy);
+      else drawMiniPortal(ctx, ix, iy, performance.now() / 1000);
     }
     ctx.restore();
     // 테두리 원(금장)
@@ -236,7 +252,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
             {/* 전황: 처치 · 상자(골드) · 열쇠 · 시간 — 2x2 석판 에셋 */}
             <div className="grid w-full grid-cols-2 gap-1">
               <StatPanel src="/ui/panel-skull.webp" value={hud.kills} color="#ff6565" />
-              <StatPanel src="/ui/panel-chest.webp" value={hud.gold} color="#ffd36b" />
+              <StatPanel src="/ui/panel-gold.webp" value={hud.gold} color="#ffd36b" area={{ left: "45%", right: "11%" }} maxChars={4} wide />
               <StatPanel src="/ui/panel-key.webp" value={hud.keys} color="#ffcf55" />
               <StatPanel src="/ui/panel-time.webp" value={fmtTime(hud.time)} color="#eef2f7" />
             </div>
@@ -580,16 +596,16 @@ function StageHeader({ chapter, mapName, channel = "01", survival = false }: { c
 
 // 전황 석판 패널: 좌측에 아이콘(아트에 내장), 우측 빈칸에 수치만 얹는다.
 // 숫자가 길면(골드 등) 폰트를 비례 축소해 패널 밖으로 넘치지 않게 한다.
-function StatPanel({ src, value, color, maxChars = 4 }: { src: string; value: number | string; color: string; maxChars?: number }) {
+function StatPanel({ src, value, color, maxChars = 4, area, wide = false }: { src: string; value: number | string; color: string; maxChars?: number; area?: { left: string; right: string }; wide?: boolean }) {
   const s = typeof value === "number" ? value.toLocaleString() : value;
   const scale = s.length > maxChars ? maxChars / s.length : 1;
   const fs = scale < 1 ? `calc(21cqw * ${scale})` : "21cqw";
   return (
     <div className="relative w-full [container-type:inline-size]">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt="" draggable={false} className="block w-full select-none" />
+      <img src={src} alt="" draggable={false} className="block w-full select-none" style={wide ? { width: "120%", maxWidth: "none", marginLeft: "-5%" } : undefined} /* wide: 칸보다 살짝 넓게(높이는 옆 석판과 동일) */ />
       <span className="absolute flex items-center justify-center font-black tabular-nums leading-none"
-        style={{ left: "34%", right: "5%", top: 0, bottom: 0, color, fontSize: fs, textShadow: "0 0.05em 0.1em rgba(0,0,0,0.95)" }}>
+        style={{ left: area?.left ?? "34%", right: area?.right ?? "5%", top: 0, bottom: 0, color, fontSize: fs, textShadow: "0 0.05em 0.1em rgba(0,0,0,0.95)" }}>
         {/* 숫자 글리프가 line-height 기준 살짝 위로 뜨는 걸 보정해 시각적 중앙에 맞춤 */}
         <span className="inline-block" style={{ transform: "translateY(5%)" }}>{s}</span>
       </span>
@@ -782,110 +798,75 @@ function FinalBossBar({ name, hp, max }: { name: string; hp: number; max: number
   );
 }
 
-// 게임 오버 문장 좌우 날개(벡터 깃털 3장). flip=우측.
-function WingIcon({ flip = false, className = "" }: { flip?: boolean; className?: string }) {
+// 게임 오버 — 메타 화면(룬·랭킹·생존)과 같은 "석판 제목 + 흑철 창" 톤. 불씨·회전 광선·날개 연출 없음.
+export function GameOverPanel({ result, gold, reward, onRestart, onExit }: { result: GameResult3D; gold: number; reward: RunReward | null; onRestart: () => void; onExit: () => void }) {
+  const stats: [string, string][] = [
+    [result.survival ? "웨이브" : "챕터", String(result.chapter)],
+    ["레벨", String(result.level)],
+    ["처치", result.kills.toLocaleString()],
+    ["생존 시간", fmtTime(result.time)],
+  ];
   return (
-    <svg viewBox="0 0 120 72" aria-hidden className={className} style={{ transform: flip ? "scaleX(-1)" : undefined, filter: "drop-shadow(0 3px 4px rgba(0,0,0,0.7))" }}>
-      <defs><linearGradient id="wingG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#fff3cf" /><stop offset=".45" stopColor="#dba941" /><stop offset="1" stopColor="#6b4610" /></linearGradient></defs>
-      <g fill="url(#wingG)" stroke="#2a1a05" strokeWidth="1.2" strokeLinejoin="round">
-        <path d="M118 38C88 36 46 28 3 3c24 24 58 42 115 49z" />
-        <path d="M118 49C92 50 58 46 20 30c24 19 56 30 98 31z" />
-        <path d="M118 59C98 62 72 61 44 51c20 14 46 20 74 17z" />
-      </g>
-    </svg>
+    <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto p-4"
+      style={{ background: "radial-gradient(80% 70% at 50% 40%, rgba(40,6,8,0.72), rgba(4,3,3,0.92) 75%)", backdropFilter: "blur(3px) grayscale(0.6)" }}>
+      <UiStyles />
+      <div className="uiIn flex w-full max-w-[500px] flex-col items-center gap-3">
+        <SceneTitle title="패배" desc={result.survival ? undefined : "영웅이 쓰러졌습니다"} />
+        {result.survival && (
+          <p className="-mt-1 text-center text-[13px] font-bold text-slate-200/85 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">
+            생존 기록 <span style={{ color: UI.gold }}>{fmtTime(result.time)}</span>
+            {reward?.newBestSurvival && <span className="ml-2 rounded-[2px] px-1.5 py-0.5 text-[11px]" style={{ color: "#1a1206", background: UI.gold }}>신기록</span>}
+          </p>
+        )}
+
+        <Panel title="전투 결과" className="w-full">
+          {/* 전적 */}
+          <div className="grid grid-cols-4 divide-x text-center" style={{ borderColor: UI.line }}>
+            {stats.map(([k, v]) => (
+              <div key={k} className="px-1" style={{ borderColor: UI.line }}>
+                <div className="text-[11px]" style={{ color: UI.dim }}>{k}</div>
+                <div className="mt-0.5 text-xl font-bold tabular-nums" style={{ color: UI.text }}>{v}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* 획득 보상 — 전리품 목록 형식 */}
+          <SubHead className="!mt-5">획득 보상</SubHead>
+          <div className="space-y-1.5">
+            <LootRow icon={<CoinIcon className="h-7 w-7" />} name="골드" value={`+${gold.toLocaleString()}`} color="#e8c77a" />
+            {reward && <LootRow icon={<ShardIcon className="h-7 w-7" />} name="룬 조각" value={`+${reward.shards}`} color="#c9b2e6" />}
+          </div>
+
+          {reward && (
+            <>
+              <SubHead>기록</SubHead>
+              <div className="flex items-center justify-between text-[13px]">
+                <span style={{ color: UI.dim }}>점수</span>
+                <span className="font-bold tabular-nums" style={{ color: UI.text }}>{reward.score.toLocaleString()}</span>
+              </div>
+              <div className="mt-1 flex items-center justify-between text-[13px]">
+                <span style={{ color: UI.dim }}>{result.survival ? "생존 랭킹" : "점수 랭킹"}</span>
+                <span className="font-bold tabular-nums" style={{ color: reward.rank && reward.rank <= 3 ? UI.gold : UI.text }}>{reward.rank ? `${reward.rank}위` : "-"}</span>
+              </div>
+            </>
+          )}
+
+          <div className="mt-5 grid grid-cols-2 gap-2">
+            <Btn onClick={onRestart} className="py-3 text-base">다시 도전</Btn>
+            <Btn variant="secondary" onClick={onExit} className="py-3 text-base">메뉴로</Btn>
+          </div>
+        </Panel>
+      </div>
+    </div>
   );
 }
 
-const EMBERS = [
-  [6, 5, 7.5, 0, 30], [14, 3, 9, 2.2, -18], [23, 6, 6.5, 4.1, 24], [31, 4, 8.5, 1.1, -30], [40, 3, 10, 5.3, 14], [48, 5, 7, 3.2, -12],
-  [57, 4, 9.5, 0.6, 26], [65, 6, 6.8, 4.7, -22], [73, 3, 8.2, 2.8, 18], [81, 5, 7.6, 6.1, -26], [89, 4, 9.2, 1.7, 12], [95, 3, 8, 3.9, -16],
-] as const; // [left%, size px, 주기 s, 지연 s, 가로 흐름 px]
-
-// 게임 오버 — 불씨 배경 + 날개 달린 해골 문장(회전 광선) + 금장 패널(타이틀/전적/획득 골드/버튼).
-function GameOverPanel({ result, gold, reward, onRestart, onExit }: { result: GameResult3D; gold: number; reward: RunReward | null; onRestart: () => void; onExit: () => void }) {
+function LootRow({ icon, name, value, color }: { icon: React.ReactNode; name: string; value: string; color: string }) {
   return (
-    <div className="absolute inset-0 z-20 flex items-center justify-center overflow-hidden p-4 backdrop-blur-md"
-      style={{ background: "radial-gradient(70% 60% at 50% 38%, rgba(110,12,20,0.62), rgba(8,2,4,0.93) 78%)" }}>
-      {EMBERS.map(([l, sz, dur, delay, dx]) => (
-        <span key={l} aria-hidden className="ember" style={{ left: `${l}%`, width: sz, height: sz, animationDuration: `${dur}s`, animationDelay: `${delay}s`, ["--dx" as string]: `${dx}px` }} />
-      ))}
-      <div className="animate-float relative w-full max-w-[540px] pt-[52px]">
-        {/* 문장: 회전 광선 + 날개 + 해골 */}
-        <div className="pointer-events-none absolute left-1/2 top-0 z-10 flex h-[104px] w-[104px] -translate-x-1/2 items-center justify-center">
-          <span aria-hidden className="spinSlow absolute -inset-16 rounded-full opacity-70"
-            style={{ background: "repeating-conic-gradient(from 0deg, rgba(255,90,70,0.5) 0deg 7deg, transparent 7deg 22deg)", WebkitMaskImage: "radial-gradient(circle, #000 18%, transparent 68%)", maskImage: "radial-gradient(circle, #000 18%, transparent 68%)" }} />
-          <WingIcon className="absolute right-[82%] top-[18%] w-[128px]" />
-          <WingIcon flip className="absolute left-[82%] top-[18%] w-[128px]" />
-          <div className="animate-pop relative h-full w-full rounded-full p-[4px]"
-            style={{ backgroundImage: "linear-gradient(150deg,#fff0bd,#d4a742 30%,#6e4f14 58%,#f4d58a)", boxShadow: "0 0 34px rgba(235,50,60,0.75), 0 10px 22px rgba(0,0,0,0.7), 0 0 0 1px rgba(0,0,0,0.8)" }}>
-            <div className="flex h-full w-full items-center justify-center rounded-full" style={{ background: "radial-gradient(circle at 38% 28%,#7d171f,#1c0508 72%)", boxShadow: "inset 0 4px 10px rgba(0,0,0,0.85), inset 0 0 0 2px rgba(0,0,0,0.6), inset 0 0 0 3px rgba(244,213,138,0.35)" }}>
-              <SkullIcon className="h-[62%] w-[62%]" />
-            </div>
-          </div>
-        </div>
-
-        <OrnatePanel className="px-5 pb-7 pt-[70px] sm:px-8">
-          <span aria-hidden className="pointer-events-none absolute -top-10 h-64 w-[130%] blur-2xl" style={{ background: "radial-gradient(50% 50% at 50% 50%, rgba(225,38,52,0.42), transparent 70%)" }} />
-          <div className="relative flex items-center gap-3 text-[10px] font-black tracking-[0.5em] text-rose-200/70">
-            <span className="h-px w-10" style={{ background: "linear-gradient(90deg,transparent,rgba(254,205,211,0.7))" }} />DEFEATED<span className="h-px w-10" style={{ background: "linear-gradient(90deg,rgba(254,205,211,0.7),transparent)" }} />
-          </div>
-          {/* 타이틀: 어두운 외곽선 레이어 + 금속 그라데이션 레이어 */}
-          <h2 className="relative mt-1 text-[58px] font-black leading-[1.1] tracking-[0.08em]">
-            <span aria-hidden className="absolute inset-0" style={{ color: "#1d0206", WebkitTextStroke: "9px #1d0206", filter: "drop-shadow(0 0 18px rgba(240,50,60,0.75))" }}>게임 오버</span>
-            <span aria-hidden className="absolute inset-0" style={{ color: "#f4d58a", WebkitTextStroke: "4px #c9963a" }}>게임 오버</span>
-            <span className="relative bg-clip-text text-transparent" style={{ backgroundImage: "linear-gradient(180deg,#fff1ec 8%,#ff8a80 36%,#e0202f 62%,#7a0b1a 100%)" }}>게임 오버</span>
-          </h2>
-          <div className="relative mt-1 text-[13px] font-bold tracking-[0.2em] text-slate-300/75">
-            {result.survival ? <>생존 기록 <b className="text-amber-200">{fmtTime(result.time)}</b>{reward?.newBestSurvival && <span className="ml-2 rounded bg-amber-400/90 px-1.5 py-0.5 text-[11px] tracking-normal text-stone-900">신기록!</span>}</> : "영웅이 쓰러졌습니다"}
-          </div>
-          <OrnateDivider className="relative my-5" />
-          <div className="relative grid w-full grid-cols-4 gap-2 text-center">
-            <Stat icon="chapter" label={result.survival ? "웨이브" : "챕터"} value={String(result.chapter)} delay={0.1} />
-            <Stat icon="level" label="레벨" value={String(result.level)} delay={0.18} />
-            <Stat icon="kills" label="처치" value={result.kills.toLocaleString()} delay={0.26} />
-            <Stat icon="time" label="생존" value={fmtTime(result.time)} delay={0.34} />
-          </div>
-          {/* 획득 골드 명판 */}
-          <div className="animate-float relative mt-5 w-full rounded-2xl p-[1.5px]" style={{ animationDelay: "0.45s", backgroundImage: "linear-gradient(160deg,#fff0bd,#b98c33 40%,#6e4f14 60%,#f4d58a)", boxShadow: "0 0 26px rgba(240,180,60,0.32), 0 6px 14px rgba(0,0,0,0.5)" }}>
-            <div className="relative flex items-center justify-center gap-4 overflow-hidden rounded-[14.5px] px-5 py-3.5" style={{ background: "linear-gradient(180deg,#3a2b11,#1a1307 55%,#0f0b05)", boxShadow: "inset 0 1px 0 rgba(255,236,176,0.3), inset 0 -4px 10px rgba(0,0,0,0.6)" }}>
-              <span aria-hidden className="pointer-events-none absolute inset-0" style={{ background: "radial-gradient(40% 120% at 34% 50%, rgba(255,200,90,0.28), transparent 70%)" }} />
-              <span className="shine pointer-events-none absolute inset-0" />
-              <CoinIcon className="relative h-12 w-12 shrink-0" />
-              <div className="relative text-left">
-                <div className="text-[11px] font-black tracking-[0.24em] text-amber-200/75">획득 골드</div>
-                <div className="text-[34px] font-black leading-none tabular-nums text-amber-300" style={{ textShadow: "0 0 16px rgba(255,200,90,0.7), 0 2px 2px rgba(0,0,0,0.9)" }}>+{gold.toLocaleString()}</div>
-              </div>
-            </div>
-          </div>
-          {reward && (
-            <div className="animate-float relative mt-3 grid w-full grid-cols-3 gap-2 text-center" style={{ animationDelay: "0.5s" }}>
-              {[
-                { k: "룬 조각", v: `+${reward.shards}`, c: "#e6c2ff", g: "rgba(190,120,255,0.55)" },
-                { k: "점수", v: reward.score.toLocaleString(), c: "#ffe7a8", g: "rgba(255,200,90,0.45)" },
-                { k: result.survival ? "생존 랭킹" : "점수 랭킹", v: reward.rank ? `#${reward.rank}` : "-", c: "#a8e4ff", g: "rgba(90,200,255,0.5)" },
-              ].map((x) => (
-                <div key={x.k} className="rounded-xl border border-amber-200/25 px-2 py-2" style={{ background: "linear-gradient(180deg,rgba(40,30,60,0.85),rgba(12,10,20,0.9))", boxShadow: `inset 0 1px 0 rgba(255,255,255,0.08), 0 0 14px ${x.g}` }}>
-                  <div className="text-[10px] font-black tracking-[0.2em] text-slate-300/70">{x.k}</div>
-                  <div className="mt-0.5 text-lg font-black tabular-nums" style={{ color: x.c, textShadow: `0 0 10px ${x.g}` }}>{x.v}</div>
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="animate-float relative mt-6 flex w-full justify-center gap-3" style={{ animationDelay: "0.55s" }}>
-            <button onClick={onRestart} className="relative flex flex-1 items-center justify-center gap-2 overflow-hidden rounded-xl px-6 py-3.5 text-lg font-black tracking-wide transition-all hover:-translate-y-[1px] hover:brightness-110 active:translate-y-[1px] active:scale-[0.98]"
-              style={{ color: "#3a2204", background: "linear-gradient(180deg,#fff0b8 0%,#f7c545 38%,#e09a1c 72%,#a8650c 100%)", border: "1px solid #6e480c", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.75), inset 0 -3px 0 rgba(120,66,6,0.55), 0 6px 16px rgba(0,0,0,0.55), 0 0 20px rgba(247,197,69,0.4)", textShadow: "0 1px 0 rgba(255,244,200,0.7)" }}>
-              <span className="shine pointer-events-none absolute inset-0" />
-              <svg viewBox="0 0 24 24" className="relative h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 12a8 8 0 1 0 2.600-5.900M4 4v4.500h4.500" /></svg>
-              <span className="relative">다시 도전</span>
-            </button>
-            <button onClick={onExit} className="flex flex-1 items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-lg font-black tracking-wide text-amber-100 transition-all hover:-translate-y-[1px] hover:brightness-125 active:translate-y-[1px] active:scale-[0.98]"
-              style={{ background: "linear-gradient(180deg,#2a3857,#0e1626)", border: "1px solid rgba(255,214,130,0.55)", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.16), inset 0 -3px 0 rgba(0,0,0,0.45), 0 6px 16px rgba(0,0,0,0.55)", textShadow: "0 1px 2px rgba(0,0,0,0.9)" }}>
-              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 11l8-7 8 7M6.500 9.500V20h11V9.500" /></svg>
-              메뉴로
-            </button>
-          </div>
-        </OrnatePanel>
-      </div>
+    <div className="flex items-center gap-3 rounded-[2px] px-1 py-1" style={{ background: "linear-gradient(90deg,rgba(214,183,122,0.08),transparent 70%)" }}>
+      <Slot size={44}>{icon}</Slot>
+      <span className="text-[14px] font-bold" style={{ color: UI.text }}>{name}</span>
+      <span className="ml-auto pr-2 text-xl font-bold tabular-nums" style={{ color, textShadow: "0 1px 2px #000" }}>{value}</span>
     </div>
   );
 }
@@ -1218,20 +1199,45 @@ function Joystick({ onMove }: { onMove: (x: number, z: number) => void }) {
   );
 }
 
-const STAT_ICONS: Record<string, React.ReactNode> = {
-  chapter: <path d="M6 21V4m0 1h11.500l-2.500 3.500 2.500 3.500H6" />,
-  level: <path d="M12 3.500l2.600 5.400 5.900.800-4.300 4.100 1 5.900-5.200-2.800-5.200 2.800 1-5.900-4.300-4.100 5.900-.800z" />,
-  kills: <path d="M4 4l11 11M20 4L9 15M12.500 17.500l5-5M6.500 12.500l5 5M16 16l4 4M8 16l-4 4" />,
-  time: <><circle cx="12" cy="12" r="8.500" /><path d="M12 7.500V12l3 2" /></>,
-};
-function Stat({ label, value, icon, delay = 0 }: { label: string; value: string; icon: keyof typeof STAT_ICONS; delay?: number }) {
-  return (
-    <div className="animate-float relative overflow-hidden rounded-xl px-1 pb-2.5 pt-2"
-      style={{ animationDelay: `${delay}s`, background: "linear-gradient(180deg,rgba(44,58,94,0.8),rgba(10,16,30,0.92))", border: "1px solid rgba(243,201,110,0.3)", boxShadow: "inset 0 1px 0 rgba(255,236,182,0.18), inset 0 -8px 14px rgba(0,0,0,0.4), 0 4px 10px rgba(0,0,0,0.45)" }}>
-      <span aria-hidden className="pointer-events-none absolute inset-x-3 top-0 h-[2px]" style={{ background: "linear-gradient(90deg,transparent,#f4d58a,transparent)" }} />
-      <svg viewBox="0 0 24 24" className="mx-auto h-[18px] w-[18px]" fill="none" stroke="#f4cf7a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ filter: "drop-shadow(0 0 4px rgba(244,207,122,0.6))" }}>{STAT_ICONS[icon]}</svg>
-      <div className="mt-1.5 text-[26px] font-black leading-none tabular-nums text-white [text-shadow:_0_2px_2px_rgba(0,0,0,0.9)]">{value}</div>
-      <div className="mt-1.5 text-[11px] font-bold tracking-widest text-amber-200/70">{label}</div>
-    </div>
-  );
+// ===== 미니맵 아이콘(캔버스) — 상자·생명력·자석·포탈 =====
+// 작은 크기(약 12px)에서도 형태가 읽히도록 굵은 외곽선 + 단순 실루엣.
+function drawMiniChest(ctx: CanvasRenderingContext2D, x: number, y: number, gold: boolean) {
+  ctx.save(); ctx.translate(x, y);
+  ctx.lineWidth = 1.4; ctx.strokeStyle = "#1a0f04";
+  ctx.fillStyle = gold ? "#e0a92c" : "#9aa4b0";               // 몸통
+  ctx.beginPath(); ctx.rect(-6, -1, 12, 6.5); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = gold ? "#f6d06a" : "#c9d1da";               // 둥근 뚜껑
+  ctx.beginPath(); ctx.moveTo(-6, -1); ctx.lineTo(-6, -3); ctx.quadraticCurveTo(0, -8, 6, -3); ctx.lineTo(6, -1); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#3a2408"; ctx.fillRect(-1.2, -1.6, 2.4, 3);  // 자물쇠
+  ctx.restore();
+}
+function drawMiniHeart(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  ctx.save(); ctx.translate(x, y + 0.5);
+  ctx.beginPath();
+  ctx.moveTo(0, 5.5); ctx.bezierCurveTo(-7, 0.5, -6.5, -6, -2.6, -5.2); ctx.bezierCurveTo(-1.2, -4.9, -0.4, -4, 0, -3);
+  ctx.bezierCurveTo(0.4, -4, 1.2, -4.9, 2.6, -5.2); ctx.bezierCurveTo(6.5, -6, 7, 0.5, 0, 5.5); ctx.closePath();
+  ctx.fillStyle = "#ff3b5c"; ctx.fill(); ctx.lineWidth = 1.4; ctx.strokeStyle = "#3a0610"; ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,0.6)"; ctx.beginPath(); ctx.arc(-2.6, -2.4, 1.2, 0, Math.PI * 2); ctx.fill(); // 광택
+  ctx.restore();
+}
+function drawMiniMagnet(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  ctx.save(); ctx.translate(x, y);
+  // 말굽(U) — 굵은 외곽선 위에 빨강, 끝은 은색
+  ctx.lineCap = "butt";
+  ctx.beginPath(); ctx.moveTo(-4, -5.5); ctx.lineTo(-4, 0.5); ctx.arc(0, 0.5, 4, Math.PI, 0, true); ctx.lineTo(4, -5.5);
+  ctx.lineWidth = 5.2; ctx.strokeStyle = "#1a0606"; ctx.stroke();
+  ctx.lineWidth = 3; ctx.strokeStyle = "#e8323a"; ctx.stroke();
+  ctx.fillStyle = "#e6ecf2"; ctx.strokeStyle = "#1a0606"; ctx.lineWidth = 1;
+  for (const sx of [-4, 4]) { ctx.beginPath(); ctx.rect(sx - 1.6, -6.6, 3.2, 2.6); ctx.fill(); ctx.stroke(); }
+  ctx.restore();
+}
+function drawMiniPortal(ctx: CanvasRenderingContext2D, x: number, y: number, t: number) {
+  ctx.save(); ctx.translate(x, y);
+  const pulse = 1 + Math.sin(t * 4) * 0.12;
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 9 * pulse);
+  g.addColorStop(0, "rgba(240,225,255,0.95)"); g.addColorStop(0.45, "rgba(170,110,255,0.75)"); g.addColorStop(1, "rgba(120,60,255,0)");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 9 * pulse, 0, Math.PI * 2); ctx.fill();
+  ctx.rotate(t * 2.2); ctx.strokeStyle = "#f0e2ff"; ctx.lineWidth = 1.3; // 소용돌이 두 갈래
+  for (let k = 0; k < 2; k++) { ctx.beginPath(); for (let i = 0; i <= 14; i++) { const a = k * Math.PI + i * 0.32, r = 1 + i * 0.36; const px = Math.cos(a) * r, py = Math.sin(a) * r; if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); } ctx.stroke(); }
+  ctx.restore();
 }

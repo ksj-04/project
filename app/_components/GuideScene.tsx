@@ -1,15 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { UI, TITLE_FONT, SceneBackdrop, SceneTitle, Panel, Btn, BackBtn, UiStyles } from "./mmoUi";
 
 // ---------------------------------------------------------------------------
-// 가이드 — 게임 하는 방법. 낡은 전술 교본(장 I~VI) 콘셉트:
-// 세리프 제목 · 금박 헤어라인 · 직접 그린 SVG 문양 · 키캡. 이모지/장식용 그라데이션 블롭 없음.
+// 가이드 — 게임 하는 방법. 다른 메타 화면(룬·랭킹·생존)과 같은 "배경 일러스트 + 흑철 창" 톤.
+// 왼쪽 목차 창 · 오른쪽 본문 창(장 I~VI). 이모지/네온 없음, 청동 선화 문양과 무쇠 키캡.
 // ---------------------------------------------------------------------------
 
-const GOLD = "#e9c97a";
-const INK = "#d8dee9";
-const DIM = "#8b96a8";
+const GOLD = UI.gold;
+const INK = UI.text;
+const DIM = UI.dim;
 
 type ChapterId = "controls" | "combat" | "stage" | "survival" | "traits" | "growth";
 const CHAPTERS: { id: ChapterId; no: string; title: string; sub: string }[] = [
@@ -37,67 +38,37 @@ export default function GuideScene({ onBack }: { onBack: () => void }) {
   }, [idx, onBack]);
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto text-left" style={{ background: "radial-gradient(120% 90% at 50% 0%, #142038 0%, #0a1020 45%, #04060c 100%)", color: INK }}>
-      {/* 바탕 — 가는 도면 격자 + 가장자리 어둡게 */}
-      <div aria-hidden className="pointer-events-none fixed inset-0 opacity-[0.07]"
-        style={{ backgroundImage: "linear-gradient(rgba(233,201,122,1) 1px, transparent 1px), linear-gradient(90deg, rgba(233,201,122,1) 1px, transparent 1px)", backgroundSize: "56px 56px" }} />
-      <div aria-hidden className="pointer-events-none fixed inset-0" style={{ background: "radial-gradient(100% 80% at 50% 40%, transparent 55%, rgba(0,0,0,0.65) 100%)" }} />
+    <div className="fixed inset-0 z-50 overflow-y-auto text-left" style={{ color: INK }}>
+      <UiStyles />
+      <SceneBackdrop img="/ui/gacha-bg.jpg" pos="50% 70%" />
 
-      <div className="relative mx-auto flex min-h-full w-full max-w-6xl flex-col px-4 pb-10 pt-6 sm:px-8">
-        {/* 상단: 닫기 */}
-        <div className="flex items-center justify-between">
-          <span className="text-[10px] font-bold tracking-[0.5em]" style={{ color: DIM }}>FIELD MANUAL</span>
-          <button onClick={onBack} className="group flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-bold transition hover:bg-white/5"
-            style={{ borderColor: "rgba(233,201,122,0.35)", color: GOLD }}>
-            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 3l10 10M13 3L3 13" /></svg>
-            닫기 <kbd className="ml-1 rounded border px-1 text-[9px] font-bold" style={{ borderColor: "rgba(233,201,122,0.3)", color: DIM }}>ESC</kbd>
-          </button>
-        </div>
+      <div className="relative z-10 mx-auto flex min-h-full w-full max-w-6xl flex-col gap-4 px-4 pb-6 pt-6 sm:px-8">
+        <SceneTitle title="가이드" desc="처음 전장에 선 영웅을 위한 여섯 장의 교본 · ← → 키로 장을 넘기고 ESC로 닫습니다." />
 
-        {/* 제목 */}
-        <header className="mt-1 flex flex-col items-center text-center">
-          <Crest />
-          <h1 className="mt-3 font-[family-name:var(--font-title)] text-5xl font-extrabold tracking-[0.3em] sm:text-6xl"
-            style={{ backgroundImage: "linear-gradient(180deg,#fff6dc 0%,#e9c97a 48%,#9b7024 100%)", WebkitBackgroundClip: "text", color: "transparent", filter: "drop-shadow(0 2px 0 #1a1206) drop-shadow(0 8px 18px rgba(0,0,0,0.6))" }}>
-            가이드
-          </h1>
-          <p className="mt-2 text-sm" style={{ color: DIM }}>처음 전장에 선 영웅을 위한 여섯 장의 교본</p>
-          <Rule className="mt-4 w-full max-w-md" />
-        </header>
-
-        <div className="mt-6 grid flex-1 gap-6 lg:grid-cols-[230px_1fr]">
+        <div className="grid flex-1 items-start gap-3 lg:grid-cols-[240px_1fr]">
           {/* 목차 */}
-          <nav aria-label="가이드 목차" className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:gap-1 lg:overflow-visible">
-            <div className="hidden px-3 pb-2 text-[10px] font-bold tracking-[0.4em] lg:block" style={{ color: DIM }}>목차</div>
-            {CHAPTERS.map((c) => {
-              const on = c.id === cur;
-              return (
-                <button key={c.id} onClick={() => setCur(c.id)} aria-current={on ? "page" : undefined}
-                  className="group relative flex shrink-0 items-center gap-3 rounded-md px-3 py-2.5 text-left transition"
-                  style={{ background: on ? "linear-gradient(90deg, rgba(233,201,122,0.16), rgba(233,201,122,0.02))" : "transparent" }}>
-                  <span aria-hidden className="absolute inset-y-1.5 left-0 w-[2px] rounded-full transition" style={{ background: on ? GOLD : "transparent" }} />
-                  <span className="w-7 shrink-0 text-center font-[family-name:var(--font-title)] text-lg font-extrabold" style={{ color: on ? GOLD : "#5d6878" }}>{c.no}</span>
-                  <span className="flex flex-col">
-                    <span className="whitespace-nowrap text-sm font-bold" style={{ color: on ? "#fff" : INK }}>{c.title}</span>
-                    <span className="hidden whitespace-nowrap text-[11px] lg:block" style={{ color: DIM }}>{c.sub}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </nav>
+          <Panel title="목차" bodyClass="!p-2">
+            <nav aria-label="가이드 목차" className="flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
+              {CHAPTERS.map((c) => {
+                const on = c.id === cur;
+                return (
+                  <button key={c.id} onClick={() => setCur(c.id)} aria-current={on ? "page" : undefined}
+                    className="relative flex shrink-0 items-center gap-3 rounded-[2px] px-3 py-2 text-left transition hover:bg-white/[0.04]"
+                    style={on ? { background: "linear-gradient(90deg,rgba(214,183,122,0.16),rgba(214,183,122,0.03))", boxShadow: "inset 0 0 0 1px rgba(214,183,122,0.25)" } : undefined}>
+                    {on && <span aria-hidden className="absolute inset-y-1 left-0 w-[2px]" style={{ background: GOLD }} />}
+                    <span className="w-6 shrink-0 text-center text-base" style={{ color: on ? GOLD : UI.faint, fontFamily: TITLE_FONT, fontWeight: 800 }}>{c.no}</span>
+                    <span className="flex flex-col">
+                      <span className="whitespace-nowrap text-[13px] font-bold" style={{ color: on ? "#f1ddb0" : INK }}>{c.title}</span>
+                      <span className="hidden whitespace-nowrap text-[11px] lg:block" style={{ color: DIM }}>{c.sub}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+          </Panel>
 
           {/* 본문 */}
-          <article key={cur} className="relative rounded-xl border p-5 sm:p-8" style={{ borderColor: "rgba(233,201,122,0.22)", background: "linear-gradient(180deg, rgba(20,30,52,0.72), rgba(8,12,22,0.85))", boxShadow: "inset 0 1px 0 rgba(255,236,182,0.08), 0 24px 60px rgba(0,0,0,0.45)", animation: "guideIn .25s ease-out both" }}>
-            <style>{`@keyframes guideIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}`}</style>
-            <Corners />
-            <div className="flex items-baseline gap-4">
-              <span className="font-[family-name:var(--font-title)] text-4xl font-extrabold" style={{ color: "rgba(233,201,122,0.35)" }}>{ch.no}</span>
-              <div>
-                <h2 className="font-[family-name:var(--font-title)] text-2xl font-extrabold sm:text-3xl" style={{ color: "#fff" }}>{ch.title}</h2>
-                <p className="mt-0.5 text-xs" style={{ color: DIM }}>{ch.sub}</p>
-              </div>
-            </div>
-            <Rule className="my-6" />
+          <Panel key={cur} className="uiIn" title={<>{ch.no}. {ch.title}</>} right={<span className="text-[12px]" style={{ color: DIM }}>{ch.sub}</span>} bodyClass="!p-5 sm:!p-7">
             {cur === "controls" && <Controls />}
             {cur === "combat" && <Combat />}
             {cur === "stage" && <Stage />}
@@ -106,13 +77,15 @@ export default function GuideScene({ onBack }: { onBack: () => void }) {
             {cur === "growth" && <Growth />}
 
             {/* 장 넘기기 */}
-            <div className="mt-10 flex items-center justify-between border-t pt-5" style={{ borderColor: "rgba(233,201,122,0.15)" }}>
+            <div className="mt-8 flex items-center justify-between border-t pt-4" style={{ borderColor: UI.line }}>
               <PageBtn disabled={idx === 0} onClick={() => setCur(CHAPTERS[idx - 1].id)} dir="prev" label={idx > 0 ? CHAPTERS[idx - 1].title : ""} />
-              <span className="text-[11px] tabular-nums" style={{ color: DIM }}>{idx + 1} / {CHAPTERS.length}</span>
+              <span className="text-[12px] tabular-nums" style={{ color: DIM }}>{idx + 1} / {CHAPTERS.length}</span>
               <PageBtn disabled={idx === CHAPTERS.length - 1} onClick={() => setCur(CHAPTERS[idx + 1].id)} dir="next" label={idx < CHAPTERS.length - 1 ? CHAPTERS[idx + 1].title : ""} />
             </div>
-          </article>
+          </Panel>
         </div>
+
+        <div className="flex justify-center"><BackBtn onClick={onBack} /></div>
       </div>
     </div>
   );
@@ -242,10 +215,10 @@ function Survival() {
         ]} />
       </Block>
       <Block title="10의 배수 웨이브">
-        <div className="flex items-center gap-4 rounded-lg border p-4" style={{ borderColor: "rgba(255,90,70,0.3)", background: "rgba(80,10,14,0.25)" }}>
-          <Glyph kind="skull" size={44} />
+        <div className="flex items-center gap-4 rounded-[3px] border p-4" style={{ borderColor: "rgba(200,110,90,0.35)", background: "rgba(40,14,10,0.45)" }}>
+          <Glyph kind="skull" size={44} tone="#d09080" />
           <p className="text-sm leading-relaxed" style={{ color: INK }}>
-            10 · 20 · 30 웨이브에는 다른 보스 없이 <b style={{ color: "#ff9a8a" }}>최종보스</b>만 강림한다. 1페이지 「심연의 군주」를 쓰러뜨리면 2페이지 「공허의 포식자」로 각성하니, 그 순간을 대비해 회복 수단을 남겨 둔다.
+            10 · 20 · 30 웨이브에는 다른 보스 없이 <b style={{ color: "#e0a090" }}>최종보스</b>만 강림한다. 1페이지 「심연의 군주」를 쓰러뜨리면 2페이지 「공허의 포식자」로 각성하니, 그 순간을 대비해 회복 수단을 남겨 둔다.
           </p>
         </div>
       </Block>
@@ -329,13 +302,14 @@ function Growth() {
 }
 
 // ===== 공용 조각 =====
+const CELL = { border: "1px solid #3a3022", background: "rgba(8,7,6,0.55)" } as const;
 
 function Block({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section>
-      <h3 className="mb-3 flex items-center gap-3 text-[11px] font-bold tracking-[0.35em]" style={{ color: GOLD }}>
+      <h3 className="mb-3 flex items-center gap-2 text-[13px] tracking-[0.06em]" style={{ color: "#dcc59a", fontFamily: TITLE_FONT, fontWeight: 800 }}>
         <span className="h-[5px] w-[5px] rotate-45" style={{ background: GOLD }} />{title}
-        <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, rgba(233,201,122,0.35), transparent)" }} />
+        <span className="h-px flex-1" style={{ background: UI.line }} />
       </h3>
       <div className="flex flex-col gap-3">{children}</div>
     </section>
@@ -344,10 +318,10 @@ function Block({ title, children }: { title: string; children: React.ReactNode }
 
 function Lines({ items }: { items: [string, string][] }) {
   return (
-    <dl className="flex flex-col gap-2">
+    <dl className="flex flex-col gap-1.5">
       {items.map(([k, v], i) => (
-        <div key={i} className="flex gap-3 text-sm leading-relaxed">
-          <dt className="w-20 shrink-0 font-bold" style={{ color: k ? "#fff" : "transparent" }}>{k || "·"}</dt>
+        <div key={i} className="flex gap-3 text-[13.5px] leading-relaxed">
+          <dt className="w-20 shrink-0 font-bold" style={{ color: k ? "#f1ddb0" : "transparent" }}>{k || "·"}</dt>
           <dd style={{ color: INK }}>{v}</dd>
         </div>
       ))}
@@ -357,14 +331,14 @@ function Lines({ items }: { items: [string, string][] }) {
 
 function Note({ children }: { children: React.ReactNode }) {
   return (
-    <p className="border-l-2 py-1 pl-3 text-[13px] leading-relaxed" style={{ borderColor: "rgba(233,201,122,0.5)", color: DIM }}>{children}</p>
+    <p className="border-l-2 py-1 pl-3 text-[13px] leading-relaxed" style={{ borderColor: UI.bronze, color: DIM }}>{children}</p>
   );
 }
 
 function Key({ children, wide = false }: { children: React.ReactNode; wide?: boolean }) {
   return (
-    <kbd className={`inline-flex h-10 items-center justify-center rounded-md text-sm font-bold ${wide ? "min-w-[72px] px-3" : "w-10"}`}
-      style={{ color: "#f4f6fa", background: "linear-gradient(180deg,#2a3448,#161d2b)", border: "1px solid #3d4a63", boxShadow: "0 3px 0 #0a0e16, inset 0 1px 0 rgba(255,255,255,0.12)" }}>
+    <kbd className={`inline-flex h-10 items-center justify-center rounded-[3px] text-sm font-bold ${wide ? "min-w-[72px] px-3" : "w-10"}`}
+      style={{ color: "#ece3cf", background: "linear-gradient(180deg,#46423b,#26231f)", border: "1px solid #6a6254", boxShadow: "0 3px 0 #0c0b09, inset 0 1px 0 rgba(255,240,210,0.14)" }}>
       {children}
     </kbd>
   );
@@ -373,9 +347,9 @@ function Key({ children, wide = false }: { children: React.ReactNode; wide?: boo
 function MouseGlyph() {
   return (
     <svg viewBox="0 0 48 72" className="h-20 w-14 shrink-0" fill="none">
-      <rect x="4" y="4" width="40" height="64" rx="20" stroke="#56647c" strokeWidth="2.5" fill="#161d2b" />
-      <path d="M24 4v24M4 28h40" stroke="#56647c" strokeWidth="2" />
-      <path d="M24 4a20 20 0 0 0-20 20v4h20z" fill="rgba(233,201,122,0.35)" />
+      <rect x="4" y="4" width="40" height="64" rx="20" stroke="#6a6254" strokeWidth="2.5" fill="#1c1a17" />
+      <path d="M24 4v24M4 28h40" stroke="#6a6254" strokeWidth="2" />
+      <path d="M24 4a20 20 0 0 0-20 20v4h20z" fill="rgba(214,183,122,0.3)" />
       <rect x="21" y="12" width="6" height="11" rx="3" fill={GOLD} />
     </svg>
   );
@@ -385,10 +359,10 @@ function Flow({ steps }: { steps: { glyph: React.ReactNode; title: string; text:
   return (
     <ol className="grid gap-4 md:grid-cols-3">
       {steps.map((s, i) => (
-        <li key={i} className="relative rounded-lg border p-4" style={{ borderColor: "rgba(233,201,122,0.18)", background: "rgba(255,255,255,0.02)" }}>
+        <li key={i} className="relative rounded-[3px] p-4" style={CELL}>
           <div className="flex items-center gap-3">
             {s.glyph}
-            <span className="font-[family-name:var(--font-title)] text-base font-extrabold text-white">{s.title}</span>
+            <span className="text-[15px] text-[#f1ddb0]" style={{ fontFamily: TITLE_FONT, fontWeight: 800 }}>{s.title}</span>
           </div>
           <p className="mt-2 text-[13px] leading-relaxed" style={{ color: INK }}>{s.text}</p>
           {i < steps.length - 1 && (
@@ -402,10 +376,10 @@ function Flow({ steps }: { steps: { glyph: React.ReactNode; title: string; text:
 
 function Item({ glyph, name, text }: { glyph: React.ReactNode; name: string; text: string }) {
   return (
-    <div className="flex items-center gap-3 rounded-lg border px-3 py-2.5" style={{ borderColor: "rgba(255,255,255,0.07)", background: "rgba(255,255,255,0.02)" }}>
+    <div className="flex items-center gap-3 rounded-[3px] px-3 py-2.5" style={CELL}>
       {glyph}
       <div>
-        <div className="text-sm font-bold text-white">{name}</div>
+        <div className="text-[13.5px] font-bold text-[#f1ddb0]">{name}</div>
         <div className="text-[12px]" style={{ color: DIM }}>{text}</div>
       </div>
     </div>
@@ -415,15 +389,15 @@ function Item({ glyph, name, text }: { glyph: React.ReactNode; name: string; tex
 function Timeline({ marks }: { marks: { at: string; title: string; text: string }[] }) {
   return (
     <ol className="relative grid gap-4 sm:grid-cols-5 sm:gap-2">
-      <span aria-hidden className="absolute left-[11px] top-2 bottom-2 w-px sm:left-2 sm:right-2 sm:top-[11px] sm:bottom-auto sm:h-px sm:w-auto" style={{ background: "linear-gradient(90deg, rgba(233,201,122,0.6), rgba(233,201,122,0.15))" }} />
+      <span aria-hidden className="absolute bottom-2 left-[11px] top-2 w-px sm:bottom-auto sm:left-2 sm:right-2 sm:top-[11px] sm:h-px sm:w-auto" style={{ background: "linear-gradient(90deg, rgba(214,183,122,0.55), rgba(214,183,122,0.12))" }} />
       {marks.map((m, i) => (
         <li key={i} className="relative flex gap-3 sm:flex-col sm:gap-2">
-          <span className="relative z-10 mt-0.5 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border" style={{ borderColor: GOLD, background: "#0d1424" }}>
-            <span className="h-2 w-2 rotate-45" style={{ background: i === marks.length - 1 ? "#b98cff" : i === 3 ? "#ff7a6a" : GOLD }} />
+          <span className="relative z-10 mt-0.5 flex h-[22px] w-[22px] shrink-0 rotate-45 items-center justify-center border" style={{ borderColor: GOLD, background: "#14110d" }}>
+            <span className="h-2 w-2" style={{ background: i === marks.length - 1 ? "#a58cc8" : i === 3 ? "#c87a6a" : GOLD }} />
           </span>
           <div>
             <div className="text-[11px] font-bold tabular-nums" style={{ color: GOLD }}>{m.at}</div>
-            <div className="text-sm font-bold text-white">{m.title}</div>
+            <div className="text-[13.5px] font-bold text-[#f1ddb0]">{m.title}</div>
             <div className="text-[12px] leading-snug" style={{ color: DIM }}>{m.text}</div>
           </div>
         </li>
@@ -434,9 +408,9 @@ function Timeline({ marks }: { marks: { at: string; title: string; text: string 
 
 function Tier({ color, name, text }: { color: string; name: string; text: string }) {
   return (
-    <div className="flex items-center gap-3 rounded-lg border px-3 py-2.5" style={{ borderColor: `${color}40`, background: `linear-gradient(90deg, ${color}14, transparent 70%)` }}>
+    <div className="flex items-center gap-3 rounded-[3px] px-3 py-2.5" style={CELL}>
       <span className="w-10 shrink-0 text-center text-xs font-bold" style={{ color }}>{name}</span>
-      <span className="h-6 w-px" style={{ background: `${color}55` }} />
+      <span className="h-6 w-px" style={{ background: UI.line }} />
       <span className="text-[13px]" style={{ color: INK }}>{text}</span>
     </div>
   );
@@ -448,10 +422,9 @@ function LevelTrack() {
     <div className="flex items-end gap-1.5 sm:gap-2">
       {[1, 2, 3, 4, 5, 6, 7, 8].map((lv) => {
         const evo = lv === 8, mastery = lv > 5 && !evo;
-        const c = evo ? GOLD : mastery ? "#a9d6ff" : "#7cc4ff";
         return (
           <div key={lv} className="flex flex-1 flex-col items-center gap-1.5">
-            <div className="w-full rounded-sm" style={{ height: 10 + lv * 6, background: evo ? `linear-gradient(180deg,#fff2c0,${GOLD} 40%,#8a6420)` : `linear-gradient(180deg,${c},${c}55)`, boxShadow: evo ? "0 0 14px rgba(233,201,122,0.6)" : "none", opacity: evo ? 1 : 0.85 }} />
+            <div className="w-full" style={{ height: 10 + lv * 6, border: "1px solid #3a3022", background: evo ? "linear-gradient(180deg,#d6b77a,#7a5a2a)" : mastery ? "linear-gradient(180deg,#6f6656,#3a352d)" : "linear-gradient(180deg,#56503f,#2a2620)" }} />
             <span className="text-[10px] font-bold tabular-nums" style={{ color: evo ? GOLD : DIM }}>Lv{lv}</span>
           </div>
         );
@@ -462,10 +435,10 @@ function LevelTrack() {
 
 function Stagebox({ step, title, text, accent = false }: { step: string; title: string; text: string; accent?: boolean }) {
   return (
-    <div className="rounded-lg border p-4" style={{ borderColor: accent ? "rgba(233,201,122,0.55)" : "rgba(255,255,255,0.08)", background: accent ? "linear-gradient(180deg, rgba(233,201,122,0.12), rgba(233,201,122,0.02))" : "rgba(255,255,255,0.02)" }}>
+    <div className="rounded-[3px] p-4" style={accent ? { border: `1px solid ${UI.bronze}`, background: "linear-gradient(180deg,rgba(90,70,36,0.35),rgba(10,9,8,0.6))" } : CELL}>
       <div className="flex items-center gap-2">
-        <span className="font-[family-name:var(--font-title)] text-lg font-extrabold" style={{ color: accent ? GOLD : "#7c8799" }}>{step}</span>
-        <span className="text-sm font-bold text-white">{title}</span>
+        <span className="text-lg" style={{ color: accent ? GOLD : UI.faint, fontFamily: TITLE_FONT, fontWeight: 800 }}>{step}</span>
+        <span className="text-[13.5px] font-bold text-[#f1ddb0]">{title}</span>
       </div>
       <p className="mt-1.5 text-[12.5px] leading-relaxed" style={{ color: INK }}>{text}</p>
     </div>
@@ -473,51 +446,11 @@ function Stagebox({ step, title, text, accent = false }: { step: string; title: 
 }
 
 function PageBtn({ dir, label, disabled, onClick }: { dir: "prev" | "next"; label: string; disabled: boolean; onClick: () => void }) {
-  return (
-    <button onClick={onClick} disabled={disabled} className={`flex items-center gap-2 text-sm font-bold transition disabled:invisible ${dir === "next" ? "flex-row-reverse" : ""}`} style={{ color: GOLD }}>
-      <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8"><path d={dir === "prev" ? "M10 3L5 8l5 5" : "M6 3l5 5-5 5"} /></svg>
-      {label}
-    </button>
-  );
+  if (disabled) return <span className="w-28" />;
+  return <Btn variant="secondary" onClick={onClick} className="px-4 py-1.5 text-[13px]">{dir === "prev" ? `← ${label}` : `${label} →`}</Btn>;
 }
 
-function Rule({ className = "" }: { className?: string }) {
-  return (
-    <div className={`flex items-center ${className}`}>
-      <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, transparent, rgba(233,201,122,0.55))" }} />
-      <span className="mx-3 h-1.5 w-1.5 rotate-45" style={{ background: GOLD }} />
-      <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, rgba(233,201,122,0.55), transparent)" }} />
-    </div>
-  );
-}
-
-function Corners() {
-  const c = "absolute h-4 w-4 border-[rgba(233,201,122,0.6)]";
-  return (
-    <>
-      <span aria-hidden className={`${c} left-2 top-2 border-l border-t`} />
-      <span aria-hidden className={`${c} right-2 top-2 border-r border-t`} />
-      <span aria-hidden className={`${c} bottom-2 left-2 border-b border-l`} />
-      <span aria-hidden className={`${c} bottom-2 right-2 border-b border-r`} />
-    </>
-  );
-}
-
-// 문장(교차한 검 + 방패) — 제목 위 엠블럼
-function Crest() {
-  return (
-    <svg viewBox="0 0 96 64" className="h-11 w-16" fill="none" aria-hidden>
-      <g stroke={GOLD} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M14 56L62 8M58 8h4v4M18 46l6 6M12 52l4 4" />
-        <path d="M82 56L34 8M38 8h-4v4M78 46l-6 6M84 52l-4 4" />
-        <path d="M48 18c8 4 14 4 16 4 0 16-6 26-16 32-10-6-16-16-16-32 2 0 8 0 16-4z" fill="#0d1424" />
-        <path d="M48 26v20M41 34h14" />
-      </g>
-    </svg>
-  );
-}
-
-// 손으로 그린 단색 선화 문양
+// 손으로 그린 단색 선화 문양 — 철틀 칸 안에 청동선
 function Glyph({ kind, size = 36, tone = GOLD }: { kind: "sword" | "gem" | "card" | "coin" | "heart" | "magnet" | "chest" | "skull"; size?: number; tone?: string }) {
   const p: Record<typeof kind, React.ReactNode> = {
     sword: <><path d="M8 28L26 10l2-4-4 2L6 26" /><path d="M10 22l4 4M6 30l3-3" /></>,
@@ -530,7 +463,7 @@ function Glyph({ kind, size = 36, tone = GOLD }: { kind: "sword" | "gem" | "card
     skull: <><path d="M18 5c-7 0-11 5-11 11 0 4 2 7 4 8v4h14v-4c2-1 4-4 4-8 0-6-4-11-11-11z" /><circle cx="13.5" cy="16" r="2.5" /><circle cx="22.5" cy="16" r="2.5" /><path d="M15 28v-3M18 28v-3M21 28v-3" /></>,
   };
   return (
-    <span className="flex shrink-0 items-center justify-center rounded-md border" style={{ width: size, height: size, borderColor: `${tone}55`, background: `${tone}12` }}>
+    <span className="flex shrink-0 items-center justify-center rounded-[3px]" style={{ width: size, height: size, border: "1px solid #5a4a32", background: "radial-gradient(circle at 50% 35%, #2a251e, #0c0a08 75%)", boxShadow: "inset 0 2px 6px rgba(0,0,0,0.7)" }}>
       <svg viewBox="0 0 36 34" style={{ width: size * 0.72, height: size * 0.72 }} fill="none" stroke={tone} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{p[kind]}</svg>
     </span>
   );

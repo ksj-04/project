@@ -97,17 +97,68 @@ export function FrameBadge({ src, size, alt = "", glow, glowAnim = true }:
 
 // 이미지 버튼. 글자 박힌 버튼은 children 없이, 아니면 children으로 라벨 오버레이.
 // size(height) 또는 w(width) 중 하나 지정.
-export function FrameButton({ src, size, w, onClick, disabled, children, title, glow, glowAnim = true, className = "" }:
-  { src: string; size?: string; w?: string; onClick?: () => void; disabled?: boolean; children?: React.ReactNode; title?: string; glow?: string; glowAnim?: boolean; className?: string }) {
+export function FrameButton({ src, size, w, onClick, disabled, children, title, glow, glowAnim = true, className = "", sfx }:
+  { src: string; size?: string; w?: string; onClick?: () => void; disabled?: boolean; children?: React.ReactNode; title?: string; glow?: string; glowAnim?: boolean; className?: string; sfx?: string }) {
   const style: React.CSSProperties = w ? { width: w } : { height: size };
   const imgClass = w ? "relative z-[1] block h-auto w-full select-none" : "relative z-[1] block h-full w-auto select-none";
   return (
-    <button onClick={onClick} disabled={disabled} aria-label={title}
+    <button onClick={onClick} disabled={disabled} aria-label={title} data-sfx={sfx}
       className={`group relative inline-block shrink-0 transition-all duration-150 hover:-translate-y-[2%] hover:brightness-110 active:translate-y-[1%] active:brightness-95 disabled:cursor-not-allowed disabled:opacity-45 disabled:grayscale ${className}`}
       style={style}>
       {glow && <Glow color={glow} anim={glowAnim} />}
       <img src={src} alt="" draggable={false} className={imgClass} style={imgGlow(glow)} />
       {children}
     </button>
+  );
+}
+
+// 상단 바 소형 명판 버튼(가이드·복구 코드·사운드) — 유저 이름 명판(plate-user.webp)과 같은 석판 프레임에
+// 청동 선화 아이콘 + 양피지색 글자를 얹는다. 옆의 재화 칩/이름 명판과 한 세트로 보이도록 크기·광채를 맞춤.
+export function PlateButton({ icon, label, onClick, title, size = "46px", dim = false, sfx }:
+  { icon: React.ReactNode; label: string; onClick: () => void; title?: string; size?: string; dim?: boolean; sfx?: string }) {
+  return (
+    <FrameButton src="/ui/plate-user.webp" size={size} onClick={onClick} title={title ?? label} sfx={sfx} glow={dim ? undefined : "rgba(210,180,120,0.4)"}>
+        <span className="pointer-events-none absolute z-[2] flex items-center justify-center gap-[3px] whitespace-nowrap font-black leading-none"
+          style={{ left: "10%", right: "9%", top: "24%", bottom: "24%", color: dim ? "#9a948a" : "#ece6d4", fontSize: "12.5px", textShadow: "0 0.07em 0.14em rgba(0,0,0,0.95)" }}>
+          {icon}<span>{label}</span>
+        </span>
+    </FrameButton>
+  );
+}
+
+// 명판 버튼용 청동 선화 아이콘
+export function PlateIcon({ kind, off = false }: { kind: "guide" | "key" | "sound"; off?: boolean }) {
+  const c = off ? "#8a8478" : "#d6b77a";
+  return (
+    <svg viewBox="0 0 24 24" className="h-[14px] w-[14px] shrink-0" fill="none" stroke={c} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" aria-hidden style={{ filter: "drop-shadow(0 1px 1px #000)" }}>
+      {kind === "guide" && <><path d="M12 6.5C10 5 6.5 4.5 3.5 5v13c3-.5 6.5 0 8.5 1.5 2-1.5 5.5-2 8.5-1.5V5c-3-.5-6.5 0-8.5 1.5z" /><path d="M12 6.5v13" /></>}
+      {kind === "key" && <><circle cx="8" cy="15" r="4" /><path d="M10.8 12.2 20 3M16 7l3 3M18 5l2 2" /></>}
+      {kind === "sound" && <><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />{off ? <path d="M16 9.5l5 5M21 9.5l-5 5" /> : <><path d="M15.5 9a4 4 0 0 1 0 6" /><path d="M18 6.5a7.5 7.5 0 0 1 0 11" /></>}</>}
+    </svg>
+  );
+}
+
+// ───────── 상단 바 재화·이름 프레임(발광 프레임 아트: 골드·뽑기권·룬 조각·유저 이름) ─────────
+// 이미지는 검은 배경을 빛 번짐까지 투명화해 잘라낸 것(public/ui/hud-*.webp).
+// panel = 이미지 안 숫자 칸(어두운 판) 위치(%) — 원본에서 측정한 값에 좌우 여유를 조금 더 둔 것.
+const HUD_FRAMES = {
+  gold:   { src: "/ui/hud-gold.webp",   panel: { left: 33, right: 14, top: 30, bottom: 30 }, color: "#ffe6a6" },
+  ticket: { src: "/ui/hud-ticket.webp", panel: { left: 37, right: 11, top: 31, bottom: 30 }, color: "#d4efff" },
+  shard:  { src: "/ui/hud-shard.webp",  panel: { left: 35, right: 17, top: 32, bottom: 30 }, color: "#efd6ff" },
+  name:   { src: "/ui/hud-name.webp",   panel: { left: 32, right: 14, top: 33, bottom: 27 }, color: "#ffe2c4" },
+} as const;
+
+/** 우측 상단 재화 묶음 — size = 프레임 높이(CSS 단위), fontSize = 숫자 크기. 프레임 자체가 빛나므로 추가 광채 없음 */
+export function TopResources({ gold, tickets, shards, name, size = "60px", fontSize = "16px", nameFont = "15px" }:
+  { gold: number; tickets: number; shards: number; name?: string | null; size?: string; fontSize?: string; nameFont?: string }) {
+  // 발광 여백이 커서 그대로 붙이면 간격이 벌어져 보임 → 살짝 겹쳐 배치
+  const overlap = { marginLeft: `calc(${size} * -0.12)` };
+  return (
+    <span className="flex items-center" style={{ marginLeft: `calc(${size} * 0.12)` }}>
+      <span style={overlap}><FrameStat src={HUD_FRAMES.gold.src} value={gold} size={size} panel={HUD_FRAMES.gold.panel} fontSize={fontSize} color={HUD_FRAMES.gold.color} maxChars={7} /></span>
+      <span style={overlap}><FrameStat src={HUD_FRAMES.ticket.src} value={tickets} size={size} panel={HUD_FRAMES.ticket.panel} fontSize={fontSize} color={HUD_FRAMES.ticket.color} maxChars={5} /></span>
+      <span style={overlap}><FrameStat src={HUD_FRAMES.shard.src} value={shards} size={size} panel={HUD_FRAMES.shard.panel} fontSize={fontSize} color={HUD_FRAMES.shard.color} maxChars={5} /></span>
+      {name && <span style={overlap}><FramePlate src={HUD_FRAMES.name.src} text={name} size={size} panel={HUD_FRAMES.name.panel} fontSize={nameFont} color={HUD_FRAMES.name.color} /></span>}
+    </span>
   );
 }

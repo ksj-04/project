@@ -5,7 +5,7 @@ import Game3D from "./_components/Game3D";
 import MenuScene from "./_components/MenuScene";
 import GachaScene from "./_components/GachaScene";
 import CharacterSelectScene from "./_components/CharacterSelectScene";
-import { FrameStat, FramePlate, FrameButton, FrameBadge } from "./_components/hudFrames";
+import { FrameButton, PlateButton, PlateIcon, TopResources } from "./_components/hudFrames";
 import CardReveal from "./_components/CardReveal";
 import AuthScreen from "./_components/AuthScreen";
 import SiteFooter from "./_components/SiteFooter";
@@ -155,16 +155,16 @@ export default function Home() {
           <img src="/ui/logo-pandus.webp" alt="팬더스" draggable={false} className="h-14 w-auto select-none sm:h-16" />
         </h1>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <FrameStat src="/ui/chip-gold.webp"   value={save.gold}    size="46px" panel={{ left: 43, right: 4, top: 24, bottom: 24 }} fontSize="15px" color="#ffe8ad" maxChars={6} glow="rgba(255,196,80,0.55)" />
-          <FrameStat src="/ui/chip-ticket.webp" value={save.tickets} size="46px" panel={{ left: 46, right: 6, top: 26, bottom: 26 }} fontSize="15px" color="#d6efff" maxChars={4} glow="rgba(90,190,255,0.55)" />
-          {save.selectorTickets > 0 && <FrameStat src="/ui/chip-star.webp" value={save.selectorTickets} size="46px" panel={{ left: 46, right: 6, top: 26, bottom: 26 }} fontSize="15px" color="#f1d4ff" maxChars={4} glow="rgba(200,110,255,0.55)" />}
-          {user?.isAdmin
-            ? <FrameBadge src="/ui/badge-admin.webp" size="46px" alt="관리자" glow="rgba(255,80,66,0.6)" />
-            : user && <FramePlate src="/ui/plate-user.webp" text={user.displayName} size="46px" panel={{ left: 14, right: 12, top: 28, bottom: 28 }} fontSize="14px" color="#ece6d4" glow="rgba(210,180,120,0.4)" />}
-          {screen === "menu" && <GuideButton onClick={() => setScreen("guide")} />}
-          {screen === "menu" && <RecoveryButton onClick={reissueRecovery} />}
-          <SoundToggle />
-          <FrameButton src="/ui/btn-logout.webp" size="46px" onClick={handleLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
+          <TopResources gold={save.gold} tickets={save.tickets} shards={(progress ?? loadProgress()).shards} name={user ? (user.isAdmin ? "관리자" : user.displayName) : null} />
+          {/* 로그아웃 + 그 아래 세로로 가이드·복구 코드·사운드(레이아웃을 밀지 않도록 겹쳐 띄움) */}
+          <div className="relative">
+            <FrameButton src="/ui/btn-logout.webp" size="46px" onClick={handleLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
+            <div className="absolute left-1/2 top-full z-30 mt-1.5 flex -translate-x-1/2 flex-col items-center gap-1.5">
+              {screen === "menu" && <GuideButton onClick={() => setScreen("guide")} />}
+              {screen === "menu" && <RecoveryButton onClick={reissueRecovery} />}
+              <SoundToggle />
+            </div>
+          </div>
         </div>
       </div>
 
@@ -203,7 +203,7 @@ export default function Home() {
       {/* 캐릭터 선택 — 풀스크린 씬 */}
       {screen === "select" && (
         <CharacterSelectScene
-          save={save} user={user} preview={preview} grade={GRADE}
+          save={save} user={user} shards={(progress ?? loadProgress()).shards} preview={preview} grade={GRADE}
           onPreview={setPreview}
           onSelect={(id) => setSave(selectCharacter(id))}
           onUpgrade={(id) => setSave(upgradeChar(id))}
@@ -230,6 +230,7 @@ export default function Home() {
           gold={save.gold}
           tickets={save.tickets}
           selectorTickets={save.selectorTickets}
+          shards={(progress ?? loadProgress()).shards}
           pullTotal={save.pullTotal}
           costSingle={PULL_COST_SINGLE}
           costTen={PULL_COST_TEN}
@@ -519,29 +520,10 @@ function MenuButton({ img, label, onClick, glowColor, sfx }: { img: string; labe
 // 상단 바 작은 '가이드' 버튼 — 펼친 교본 선화 + 금테(다른 프레임 칩과 같은 높이)
 // 복구 코드 재발급(분실 대비) — 가이드 버튼과 같은 소형 명판
 function RecoveryButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button onClick={onClick} aria-label="복구 코드 재발급" title="복구 코드 재발급"
-      className="group flex h-[38px] items-center gap-1.5 rounded-lg px-2.5 transition hover:-translate-y-[1px] active:translate-y-0"
-      style={{ background: "linear-gradient(180deg,#1c263c,#0b111d)", border: "1px solid rgba(125,211,252,0.5)", boxShadow: "inset 0 1px 0 rgba(200,236,255,0.15), 0 3px 8px rgba(0,0,0,0.55)" }}>
-      <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="#7dd3fc" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" aria-hidden>
-        <circle cx="8" cy="15" r="4" /><path d="M10.8 12.2 20 3M16 7l3 3M18 5l2 2" />
-      </svg>
-      <span className="text-[13px] font-bold tracking-wider text-sky-100 [text-shadow:_0_1px_2px_#000] group-hover:text-white">복구 코드</span>
-    </button>
-  );
+  return <PlateButton icon={<PlateIcon kind="key" />} label="복구 코드" title="복구 코드 재발급" onClick={onClick} />;
 }
 function GuideButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button onClick={onClick} aria-label="가이드 — 게임 하는 방법" title="가이드"
-      className="group flex h-[38px] items-center gap-1.5 rounded-lg px-2.5 transition hover:-translate-y-[1px] active:translate-y-0"
-      style={{ background: "linear-gradient(180deg,#1c263c,#0b111d)", border: "1px solid rgba(233,201,122,0.55)", boxShadow: "inset 0 1px 0 rgba(255,236,182,0.18), 0 3px 8px rgba(0,0,0,0.55)" }}>
-      <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="#e9c97a" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" aria-hidden>
-        <path d="M12 6.5C10 5 6.5 4.5 3.5 5v13c3-.5 6.5 0 8.5 1.5 2-1.5 5.5-2 8.5-1.5V5c-3-.5-6.5 0-8.5 1.5z" />
-        <path d="M12 6.5v13" />
-      </svg>
-      <span className="text-[13px] font-bold tracking-wider text-[#f1dfae] [text-shadow:_0_1px_2px_#000] group-hover:text-white">가이드</span>
-    </button>
-  );
+  return <PlateButton icon={<PlateIcon kind="guide" />} label="가이드" title="가이드 — 게임 하는 방법" onClick={onClick} />;
 }
 
 // 게임 종료: 탭 닫기 시도 → 브라우저가 막으면(직접 연 탭은 스크립트로 못 닫음) 빈 페이지로 이동해 게임을 내림
