@@ -11,24 +11,72 @@ import { buildBossProcClips, BOSS_PROFILES, cutClip as cutBossClip, type ClipSpe
 export interface LoadedCharModel {
   group: THREE.Group;
   update(dt: number): void;           // 매 프레임 믹서 갱신
-  setLocomotion(moving: boolean): void; // 정지/이동 → idle/run
+  setLocomotion(moving: boolean, speed?: number): void; // 정지/이동 → idle/run (speed: 실제 이동속도 → 달리기 배속)
   setAirborne(air: boolean): void;      // 공중 → jump
   triggerAttack(): void;                // 공격 모션 1회
   triggerSkill(): void;                 // 스킬 시전 모션 1회(전용 클립이 없으면 공격 모션)
   dispose(): void;
+  /** dev 검증용(/animdev): 모델 루트 + 원본 클립(잘라내기 전) + 상태별 클립 선택 결과 */
+  debug?: { root: THREE.Object3D; raw: THREE.AnimationClip[]; info: Record<string, string>; state(): string };
 }
 
-// 캐릭터별 클립 보정 — AI 생성(Tripo) 클립은 앞뒤에 긴 대기 구간이 붙어 있어 실제 동작 구간만 잘라 쓴다.
-// from/to = 원본 클립 내 구간(초), speed = 재생 배속. (public/models/<id>/model.glb 내장 클립 기준)
-interface ClipCut { from: number; to: number; speed: number; }
-const CLIP_TUNE: Record<string, { attack?: ClipCut; skill?: ClipCut }> = {
-  // 원펀맨(신규 모델): "strong one punch" 는 0.9~2.3초만 실제 펀치, 서술형 클립(자세를 낮췄다 내지르는 동작)은 0.45~2.3초
-  onepunch: { attack: { from: 0.9, to: 2.3, speed: 1.7 }, skill: { from: 0.45, to: 2.3, speed: 1.5 } },
+// ----- 캐릭터별 클립 보정 -----
+// AI 생성(Tripo) 클립은 5초 길이에 앞뒤로 긴 대기 구간이 붙어 있어, 실제 동작 구간만 잘라 쓴다.
+// from/to = 원본 클립 내 구간(초, 원본 시간축), speed = 재생 배속(기본 1).
+// 루프 클립(run/attack)은 /animdev + 이음매 탐색으로 시작·끝 포즈가 거의 같은 지점을 골랐다(루프 시 튐 방지).
+interface ClipCut { from: number; to: number; speed?: number; }
+// 공격 재생 방식:
+//  loop      — 이음매가 맞는 구간을 반복(사격 반동·손바닥 시전처럼 계속 이어지는 동작)
+//  hold      — 한 번 뻗은 뒤 마지막 자세 유지(빔·시전 자세). 공격이 끊기면 부드럽게 복귀
+//  retrigger — 한 동작(휘두르기·펀치)을 끝까지 보여주고, 다음 공격 때 같은 클립의 두 번째 액션으로
+//              크로스페이드하며 처음부터 재시작 → 루프 이음매가 맞지 않는 클립도 튀지 않는다(기본값)
+type AttackMode = "loop" | "hold" | "retrigger";
+interface CharTune {
+  idle?: ClipCut; run?: ClipCut; attack?: ClipCut; skill?: ClipCut; jump?: ClipCut;
+  attackMode?: AttackMode;
+  retrigFade?: number;                 // retrigger 재시작 크로스페이드 시간(기본 0.15s)
+  attackRe?: RegExp; skillRe?: RegExp; // 공격/스킬로 쓸 내장 클립 이름(자동 선택 대신)
+  runRef?: number;                     // 이 이동속도(월드 단위/초)에서 달리기 1배속 — 발 미끄러짐 보정
+}
+// Tripo 공용 클립(모든 Tripo 캐릭터가 같은 모션 라이브러리 사용)
+//  run  0.40~1.033s = 정확히 한 사이클(이음매 오차 < 1프레임 이동량). 원본 0~1.25s 는 첫 2프레임이 기본자세라 루프마다 튐.
+//  jump 0.6~0.85s 웅크림 → 0.95s 도약 → 1.6s 착지. 엔진은 누르는 즉시 떠오르므로(체공 ≈0.77s) 도약 직전부터 착지까지만.
+const TRIPO_RUN: ClipCut = { from: 0.4, to: 1.033 };
+const TRIPO_JUMP: ClipCut = { from: 0.88, to: 1.62 };
+// 달리기 1배속에서 디딤발이 땅을 미는 속도(/animdev 실측): Tripo run ≈5.2, Mixamo 기사/군인/궁수(걷기류 클립) ≈1.2~1.5.
+// 완전히 맞추면 발놀림이 너무 빨라져 보여 약간 낮춘 값(= 조금 더 빠른 배속)으로 타협. 배속은 0.6~1.9배로 제한.
+const TRIPO_RUN_REF = 6.0, MIXAMO_RUN_REF = 5.0;
+const CLIP_TUNE: Record<string, CharTune> = {
+  knight: { attackMode: "retrigger", runRef: MIXAMO_RUN_REF },                                    // 대검 베기(루프 이음매 불일치 → 재시작 블렌드)
+  skiskel: { runRef: MIXAMO_RUN_REF, attackMode: "loop", attack: { from: 0.033, to: 1.1 } },       // 소총 연사(이음매 거의 0)
+  // 화살 뽑아 쏘기 — 원본은 0.91s(만작)→1.0s(대기)에서 손이 순간이동(루프 시 160° 튐). 화살 뽑기~만작만 쓰고,
+  // 재시작 블렌드가 "놓고 다음 화살로 손 뻗기"가 되게 한다.
+  archer: { runRef: MIXAMO_RUN_REF, attackMode: "retrigger", attack: { from: 0.3, to: 0.93, speed: 0.95 }, retrigFade: 0.3 },
+  frost: { run: TRIPO_RUN, jump: TRIPO_JUMP, runRef: TRIPO_RUN_REF, attackMode: "hold", attack: { from: 0.35, to: 1.5, speed: 1.3 } },  // 빔: 팔 들어 뻗고 유지
+  pyro: { run: TRIPO_RUN, jump: TRIPO_JUMP, runRef: TRIPO_RUN_REF, attackMode: "hold", attack: { from: 0.35, to: 1.5, speed: 1.3 } },
+  mechanic: { run: TRIPO_RUN, jump: TRIPO_JUMP, runRef: TRIPO_RUN_REF, attackMode: "hold", attack: { from: 0.3, to: 1.1, speed: 1.2 } }, // 이후 구간은 몸을 180° 돌림 → 제외
+  chrono: { run: TRIPO_RUN, jump: TRIPO_JUMP, runRef: TRIPO_RUN_REF, attackMode: "retrigger", attackRe: /while running/i, attack: { from: 1.2, to: 2.5, speed: 1.3 }, skill: { from: 1.9, to: 3.6, speed: 1.2 } },
+  onepunch: { run: TRIPO_RUN, jump: TRIPO_JUMP, runRef: TRIPO_RUN_REF, attackMode: "retrigger", attack: { from: 0.9, to: 2.3, speed: 1.7 }, skill: { from: 0.45, to: 2.3, speed: 1.5 } },
+  bloodmage: { run: TRIPO_RUN, jump: TRIPO_JUMP, runRef: TRIPO_RUN_REF, attackMode: "loop", attack: { from: 0.733, to: 1.833 } }, // 손바닥 시전 유지(이음매 탐색값)
+  rift: { run: TRIPO_RUN, jump: TRIPO_JUMP, runRef: TRIPO_RUN_REF, attackMode: "retrigger", attackRe: /stands upright/i, attack: { from: 0.75, to: 2.1, speed: 1.3 }, skillRe: /raises both arms/i, skill: { from: 0.6, to: 2.6, speed: 1.2 } },
 };
+
+// 구간 [from,to] 를 fps 로 다시 샘플링한 새 클립(0초 시작). 모든 트랙을 보간값으로 채우므로
+// AnimationUtils.subclip 처럼 구간 안에 키가 없는 트랙(정적 본)이 빠져 크로스페이드 중 본이 튀는 일이 없다.
+function resampleClip(clip: THREE.AnimationClip, from: number, to: number, fps = 30): THREE.AnimationClip {
+  const a = Math.max(0, Math.min(from, clip.duration)), b = Math.max(a + 1 / fps, Math.min(to, clip.duration));
+  const n = Math.max(2, Math.round((b - a) * fps) + 1);
+  const tracks = clip.tracks.map((t) => {
+    const interp = (t as unknown as { createInterpolant(): THREE.Interpolant }).createInterpolant(); const vs = t.getValueSize();
+    const times = new Float32Array(n), values = new Float32Array(n * vs);
+    for (let i = 0; i < n; i++) { const tt = a + ((b - a) * i) / (n - 1); times[i] = tt - a; values.set(interp.evaluate(tt) as ArrayLike<number>, i * vs); }
+    const Ctor = t.constructor as new (name: string, times: ArrayLike<number>, values: ArrayLike<number>) => THREE.KeyframeTrack;
+    return new Ctor(t.name, times, values);
+  });
+  return new THREE.AnimationClip(`${clip.name}@${a.toFixed(2)}-${b.toFixed(2)}`, b - a, tracks);
+}
 function cutClip(clip: THREE.AnimationClip | null, cut?: ClipCut): THREE.AnimationClip | null {
-  if (!clip || !cut) return clip;
-  const fps = 30;
-  return THREE.AnimationUtils.subclip(clip, `${clip.name}_cut`, Math.round(cut.from * fps), Math.round(cut.to * fps), fps);
+  return clip && cut ? resampleClip(clip, cut.from, cut.to) : clip;
 }
 
 // 파일 존재 확인(HEAD) — 결과를 세션 동안 캐시해 재시작·챕터 이동 때 같은 404/200 왕복을 반복하지 않는다.
@@ -248,6 +296,68 @@ function groundPosedToFloor(root: THREE.Object3D) {
   if (found && isFinite(box.min.y) && Math.abs(box.min.y) < 0.6) root.position.y -= box.min.y;
 }
 
+// 루트 모션(엉덩이 위치) 정리 — 수평(x/z)은 바인드 포즈 값으로 고정(전후좌우 쏠림/튐 방지),
+// 높이(y)는 살려 달리기 상하 반동·웅크림이 남게 한다. keepY=false 면 높이도 고정(점프: 엔진이 직접 띄움).
+function pinRootMotion(clip: THREE.AnimationClip | null, rest: THREE.Vector3 | null, keepY = true): THREE.AnimationClip | null {
+  if (!clip) return clip;
+  if (!rest) return stripRootMotion(clip);
+  for (const t of clip.tracks) {
+    if (!(/\.position$/.test(t.name) && /hips/i.test(t.name))) continue;
+    const v = t.values;
+    for (let i = 0; i < v.length; i += 3) { v[i] = rest.x; v[i + 2] = rest.z; if (!keepY) v[i + 1] = rest.y; }
+  }
+  return clip;
+}
+
+// 스키닝된 메시의 현재 포즈 바닥 높이(월드 y)
+function posedMeshMinY(root: THREE.Object3D): number {
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3(), tmp = new THREE.Box3();
+  root.traverse((o) => {
+    const sm = o as THREE.SkinnedMesh;
+    if (!sm.isSkinnedMesh) return;
+    sm.computeBoundingBox();
+    if (sm.boundingBox) { tmp.copy(sm.boundingBox).applyMatrix4(sm.matrixWorld); box.union(tmp); }
+  });
+  return box.isEmpty() ? 0 : box.min.y;
+}
+
+// 클립별 접지 보정(groundClips): 발 본(발목·발끝)의 최저점 − 신발 두께 = 발바닥.
+// 신발 두께는 첫 클립 0프레임에서 메시 바닥과 비교해 한 번만 구하고(메시 스키닝 계산은 비싸므로), 이후엔 본 위치만 샘플링.
+function groundClips(root: THREE.Object3D, hips: THREE.Object3D, list: (THREE.AnimationClip | null)[]) {
+  const feet: THREE.Object3D[] = [];
+  root.traverse((o) => { if (/(left|right)(foot|toebase)$/i.test(o.name.replace(/[^a-zA-Z]/g, ""))) feet.push(o); });
+  const hipsParent = hips.parent; if (!feet.length || !hipsParent) return;
+  const v = new THREE.Vector3();
+  const feetMin = () => { root.updateMatrixWorld(true); let m = Infinity; for (const f of feet) m = Math.min(m, f.getWorldPosition(v).y); return m; };
+  const mixer = new THREE.AnimationMixer(root);
+  let soleOffset: number | null = null; // 발 본 최저점 − 메시 바닥
+  for (const clip of list) {
+    if (!clip) continue;
+    const a = mixer.clipAction(clip); a.play();
+    let low = Infinity;
+    const N = Math.max(8, Math.min(40, Math.round(clip.duration * 20)));
+    for (let i = 0; i < N; i++) {
+      a.time = (clip.duration * i) / N; mixer.update(0);
+      const fm = feetMin();
+      if (soleOffset == null) soleOffset = fm - posedMeshMinY(root);
+      low = Math.min(low, fm - soleOffset);
+    }
+    a.stop(); mixer.uncacheAction(clip);
+    if (!isFinite(low) || Math.abs(low) < 0.005 || Math.abs(low) > 0.8) continue; // 이미 접지 / 비정상값 무시
+    // 월드 dy → 엉덩이 부모 로컬 dy
+    const ps = new THREE.Vector3(); hipsParent.getWorldScale(ps);
+    const dy = -low / (ps.y || 1);
+    for (const t of clip.tracks) {
+      if (!(/\.position$/.test(t.name) && /hips/i.test(t.name))) continue;
+      for (let i = 1; i < t.values.length; i += 3) t.values[i] += dy;
+    }
+  }
+  mixer.stopAllAction(); mixer.uncacheRoot(root);
+}
+
+type AnimKey = "idle" | "run" | "attack" | "skill" | "jump";
+
 export async function loadCharacterModel(charId: string, targetHeight = 2.3): Promise<LoadedCharModel | null> {
   if (typeof window === "undefined" || !charId) return null;
   const base = `/models/${encodeURIComponent(charId)}`;
@@ -267,33 +377,44 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
   const emb = modelSlot.animations ?? [];
   const multi = emb.length > 1;
   const byName = (re: RegExp) => emb.find((c) => re.test(c.name)) ?? null;
-  const [runFile, attackFile, jumpFile, idleFile, deathClip] = await Promise.all([
-    slotClip("run"), slotClip("attack"), slotClip("jump"), slotClip("idle"), slotClip("death"),
+  const [runFile, attackFile, jumpFile, idleFile] = await Promise.all([
+    slotClip("run"), slotClip("attack"), slotClip("jump"), slotClip("idle"),
   ]);
+  const tune = CLIP_TUNE[charId];
   // 이동/대기/점프/사망 성격의 클립 판별 — 나머지(=액션)를 공격 후보로 쓰기 위함
-  const isLoco = (c: THREE.AnimationClip) => /run|walk|걷기|jog|jump|점프|idle|wait|대기|death|die|사망/i.test(c.name);
-  const runClip = runFile ?? (multi ? (byName(/run/i) ?? byName(/walk|걷기/i)) : null);
-  const jumpClip = jumpFile ?? (multi ? byName(/jump|점프/i) : null);
-  const attackEmb = multi ? byName(/beam|fire|fir|deploy|attack|cast|shoot|spell|slash|punch|kick|smash|slam|staff|cane|strike|combo|magic|공격|발사/i) : null;
+  // (run 은 이름 시작만 본다: "Magic attack while running" 같은 공격 클립을 이동으로 오인하지 않게)
+  const isLoco = (c: THREE.AnimationClip) => /^run|walk|걷기|jog|jump|점프|idle|wait|대기|death|die|사망/i.test(c.name);
+  const runSrc = runFile ?? (multi ? (byName(/^run/i) ?? byName(/walk|걷기/i)) : null);
+  const jumpSrc = jumpFile ?? (multi ? byName(/jump|점프/i) : null);
+  const attackEmb = multi ? (tune?.attackRe ? byName(tune.attackRe) : byName(/beam|fire|fir|deploy|attack|cast|shoot|spell|slash|punch|kick|smash|slam|staff|cane|strike|combo|magic|공격|발사/i)) : null;
   // 공격: 분리 attack.glb > 내장 공격류 클립 > 이동/대기/점프가 아닌 '나머지' 액션 클립(Tripo 서술형 이름 대응) > 단일내장 폴백
   const attackLeftover = multi ? (emb.find((c) => !isLoco(c)) ?? null) : null;
   const attackSrc = attackFile ?? attackEmb ?? attackLeftover ?? (idleFile && !multi ? emb[0] : null) ?? null;
   // 스킬 시전: 공격으로 쓰이지 않은 또 다른 액션 클립(있을 때만). 없으면 triggerSkill 은 공격 모션으로 대체.
-  const skillSrc = multi ? (emb.find((c) => !isLoco(c) && c !== attackSrc) ?? null) : null;
-  const tune = CLIP_TUNE[charId];
-  const attackClip = cutClip(attackSrc, tune?.attack);
-  const skillClip = cutClip(skillSrc, tune?.skill);
+  const skillSrc = multi ? ((tune?.skillRe ? byName(tune.skillRe) : null) ?? emb.find((c) => !isLoco(c) && c !== attackSrc) ?? null) : null;
   // 대기: 전용 idle.glb > 내장 idle/wait 클립 > (단일 내장이면) 그 클립
-  let idleClip: THREE.AnimationClip | null = idleFile ?? (multi ? (byName(/idle/i) ?? byName(/wait|대기/i)) : emb[0]) ?? null;
-  // 전용 idle이 없으면 '중립' 모션(걷기/달리기)을 복제해 0프레임에 정지 → 서 있을 때 공격 포즈가 아닌 자연스러운 기립 자세.
-  // (공격/점프 클립은 서 있는 포즈로 부적합하므로 최후의 수단으로만 사용)
+  const idleSrc: THREE.AnimationClip | null = idleFile ?? (multi ? (byName(/idle/i) ?? byName(/wait|대기/i)) : emb[0]) ?? null;
+
+  // 잘라내기 — 원본은 debug(/animdev) 용으로 보존하고 항상 새 클립을 만든다
+  const own = (c: THREE.AnimationClip | null) => (c ? c.clone() : null);
+  const clips: Record<AnimKey, THREE.AnimationClip | null> = {
+    idle: cutClip(own(idleSrc), tune?.idle),
+    run: cutClip(own(runSrc), tune?.run),
+    attack: cutClip(own(attackSrc), tune?.attack),
+    skill: cutClip(own(skillSrc), tune?.skill),
+    jump: cutClip(own(jumpSrc), tune?.jump),
+  };
+  // 전용 idle이 없으면 '중립' 모션(걷기/달리기)의 첫 프레임에 정지 → 서 있을 때 공격 포즈가 아닌 자연스러운 기립 자세.
   let idleFrozen = false;
-  if (!idleClip) {
-    const neutral = (multi ? (byName(/walk|걷기/i) ?? byName(/run|jog/i)) : null) ?? runClip ?? attackClip;
-    if (neutral) { idleClip = neutral.clone(); idleFrozen = true; }
+  if (!clips.idle) {
+    const neutral = (multi ? (byName(/walk|걷기/i) ?? byName(/^run|jog/i)) : null) ?? runSrc ?? attackSrc;
+    if (neutral) { clips.idle = resampleClip(neutral, 0, 1 / 30); idleFrozen = true; }
   }
-  // 모든 클립에서 루트 모션(엉덩이 이동) 제거 → 공격/이동 시 캐릭터가 튀지 않게
-  for (const c of [idleClip, runClip, attackClip, skillClip, jumpClip, deathClip]) stripRootMotion(c);
+  // 루트 모션: 바인드 포즈의 엉덩이 위치 기준으로 수평 고정(높이는 유지, 점프는 높이까지 고정)
+  const hipsBone = findBone(root, "hips");
+  const hipsRest = hipsBone ? hipsBone.position.clone() : null;
+  for (const k of ["idle", "run", "attack", "skill"] as const) pinRootMotion(clips[k], hipsRest, true);
+  pinRootMotion(clips.jump, hipsRest, false);
 
   // ----- 정규화: 크기 → 목표 키, 발바닥 y=0, x/z 중심 -----
   let box = new THREE.Box3().setFromObject(root);
@@ -314,65 +435,175 @@ export async function loadCharacterModel(charId: string, targetHeight = 2.3): Pr
 
   const rifle = charId === "skiskel" ? attachRifle(root) : null; // 군인: 오른손에 소총
 
-  // ----- 애니메이션 상태머신 -----
+  // 클립별 접지 — 엉덩이 높이를 살리면 클립마다 기준 높이가 달라 발이 땅에 박히거나 뜬다(예: 기사 달리기 −0.12, rift 공격 −0.2).
+  // 각 클립을 샘플링해 "가장 낮은 발바닥"이 정확히 지면(y=0)에 닿도록 엉덩이 y 트랙 전체를 오프셋한다.
+  if (hipsBone) groundClips(root, hipsBone, [clips.idle, clips.run, clips.attack, clips.skill]);
+
+  // ----- 상체/하체 레이어 -----
+  // 상체 = Spine 본과 그 자손(팔·머리·손·무기 본), 하체 = 나머지(엉덩이·다리).
+  // 달리며 공격하면 하체는 달리기, 상체는 공격 → 다리가 공격 자세로 미끄러지지 않는다.
+  const spine = findBone(root, "spine");
+  const upperNames = new Set<string>();
+  spine?.traverse((o) => { upperNames.add(o.name); });
+  const isUpper = (trackName: string) => upperNames.has(THREE.PropertyBinding.parseTrackName(trackName).nodeName ?? "");
+  const split = (c: THREE.AnimationClip) => ({
+    u: new THREE.AnimationClip(`${c.name}|U`, c.duration, c.tracks.filter((t) => isUpper(t.name))),
+    l: new THREE.AnimationClip(`${c.name}|L`, c.duration, c.tracks.filter((t) => !isUpper(t.name))),
+  });
+
   const mixer = new THREE.AnimationMixer(root);
-  const makeAction = (clip: THREE.AnimationClip | null, loop: boolean) => {
-    if (!clip) return null;
+  const attackMode: AttackMode = tune?.attackMode ?? "retrigger";
+  const LOOP: Record<AnimKey, boolean> = { idle: true, run: true, attack: attackMode === "loop", skill: false, jump: false };
+  // alt = retrigger 용 두 번째 공격 액션(같은 클립 복제 — 믹서는 클립별로 액션을 캐시하므로 별도 클립이어야 함)
+  // w = 직접 관리하는 가중치(목표치로 일정 속도로만 이동). three 의 fadeIn/fadeOut 은 현재 가중치를 무시하고
+  // 항상 0→1 / 1→0 으로 시작해, 전환이 빠르게 겹치면(공격 끝↔착지 등) 한 프레임에 포즈가 튄다.
+  type Blend = { w: number; target: number; rate: number };
+  type Layer = { acts: Partial<Record<AnimKey, THREE.AnimationAction>>; cur: AnimKey | null; alt: THREE.AnimationAction | null; blend: Map<THREE.AnimationAction, Blend> };
+  const mkLayer = (): Layer => ({ acts: {}, cur: null, alt: null, blend: new Map() });
+  const upper = mkLayer(), lower = mkLayer();
+  const makeAct = (clip: THREE.AnimationClip, loop: boolean) => {
     const a = mixer.clipAction(clip);
     if (!loop) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
     return a;
   };
-  const idle = makeAction(idleClip, true);
-  if (idle && idleFrozen) idle.setEffectiveTimeScale(0); // 정지된 대기 포즈
-  const run = makeAction(runClip, true);
-  const attack = makeAction(attackClip, true);  // 반복(loop) — 계속 때려도 끊기지 않게
-  const skill = makeAction(skillClip, false);   // 스킬 시전(1회 재생 후 마지막 포즈 유지 → 곧 다른 상태로 전환)
-  const jump = makeAction(jumpClip, false);
-  makeAction(deathClip, false); // (게임오버 연출용 — 추후 연결)
-  // 액션별 재생 배속(CLIP_TUNE) — 지정이 없으면 1배속
-  const speed = new Map<THREE.AnimationAction, number>();
-  if (attack && tune?.attack) speed.set(attack, tune.attack.speed);
-  if (skill && tune?.skill) speed.set(skill, tune.skill.speed);
-  const skillDur = skill && skillClip ? skillClip.duration / (speed.get(skill) ?? 1) : 0;
+  for (const k of Object.keys(clips) as AnimKey[]) {
+    const c = clips[k]; if (!c) continue;
+    const parts = upperNames.size ? split(c) : { u: c, l: new THREE.AnimationClip(`${c.name}|L`, c.duration, []) };
+    const pairs: [Layer, THREE.AnimationClip][] = [[upper, parts.u], [lower, parts.l]];
+    for (const [layer, clip] of pairs) {
+      layer.acts[k] = makeAct(clip, LOOP[k]);
+      if (k === "attack" && attackMode === "retrigger") layer.alt = makeAct(clip.clone(), false);
+    }
+  }
+  const has = (k: AnimKey) => !!clips[k];
+  const baseSpeed = (k: AnimKey) => (k === "idle" && idleFrozen ? 0 : (tune?.[k]?.speed ?? 1));
+  const attackDur = clips.attack ? clips.attack.duration / baseSpeed("attack") : 0;
+  const skillDur = clips.skill ? clips.skill.duration / baseSpeed("skill") : 0;
+  // 달리기 재생 속도: 이동 속도에 비례(발 미끄러짐 보정). runRef 미지정이면 엔진 기본 이동속도(8)를 1배속으로.
+  const runRef = tune?.runRef ?? 8;
+  let runScale = 1;
 
-  let current: THREE.AnimationAction | null = idle ?? run ?? null;
-  current?.play();
+  let moving = false, airborne = false, attackHold = 0, skillHold = 0;
+  const lowerKey = (): AnimKey | null => {
+    if (skillHold > 0 && has("skill")) return "skill";
+    if (airborne && has("jump")) return "jump";
+    if (moving && has("run")) return "run";
+    if (attackHold > 0 && has("attack")) return "attack";
+    return has("idle") ? "idle" : has("run") ? "run" : null;
+  };
+  const upperKey = (): AnimKey | null => {
+    if (skillHold > 0 && has("skill")) return "skill";
+    if (attackHold > 0 && has("attack")) return "attack";
+    return lowerKey();
+  };
+  // 전환 시간: 점프는 입력 반응이 중요해 짧게, 공격(자동 발사)·스킬 진입은 자세 차이가 커서 조금 길게,
+  // 그 밖(정지↔이동, 공격 끝, 착지)은 부드럽게. (/animdev 스트레스 시나리오로 프레임당 회전량 기준 튜닝)
+  const fadeTime = (from: AnimKey | null, to: AnimKey) =>
+    to === "jump" ? 0.12 : to === "skill" ? 0.18 : to === "attack" ? 0.2 : from === "jump" ? 0.24 : from === "attack" || from === "skill" ? 0.3 : 0.25;
+  // 액션 a 를 목표 가중치로 dur 초 동안 이동(현재 가중치에서 출발 → 겹치는 전환도 연속)
+  const fadeTo = (layer: Layer, a: THREE.AnimationAction, target: number, dur: number) => {
+    const b = layer.blend.get(a) ?? { w: 0, target: 0, rate: 1 };
+    b.target = target; b.rate = dur > 0 ? 1 / dur : Infinity;
+    layer.blend.set(a, b);
+  };
+  const start = (a: THREE.AnimationAction, k: AnimKey) => {
+    a.reset(); a.setEffectiveTimeScale(k === "run" ? baseSpeed(k) * runScale : baseSpeed(k)); a.setEffectiveWeight(0); a.play();
+  };
+  const switchTo = (layer: Layer, other: Layer, key: AnimKey | null, instant = false) => {
+    if (!key || key === layer.cur) return;
+    const to = layer.acts[key]; if (!to) return;
+    const dur = instant ? 0 : fadeTime(layer.cur, key);
+    const live = (layer.blend.get(to)?.w ?? 0) > 0.02;
+    // 아직 페이드아웃 중인 반복 클립(달리기↔대기 왕복 등)은 시간을 이어서 — 되감으면 남은 가중치만큼 포즈가 튄다.
+    // hold 공격도 마지막 자세 그대로 다시 올리면 된다. 그 밖(점프·스킬·retrigger 공격)은 처음부터.
+    const resume = live && (LOOP[key] || (key === "attack" && attackMode === "hold"));
+    if (!resume) {
+      if (live && key === "attack" && layer.alt) { // retrigger 공격이 아직 남아 있으면 두 번째 액션으로 새로 시작
+        const old = to; layer.acts.attack = layer.alt; layer.alt = old; fadeTo(layer, old, 0, dur);
+      }
+      const a = layer.acts[key]!;
+      start(a, key);
+      // 다른 레이어가 같은 클립을 재생 중이면 위상을 맞춘다(공격 끝나고 팔이 다리 박자와 어긋나지 않게)
+      if (other.cur === key) { const o = other.acts[key]; if (o) a.time = o.time; }
+    }
+    const a = layer.acts[key]!;
+    for (const x of layer.blend.keys()) if (x !== a) fadeTo(layer, x, 0, dur);
+    fadeTo(layer, a, 1, dur);
+    layer.cur = key;
+  };
+  // 가중치 합을 1로 정규화 — 합이 1보다 작으면 three 가 모자란 만큼 바인드 포즈(T포즈)를 섞어 넣어,
+  // 여러 액션이 서로 다른 속도로 빠지는 순간(공격→점프→스킬 연타) 몸이 한 프레임 튄다.
+  const applyBlend = (layer: Layer, dt: number) => {
+    let sum = 0;
+    for (const [a, b] of layer.blend) {
+      const d = b.target - b.w, stepW = isFinite(b.rate) ? b.rate * dt : Infinity; // rate=∞ → 즉시
+      b.w = Math.abs(d) <= stepW ? b.target : b.w + Math.sign(d) * stepW;
+      if (b.w <= 0 && b.target === 0) { a.stop(); layer.blend.delete(a); continue; }
+      sum += b.w;
+    }
+    for (const [a, b] of layer.blend) a.setEffectiveWeight(sum > 0 ? b.w / sum : 0);
+  };
+  const step = (dt: number, instant = false) => {
+    switchTo(lower, upper, lowerKey(), instant); switchTo(upper, lower, upperKey(), instant);
+    applyBlend(lower, dt); applyBlend(upper, dt);
+  };
+
+  step(0, true); // 첫 상태는 페이드 없이 바로 가중치 1(로드 직후 접지 계산이 실제 대기 포즈 기준이 되도록)
   // 대기 포즈를 한 번 적용한 뒤, 그 '실제 포즈'의 발바닥을 지면에 정확히 맞춤 → 뜨거나 묻히지 않고 자연스럽게 접지.
   mixer.update(0);
   if (rifle) alignRifleUp(rifle); // 대기 포즈 기준으로 소총 롤(탄창 아래) 보정
   groundPosedToFloor(root);
-  let moving = false, airborne = false, attackHold = 0, skillHold = 0;
-
-  const crossfade = (to: THREE.AnimationAction | null, dur = 0.35) => {
-    if (!to || to === current) return;
-    if (current) current.fadeOut(dur);
-    to.reset().setEffectiveWeight(1).fadeIn(dur).play();
-    to.setEffectiveTimeScale(to === idle && idleFrozen ? 0 : (speed.get(to) ?? 1)); // 정지 Idle은 0프레임 유지
-    current = to;
-  };
-  // 매 프레임 원하는 상태: 스킬 시전 > 점프 > 공격(이동 중에도 보이게) > 이동(걷기) > 대기
-  const desired = (): THREE.AnimationAction | null => {
-    if (skillHold > 0 && skill) return skill;
-    if (airborne && jump) return jump;
-    if (attackHold > 0 && attack) return attack;
-    if (moving && run) return run;
-    return idle ?? run ?? null;
-  };
 
   const group = new THREE.Group(); group.add(root);
-  return {
+  const res: LoadedCharModel = {
     group,
-    update: (dt) => { if (attackHold > 0) attackHold -= dt; if (skillHold > 0) skillHold -= dt; mixer.update(dt); crossfade(desired(), skillHold > 0 ? 0.12 : 0.35); },
-    setLocomotion: (mv) => { moving = mv; },
+    update: (dt) => {
+      if (attackHold > 0) attackHold -= dt;
+      if (skillHold > 0) skillHold -= dt;
+      step(dt);
+      // 달리기 배속을 실제 이동 속도에 맞춰 매 프레임 갱신(페이드아웃 중인 달리기도 함께)
+      for (const L of [upper, lower]) { const a = L.acts.run; if (a && L.blend.has(a)) a.setEffectiveTimeScale(baseSpeed("run") * runScale); }
+      mixer.update(dt);
+    },
+    setLocomotion: (mv, speed) => {
+      moving = mv;
+      if (mv && speed != null && speed > 0) runScale += (THREE.MathUtils.clamp(speed / runRef, 0.6, 1.9) - runScale) * 0.2;
+    },
     setAirborne: (air) => { airborne = air; },
-    triggerAttack: () => { attackHold = 1.0; }, // 공격 들어올 때마다 갱신 → 연속 공격이면 계속 반복
+    // 공격 들어올 때마다 유지시간 갱신 → 연속 공격이면 계속 공격 자세, 멈추면 한 동작을 마칠 시간만큼 유지 후 복귀
+    triggerAttack: () => {
+      attackHold = Math.max(attackHold, Math.max(0.6, attackDur));
+      // retrigger: 현재 동작이 충분히 진행됐으면(70%) 두 번째 액션으로 크로스페이드하며 처음부터 다시 휘두른다
+      const cur = upper.acts.attack;
+      if (attackMode !== "retrigger" || upper.cur !== "attack" || !cur || !clips.attack) return;
+      if (cur.time < clips.attack.duration * 0.7) return;
+      const f = tune?.retrigFade ?? 0.15;
+      for (const L of [upper, lower]) {
+        const a = L.acts.attack, b = L.alt; if (!a || !b) continue;
+        L.acts.attack = b; L.alt = a;
+        if (L.cur !== "attack") continue;
+        start(b, "attack");
+        fadeTo(L, a, 0, f); fadeTo(L, b, 1, f);
+      }
+    },
     triggerSkill: () => {
-      if (!skill) { attackHold = 1.0; return; }
+      if (!has("skill")) { attackHold = Math.max(attackHold, Math.max(0.6, attackDur)); return; }
       skillHold = skillDur;
-      if (current === skill) skill.reset().setEffectiveTimeScale(speed.get(skill) ?? 1).play(); // 연속 시전 → 처음부터 다시
+      for (const L of [upper, lower]) if (L.cur === "skill") { const a = L.acts.skill; if (a) { a.reset(); a.setEffectiveTimeScale(baseSpeed("skill")); a.play(); } } // 연속 시전 → 처음부터 다시
     },
     dispose: () => { mixer.stopAllAction(); mixer.uncacheRoot(root); },
   };
+  if (process.env.NODE_ENV !== "production") {
+    const nm = (c: THREE.AnimationClip | null) => (c ? `${c.name.slice(0, 28)}(${c.duration.toFixed(2)}s)` : "-");
+    res.debug = {
+      root,
+      raw: [...emb, ...([["run", runFile], ["attack", attackFile], ["jump", jumpFile], ["idle", idleFile]] as const)
+        .filter(([, c]) => !!c).map(([n, c]) => { const k = c!.clone(); k.name = `file:${n}`; return k; })],
+      info: { idle: nm(clips.idle) + (idleFrozen ? " frozen" : ""), run: nm(clips.run), attack: nm(clips.attack), skill: nm(clips.skill), jump: nm(clips.jump), upperBones: String(upperNames.size) },
+      state: () => `${upper.cur}/${lower.cur} ` + [upper, lower].map((L) => [...L.blend].map(([a, b]) => `${a.getClip().name.slice(0, 12)}:${b.w.toFixed(2)}@${a.time.toFixed(2)}`).join(",")).join(" | "),
+    };
+  }
+  return res;
 }
 
 // ----- 적(몬스터) 모델 템플릿 -----

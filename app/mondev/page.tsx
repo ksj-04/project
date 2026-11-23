@@ -11,11 +11,13 @@ export default function MonDev() {
     if (process.env.NODE_ENV === "production") return; // dev 전용
     const host = hostRef.current;
     if (!host) return;
-    const t = Number(new URLSearchParams(window.location.search).get("t") ?? "0") || 0;
+    const q = new URLSearchParams(window.location.search);
+    const t = Number(q.get("t") ?? "0") || 0;
+    const c = q.get("c"); // 플레이어 캐릭터 id(예: frost) — 실제 3D 모델/애니메이션을 엔진 안에서 확인
     const engine = new Engine3D(
       host,
       { onHud() {}, onLevelUp() {}, onGameOver() {}, onPause() {} },
-      { preview: "monsters", startTheme: t, maxHp: 999999 }
+      { preview: "monsters", startTheme: t, maxHp: 999999, ...(c ? { charId: c, ability: c } : {}) }
     );
     engine.start();
     (window as unknown as { __eng: unknown }).__eng = engine;

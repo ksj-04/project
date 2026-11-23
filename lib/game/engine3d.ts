@@ -381,6 +381,7 @@ export class Engine3D {
   private sprintHeld = false; private stamina = 1; private sprinting = false;
   private ability = "none"; private abTimerA = 1.5; private stillTime = 0; private trailAccum = 0;
   private movingNow = false; private stealth = false; private abilityDmgMul = 1;
+  private moveSpeedNow = 0; // 이번 프레임 실제 수평 이동속도(경사 감속 포함) — 달리기 애니 배속용
   private abTimerB = 2; private shield = 0; private voidGauge = 0; private killStacks = 0;
   // 차원파쇄자(rift): 시공간 균열 누적 + 차원 붕괴 게이지
   private riftMarks: { mesh: THREE.Mesh; x: number; z: number }[] = [];
@@ -3274,12 +3275,14 @@ export class Engine3D {
         else if (slope > 0) step *= 1 - this.smoothstep(0, MAX_CLIMB, slope) * 0.65; // 최저 35% 속도
       }
       this.player.position.x += move.x * step; this.player.position.z += move.z * step;
+      this.moveSpeedNow = dt > 0 ? step / dt : 0;
       const maxR = this.arena - 2; const r = Math.hypot(this.player.position.x, this.player.position.z);
       if (r > maxR) { this.player.position.x *= maxR / r; this.player.position.z *= maxR / r; }
       const target = Math.atan2(move.x, move.z);
       this.playerAngle = this.lerpAngle(this.playerAngle, target, Math.min(1, 14 * dt));
-      this.charRoot.rotation.y = this.playerAngle;
-    }
+    } else this.moveSpeedNow = 0;
+    // 보이는 회전은 판정용 playerAngle 을 부드럽게 따라간다(정지 사격 시 적 쪽으로 홱 도는 스냅 제거)
+    this.charRoot.rotation.y = this.lerpAngle(this.charRoot.rotation.y, this.playerAngle, Math.min(1, (moving ? 24 : 16) * dt));
     if (this.jumpQueued) {
       if (this.grounded) { this.velY = this.jumpForce; this.grounded = false; this.jumpsUsed = 1; this.sfx.play("jump"); }
       else if (this.jumpsUsed < this.maxJumps) { this.velY = this.jumpForce * 0.95; this.jumpsUsed++; this.sfx.play("doubleJump"); } // 2단(이상) 점프
@@ -3322,7 +3325,7 @@ export class Engine3D {
     if (this.charAnim) {
       this.charAnim.update(dt);
       this.charAnim.setAirborne(!this.grounded);
-      this.charAnim.setLocomotion(moving && this.grounded);
+      this.charAnim.setLocomotion(moving && this.grounded, this.moveSpeedNow);
       return;
     }
     const L = THREE.MathUtils.lerp;
@@ -3882,7 +3885,7 @@ export class Engine3D {
     this.attackSwing = 1; this.charAnim?.triggerAttack();
     if (type !== "flame") this.vfx.muzzle(muzzle.x, muzzle.y, muzzle.z, dir.x, dir.z, col, type === "laser" ? 1.5 : type === "spread" ? 0.8 : 1.1, hot);
     // 이동 중엔 이동 방향을 보게 두고, 정지 중에만 적 쪽으로 회전(튐/홱도는 현상 방지)
-    if (!this.movingNow) { this.charRoot.rotation.y = Math.atan2(dir.x, dir.z); this.playerAngle = this.charRoot.rotation.y; }
+    if (!this.movingNow) this.playerAngle = Math.atan2(dir.x, dir.z); // 보이는 회전은 update 에서 부드럽게 추종
   }
   // 점사 등 특성으로 인한 추가 발사(기본 원거리 무기 1발)
   private refire(dx: number, dz: number) {
@@ -3915,7 +3918,7 @@ export class Engine3D {
     // 가장 가까운 적을 향해 회전(정지 중일 때)
     let nearest: Enemy | null = null, bestD = Infinity;
     for (const e of this.enemies) { const dx = e.obj.position.x - x, dz = e.obj.position.z - z; const d2 = dx * dx + dz * dz; if (d2 < bestD) { bestD = d2; nearest = e; } }
-    if (nearest && !this.movingNow) { this.playerAngle = Math.atan2(nearest.obj.position.x - x, nearest.obj.position.z - z); this.charRoot.rotation.y = this.playerAngle; }
+    if (nearest && !this.movingNow) this.playerAngle = Math.atan2(nearest.obj.position.x - x, nearest.obj.position.z - z); // 보이는 회전은 update 에서 부드럽게 추종
     // 사거리 내 모든 적 타격
     let hitAny = false;
     this.meleeNow = true;
