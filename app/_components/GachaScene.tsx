@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
-import { FrameStat, FramePlate, FrameButton, FrameBadge } from "./hudFrames";
+import { FrameButton, TopResources } from "./hudFrames";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 뽑기(차원 소환) 풀스크린 씬 — 유저 제공 아트 기반.
@@ -15,6 +15,7 @@ export type GachaSceneProps = {
   gold: number;
   tickets: number;
   selectorTickets: number;
+  shards?: number; // 룬 조각(상단 바 표시용)
   pullTotal: number;
   costSingle: number;
   costTen: number;
@@ -87,7 +88,7 @@ const BTN = {
 };
 
 export default function GachaScene(props: GachaSceneProps) {
-  const { gold, tickets, selectorTickets, pullTotal, costSingle, costTen, milestones, user, onPull, onBack, onLogout } = props;
+  const { gold, tickets, shards = 0, pullTotal, costSingle, costTen, milestones, user, onPull, onBack, onLogout } = props;
 
   const handlePull = useCallback((count: number, payWith: "ticket" | "gold") => {
     playClick();
@@ -114,12 +115,7 @@ export default function GachaScene(props: GachaSceneProps) {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/ui/logo-pandus.webp" alt="팬더스" draggable={false} className="h-11 w-auto select-none sm:h-14" />
         <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <FrameStat src="/ui/chip-gold.webp"   value={gold}    size="44px" panel={{ left: 43, right: 4, top: 24, bottom: 24 }} fontSize="15px" color="#ffe8ad" maxChars={6} glow="rgba(255,196,80,0.55)" />
-          <FrameStat src="/ui/chip-ticket.webp" value={tickets} size="44px" panel={{ left: 46, right: 6, top: 26, bottom: 26 }} fontSize="15px" color="#d6efff" maxChars={4} glow="rgba(90,190,255,0.55)" />
-          {selectorTickets > 0 && <FrameStat src="/ui/chip-star.webp" value={selectorTickets} size="44px" panel={{ left: 46, right: 6, top: 26, bottom: 26 }} fontSize="15px" color="#f1d4ff" maxChars={4} glow="rgba(200,110,255,0.55)" />}
-          {user?.isAdmin
-            ? <FrameBadge src="/ui/badge-admin.webp" size="44px" alt="관리자" glow="rgba(255,80,66,0.6)" />
-            : user && <FramePlate src="/ui/plate-user.webp" text={user.displayName} size="44px" panel={{ left: 14, right: 12, top: 28, bottom: 28 }} fontSize="14px" color="#ece6d4" glow="rgba(210,180,120,0.4)" />}
+          <TopResources gold={gold} tickets={tickets} shards={shards} name={user ? (user.isAdmin ? "관리자" : user.displayName) : null} size="58px" />
           <FrameButton src="/ui/btn-logout.webp" size="44px" onClick={onLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
         </div>
       </div>

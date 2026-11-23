@@ -6,6 +6,7 @@ import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { rigCreature } from "./creatureRig";
 import { buildBossProcClips, BOSS_PROFILES, cutClip as cutBossClip, type ClipSpec } from "./bossAnim";
 
 export interface LoadedCharModel {
@@ -966,7 +967,7 @@ async function loadEnemyTemplateImpl(id: string, outline: boolean): Promise<Enem
   // 레스트 포즈 상태에서 만들어야 하므로 소품 부착/믹서 적용 전에 호출.
   if (id === "reaper") rigScythe(root); // 낫을 피벗으로 분리(절차적 클립이 피벗 방향 제어)
   if (id === "boss_final1") await attachAimWeapon(root, `${base}/weapon_sword.glb`, gltfL, { grip: 0.86, length: 0.72 }); // 대검(몸 키의 72%)
-  const proc = buildBossProcClips(id, root, emb);
+  const proc = buildBossProcClips(id, root, emb) ?? rigCreature(id, root); // 정적 GLB(악마·늑대)는 코드로 뼈대+걷기/공격 클립 생성
   regripSkinnedProps(root, id);
   await attachEnemyProps(root, base, id, gltfL, outline);
   const prof = BOSS_PROFILES[id];

@@ -61,7 +61,7 @@ class OutlineRenderPass extends Pass {
 // 피격/사망 이펙트, ESC 메뉴, 모바일 조이스틱, 사운드, 희귀도 특성.
 // ---------------------------------------------------------------------------
 
-export interface MiniDot { x: number; z: number; t: "n" | "e" | "b" | "h" | "c" | "m"; }
+export interface MiniDot { x: number; z: number; t: "n" | "e" | "b" | "h" | "c" | "m" | "p"; gold?: boolean; }
 export interface BossHud { hp: number; max: number; name: string; }
 export type Rarity = "common" | "rare" | "epic" | "legendary";
 export interface Hud3D {
@@ -411,7 +411,10 @@ export class Engine3D {
   private critBonus = 0; private lifesteal = 0; private killHeal = 0; private xpMult = 1; private bossDmgMult = 1;
   private chapter = 1; private themeIndex = 0; private enemyUid = 1;
 
-  private portal: { group: THREE.Group; x: number; z: number } | null = null;
+  private portal: {
+    group: THREE.Group; x: number; z: number; t: number; gate: THREE.Group; circle: THREE.Mesh;
+    beamMat: THREE.ShaderMaterial; vortexMat: THREE.ShaderMaterial; shards: THREE.Mesh[]; motes: THREE.Points; spd: Float32Array;
+  } | null = null;
 
   private enemies: Enemy[] = []; private projectiles: Projectile[] = []; private pickups: Pickup[] = [];
   private particles: Particle[] = []; private shocks: Shock[] = [];
@@ -6327,26 +6330,123 @@ export class Engine3D {
   }
 
   // ----- 포탈 / 챕터 -----
+  // 차원문(MMORPG 스타일): 바닥 룬 마법진 + 돌 고리 문 + 소용돌이 막(셰이더) + 공전 룬 결정 + 빛기둥 + 상승 입자.
+  // (포인트 조명은 툰 지형에 딱 끊기는 조명 경계가 생겨 쓰지 않는다 — 발광은 가산 블렌딩 재질로)
+  // 문은 항상 카메라 쪽을 향하고(소용돌이가 늘 정면으로 보이게), 등장 시 0.9초에 걸쳐 열린다.
   private spawnPortal(x: number, z: number) {
-    const g = new THREE.Group();
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.7, 0.3, 14, 36), new THREE.MeshStandardMaterial({ color: 0x9b6bff, emissive: 0x7b3bff, emissiveIntensity: 1.6, flatShading: true }));
-    g.add(ring);
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(1.5, 32), new THREE.MeshBasicMaterial({ color: 0xcbb3ff, transparent: true, opacity: 0.5, side: THREE.DoubleSide }));
-    g.add(disc);
-    g.position.set(x, this.terrainHeight(x, z) + 2.2, z);
-    this.toonify(g);
-    this.scene.add(g);
-    this.portal = { group: g, x, z };
-    this.spawnBurst(g.position, 0x9b6bff, 40, 8);
+    const y0 = this.terrainHeight(x, z);
+    const root = new THREE.Group(); root.position.set(x, y0, z);
+    const add = THREE.AdditiveBlending;
+    const glowMat = (color: number, opacity = 1) => { const m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: add, depthWrite: false, side: THREE.DoubleSide }); this.noOutline(m); return m; };
+
+    // 1) 바닥 룬 마법진(캔버스 텍스처) — 천천히 회전
+    const cv = document.createElement("canvas"); cv.width = cv.height = 512;
+    const c2 = cv.getContext("2d")!; const C = 256;
+    c2.strokeStyle = "#d9b8ff"; c2.fillStyle = "#d9b8ff"; c2.shadowColor = "#a46bff"; c2.shadowBlur = 12;
+    for (const [r, w, al] of [[240, 2, 0.55], [226, 1.5, 0.8], [168, 3, 1], [150, 1.5, 1], [70, 3, 1]] as const) { c2.globalAlpha = al; c2.lineWidth = w; c2.beginPath(); c2.arc(C, C, r, 0, Math.PI * 2); c2.stroke(); }
+    c2.globalAlpha = 1; c2.lineWidth = 2.5; // 육망성
+    for (const off of [0, Math.PI / 3]) { c2.beginPath(); for (let i = 0; i <= 3; i++) { const a = off + (i / 3) * Math.PI * 2 - Math.PI / 2; const px = C + Math.cos(a) * 150, py = C + Math.sin(a) * 150; if (i) c2.lineTo(px, py); else c2.moveTo(px, py); } c2.stroke(); }
+    c2.font = "bold 22px serif"; c2.textAlign = "center"; c2.textBaseline = "middle";
+    const glyphs = "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ";
+    for (let i = 0; i < glyphs.length; i++) { const a = (i / glyphs.length) * Math.PI * 2; c2.save(); c2.translate(C + Math.cos(a) * 196, C + Math.sin(a) * 196); c2.rotate(a + Math.PI / 2); c2.fillText(glyphs[i], 0, 0); c2.restore(); }
+    const circleTex = new THREE.CanvasTexture(cv); circleTex.colorSpace = THREE.SRGBColorSpace;
+    const circleMat = new THREE.MeshBasicMaterial({ map: circleTex, transparent: true, opacity: 0.85, blending: add, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }); this.noOutline(circleMat);
+    const circle = new THREE.Mesh(new THREE.CircleGeometry(4.2, 64), circleMat);
+    // 경사진 지형에 반쯤 묻히지 않도록 마법진 범위 안 최고 높이 위에 깐다
+    let hMax = y0;
+    for (let i = 0; i < 16; i++) for (const rr of [2, 4.2]) { const a = (i / 16) * Math.PI * 2; hMax = Math.max(hMax, this.terrainHeight(x + Math.cos(a) * rr, z + Math.sin(a) * rr)); }
+    circle.rotation.x = -Math.PI / 2; circle.position.y = hMax - y0 + 0.08; root.add(circle);
+
+    // 2) 빛기둥(위로 갈수록 사라지는 원통) + 바닥 광채
+    const beamMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: add, side: THREE.DoubleSide,
+      uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(0xa46bff) } },
+      vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      fragmentShader: "uniform float uTime; uniform vec3 uColor; varying vec2 vUv; void main(){ float fade = pow(1.0 - vUv.y, 2.2); float streak = 0.55 + 0.45 * sin(vUv.x * 40.0 + uTime * 3.0 + vUv.y * 6.0); gl_FragColor = vec4(uColor * 1.4, fade * streak * 0.26); }",
+    }); this.noOutline(beamMat);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.9, 18, 40, 1, true), beamMat);
+    beam.position.y = 9; root.add(beam);
+
+    // 3) 문(카메라를 향해 회전하는 그룹) — 돌 고리 + 발광 테두리 + 소용돌이 막
+    const gate = new THREE.Group(); gate.position.y = 3.0; root.add(gate);
+    const stone = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.34, 12, 48), new THREE.MeshStandardMaterial({ color: 0x3a3440, roughness: 0.9, metalness: 0.1, flatShading: true }));
+    gate.add(stone);
+    // 돌 고리에 박힌 룬 돌기 8개
+    for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; const k = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.62, 0.5), new THREE.MeshStandardMaterial({ color: 0x2c2733, roughness: 0.85, flatShading: true })); k.position.set(Math.cos(a) * 2.35, Math.sin(a) * 2.35, 0); k.rotation.z = a; gate.add(k); const rune = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.34), glowMat(0xd9b8ff, 0.95)); rune.position.set(Math.cos(a) * 2.35, Math.sin(a) * 2.35, 0.26); rune.rotation.z = a; gate.add(rune); }
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.07, 8, 64), glowMat(0xc79bff)); gate.add(rim);
+    const vortexMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      uniforms: { uTime: { value: 0 }, uOpen: { value: 0 } },
+      vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      fragmentShader: [
+        "uniform float uTime; uniform float uOpen; varying vec2 vUv;",
+        "float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }",
+        "float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }",
+        "void main(){",
+        "  vec2 p = vUv - 0.5; float r = length(p) * 2.0; if (r > uOpen) discard;",
+        "  float a = atan(p.y, p.x);",
+        "  float sw = a + 3.2 / (r + 0.25) - uTime * 1.6;", // 안으로 빨려드는 나선
+        "  float f = n(vec2(sw * 2.2, r * 5.0 - uTime * 1.2)) * 0.6 + n(vec2(sw * 5.0, r * 11.0)) * 0.4;",
+        "  float arms = 0.5 + 0.5 * sin(sw * 3.0 + f * 3.0);",
+        "  vec3 deep = vec3(0.10, 0.02, 0.22), mid = vec3(0.55, 0.22, 1.0), hot = vec3(1.0, 0.92, 1.0);",
+        "  vec3 col = mix(deep, mid, arms * (0.4 + f * 0.8));",
+        "  col = mix(col, hot, smoothstep(0.35, 0.0, r) * 0.9);",          // 중심의 하얀 핵
+        "  col += mid * smoothstep(uOpen - 0.18, uOpen, r) * 1.6;",          // 가장자리 발광
+        "  float alpha = smoothstep(uOpen, uOpen - 0.06, r) * 0.95;",
+        "  gl_FragColor = vec4(col * 1.35, alpha);",
+        "}",
+      ].join("\n"),
+    }); this.noOutline(vortexMat);
+    const vortex = new THREE.Mesh(new THREE.CircleGeometry(2.05, 64), vortexMat); gate.add(vortex);
+
+    // 4) 고리를 도는 룬 결정 6개
+    const shards: THREE.Mesh[] = [];
+    for (let i = 0; i < 6; i++) { const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), glowMat(0xe2c8ff)); s.scale.y = 1.8; root.add(s); shards.push(s); }
+
+    // 5) 상승하는 빛 입자
+    const PN = 90, pos = new Float32Array(PN * 3), spd = new Float32Array(PN);
+    for (let i = 0; i < PN; i++) { const a = Math.random() * Math.PI * 2, r = Math.random() * 2.6; pos[i * 3] = Math.cos(a) * r; pos[i * 3 + 1] = Math.random() * 9; pos[i * 3 + 2] = Math.sin(a) * r; spd[i] = 1.2 + Math.random() * 2.2; }
+    const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    const pMat = new THREE.PointsMaterial({ color: 0xe6d2ff, size: 0.16, transparent: true, opacity: 0.9, blending: add, depthWrite: false }); this.noOutline(pMat);
+    const motes = new THREE.Points(pGeo, pMat); root.add(motes);
+
+
+    this.toonify(gate); // 돌 고리·룬 돌기만 툰 재질로(발광 재질은 Basic/Shader 라 그대로)
+    root.scale.setScalar(0.01);
+    this.scene.add(root);
+    this.portal = { group: root, x, z, t: 0, gate, circle, beamMat, vortexMat, shards, motes, spd };
+    this.spawnBurst(new THREE.Vector3(x, y0 + 3, z), 0xb37bff, 60, 10);
+    this.spawnBurst(new THREE.Vector3(x, y0 + 0.3, z), 0xe6d2ff, 30, 6);
+    this.sfx.play("teleport", { vol: 0.9 });
   }
   private updatePortal(dt: number) {
-    if (!this.portal) return;
-    this.portal.group.rotation.z += dt * 1.5;
-    const d = Math.hypot(this.player.position.x - this.portal.x, this.player.position.z - this.portal.z);
-    if (d < 2.6) this.advanceChapter();
+    const p = this.portal; if (!p) return;
+    p.t += dt;
+    // 열림: 0.9초 동안 탄성 있게 커짐 + 소용돌이 막이 중심에서 퍼짐
+    const k = Math.min(1, p.t / 0.9), ease = 1 - Math.pow(1 - k, 3) * Math.cos(k * Math.PI * 1.5) * (1 - k);
+    p.group.scale.setScalar(Math.max(0.01, ease));
+    p.vortexMat.uniforms.uTime.value = p.t; p.vortexMat.uniforms.uOpen.value = Math.min(1, Math.max(0, (p.t - 0.25) / 0.7));
+    p.beamMat.uniforms.uTime.value = p.t;
+    // 문은 카메라를 향해(수평 회전만), 살짝 위아래로 떠오름
+    const cam = this.camera.position; p.gate.rotation.y = Math.atan2(cam.x - p.x, cam.z - p.z);
+    p.gate.position.y = 3.0 + Math.sin(p.t * 1.6) * 0.12;
+    p.gate.children[0].rotation.z += dt * 0.15;
+    p.circle.rotation.z += dt * 0.35;
+    p.shards.forEach((s, i) => { const a = p.t * 0.9 + (i / p.shards.length) * Math.PI * 2; s.position.set(Math.cos(a) * 3.3, 3.0 + Math.sin(p.t * 2 + i) * 0.5, Math.sin(a) * 3.3); s.rotation.y += dt * 2.5; });
+    const arr = (p.motes.geometry.getAttribute("position") as THREE.BufferAttribute);
+    for (let i = 0; i < p.spd.length; i++) { let y = arr.getY(i) + p.spd[i] * dt; if (y > 10) y = 0; arr.setY(i, y); }
+    arr.needsUpdate = true;
+    const d = Math.hypot(this.player.position.x - p.x, this.player.position.z - p.z);
+    if (d < 2.6 && p.t > 0.6) this.advanceChapter();
+  }
+  private disposePortal() {
+    const p = this.portal; if (!p) return;
+    this.scene.remove(p.group);
+    p.group.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); const mt = m.material as THREE.Material | THREE.Material[] | undefined; if (mt) (Array.isArray(mt) ? mt : [mt]).forEach((x) => { (x as THREE.MeshBasicMaterial).map?.dispose(); x.dispose(); }); });
+    this.portal = null;
   }
   private advanceChapter() {
-    if (this.portal) { this.scene.remove(this.portal.group); this.portal = null; }
+    if (this.portal) this.disposePortal();
     this.chapter++;
     this.themeIndex = (this.themeIndex + 1) % THEMES.length; this.theme = THEMES[this.themeIndex];
     // 정리
@@ -6638,7 +6738,8 @@ export class Engine3D {
     const dots: MiniDot[] = [];
     for (const e of this.enemies) { if (dots.length >= 140) break; dots.push({ x: e.obj.position.x, z: e.obj.position.z, t: e.isBoss ? "b" : e.isMini ? "b" : e.isElite ? "e" : "n" }); }
     for (const g of this.pickups) { if (g.kind === "heal") dots.push({ x: g.mesh.position.x, z: g.mesh.position.z, t: "h" }); else if (g.kind === "magnet") dots.push({ x: g.mesh.position.x, z: g.mesh.position.z, t: "m" }); }
-    for (const c of this.chests) dots.push({ x: c.x, z: c.z, t: "c" });
+    for (const c of this.chests) dots.push({ x: c.x, z: c.z, t: "c", gold: c.kind === "gold" });
+    if (this.portal) dots.push({ x: this.portal.x, z: this.portal.z, t: "p" });
     const miniE = this.enemies.find((e) => e.isMini) ?? null;
     const bossIn = this.boss || this.portal ? null : Math.max(0, Math.round(this.nextBossTime - this.time));
     this.cb.onHud({

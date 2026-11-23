@@ -1,7 +1,7 @@
 "use client";
 
 import CharacterPreview from "./CharacterPreview";
-import { FrameStat, FramePlate, FrameButton, FrameBadge } from "./hudFrames";
+import { FrameButton, TopResources } from "./hudFrames";
 import {
   CHARACTERS, getCharacter, charEmblem, GRADE_META, CHAR_MAX_LEVEL, upgradeCopyCost, upgradeGoldCost,
 } from "@/lib/game/content3d";
@@ -15,6 +15,7 @@ type GradeUI = { label: string; ring: string; text: string; plate: string; glow:
 export type CharacterSelectSceneProps = {
   save: SaveData;
   user: { displayName: string; isAdmin: boolean } | null;
+  shards?: number; // 룬 조각(상단 바 표시용)
   preview: string;
   grade: Record<string, GradeUI>;
   onPreview: (id: string) => void;
@@ -26,7 +27,7 @@ export type CharacterSelectSceneProps = {
 };
 
 export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
-  const { save, user, preview, grade, onPreview, onSelect, onUpgrade, onClaim, onBack, onLogout } = props;
+  const { save, user, shards = 0, preview, grade, onPreview, onSelect, onUpgrade, onClaim, onBack, onLogout } = props;
   const pc = getCharacter(preview);
 
   return (
@@ -55,12 +56,7 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
 
           {/* 상단바 */}
           <div className="pointer-events-auto absolute z-20 flex flex-wrap items-center justify-end" style={{ right: "calc((100cqw - 100vw) / 2 + 1.2cqw)", top: "calc((56.25cqw - 100dvh) / 2 + 1cqw)", gap: "0.8cqw", maxWidth: "46cqw" }}>
-            <FrameStat src="/ui/chip-gold.webp" value={save.gold} size="3.6cqw" panel={{ left: 43, right: 4, top: 24, bottom: 24 }} fontSize="1.25cqw" color="#ffe8ad" maxChars={6} glow="rgba(255,196,80,0.55)" />
-            <FrameStat src="/ui/chip-ticket.webp" value={save.tickets} size="3.6cqw" panel={{ left: 46, right: 6, top: 26, bottom: 26 }} fontSize="1.25cqw" color="#d6efff" maxChars={4} glow="rgba(90,190,255,0.55)" />
-            {save.selectorTickets > 0 && <FrameStat src="/ui/chip-star.webp" value={save.selectorTickets} size="3.6cqw" panel={{ left: 46, right: 6, top: 26, bottom: 26 }} fontSize="1.25cqw" color="#f1d4ff" maxChars={4} glow="rgba(200,110,255,0.55)" />}
-            {user?.isAdmin
-              ? <FrameBadge src="/ui/badge-admin.webp" size="3.6cqw" alt="관리자" glow="rgba(255,80,66,0.6)" />
-              : user && <FramePlate src="/ui/plate-user.webp" text={user.displayName} size="3.6cqw" panel={{ left: 14, right: 12, top: 28, bottom: 28 }} fontSize="1.12cqw" color="#ece6d4" glow="rgba(210,180,120,0.4)" />}
+            <TopResources gold={save.gold} tickets={save.tickets} shards={shards} name={user ? (user.isAdmin ? "관리자" : user.displayName) : null} size="4.6cqw" fontSize="1.25cqw" nameFont="1.15cqw" />
             <FrameButton src="/ui/btn-logout.webp" size="3.6cqw" onClick={onLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
           </div>
 
