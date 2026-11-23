@@ -42,6 +42,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="ko"
       className={`${geistSans.variable} ${geistMono.variable} ${titleFont.variable} h-full antialiased`}
     >
+      <head>
+        {/* Google Tag (GTM-TPVBM87Z) */}
+        <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-TPVBM87Z" />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());`,
+          }}
+        />
+      </head>
       <body className="min-h-full flex flex-col">{children}</body>
     </html>
   );
