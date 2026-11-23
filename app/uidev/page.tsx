@@ -10,7 +10,7 @@ import GachaScene from "../_components/GachaScene";
 import Game3D, { GameOverPanel } from "../_components/Game3D";
 import { FrameButton, PlateButton, PlateIcon, TopResources } from "../_components/hudFrames";
 import SoundToggle from "../_components/SoundToggle";
-import { CHARACTERS, PULL_COST_SINGLE, PULL_COST_TEN, PULL_MILESTONES } from "@/lib/game/content3d";
+import { CHARACTERS, PULL_COST_SINGLE, PULL_COST_TEN, PULL_TICKET_SINGLE, PULL_TICKET_TEN, PULL_MILESTONES } from "@/lib/game/content3d";
 import { loadProgress, setProgressCache, type Progress } from "@/lib/game/progress3d";
 import { loadSave, setActiveUser, type SaveData } from "@/lib/game/save3d";
 
@@ -48,7 +48,7 @@ function UiDevInner() {
   if (s === "game") return <Game3D opts={{ preview: "monsters", charId: "knight", ability: "knight", startTheme: 0, maxHp: 999999 }} />;
   if (s === "gameover" || s === "gameover-s") { const sv = s === "gameover-s"; return <div className="fixed inset-0" style={{ background: "url(/ui/stage-select-bg.jpg) center/cover" }}><GameOverPanel result={{ kills: 1322, level: 17, time: 217, gold: 486, chapter: 3, survival: sv }} gold={486} reward={{ shards: 16, score: 17287, rank: 1, newBestSurvival: sv } as never} onRestart={() => {}} onExit={() => {}} /></div>; }
   if (s === "guide") return <GuideScene onBack={() => {}} />;
-  if (s === "gacha") return <GachaScene gold={save.gold} tickets={save.tickets} selectorTickets={0} shards={340} pullTotal={37} costSingle={PULL_COST_SINGLE} costTen={PULL_COST_TEN} milestones={PULL_MILESTONES} odds="" user={{ displayName: "테스트", isAdmin: false }} onPull={() => {}} onBack={() => {}} onLogout={() => {}} />;
+  if (s === "gacha") return <GachaScene gold={save.gold} tickets={save.tickets} selectorTickets={0} shards={340} pullTotal={37} costSingle={PULL_COST_SINGLE} costTen={PULL_COST_TEN} ticketCostSingle={PULL_TICKET_SINGLE} ticketCostTen={PULL_TICKET_TEN} milestones={PULL_MILESTONES} odds="" owned={save.owned} user={{ displayName: "테스트", isAdmin: false }} onPull={() => {}} onBack={() => {}} onLogout={() => {}} />;
   return (
     <main className="relative flex min-h-[100dvh] w-full flex-col items-center overflow-y-auto bg-gradient-to-b from-[#0b1020] to-[#05070f] px-4 py-8 text-white">
       <div className="relative z-30 -mt-5 flex w-full flex-wrap items-center justify-between gap-2">

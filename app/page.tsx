@@ -11,7 +11,7 @@ import AuthScreen from "./_components/AuthScreen";
 import SiteFooter from "./_components/SiteFooter";
 import {
   STAGES, STARTER_ID, getCharacter, charEmblem, buildEngineOptions,
-  PULL_COST_SINGLE, PULL_COST_TEN, PULL_MILESTONES,
+  PULL_COST_SINGLE, PULL_COST_TEN, PULL_TICKET_SINGLE, PULL_TICKET_TEN, PULL_MILESTONES,
   type Grade, type StageData,
 } from "@/lib/game/content3d";
 import {
@@ -234,8 +234,11 @@ export default function Home() {
           pullTotal={save.pullTotal}
           costSingle={PULL_COST_SINGLE}
           costTen={PULL_COST_TEN}
+          ticketCostSingle={PULL_TICKET_SINGLE}
+          ticketCostTen={PULL_TICKET_TEN}
           milestones={PULL_MILESTONES}
           odds="일반 70% · 에픽 22% · 레전드 7.5% · 신화 0.5%"
+          owned={save.owned}
           user={user}
           onPull={doPull}
           onBack={() => setScreen("menu")}

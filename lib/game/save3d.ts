@@ -2,7 +2,7 @@
 // 바뀔 때마다 cloud.ts 가 서버로 올린다(어느 기기에서 로그인해도 같은 데이터).
 import {
   CHARACTERS, STARTER_ID, STAGES, GRADE_META, getCharacter,
-  PULL_COST_SINGLE, PULL_COST_TEN, PULL_MILESTONES,
+  PULL_COST_SINGLE, PULL_COST_TEN, PULL_TICKET_SINGLE, PULL_TICKET_TEN, PULL_MILESTONES,
   CHAR_MAX_LEVEL, upgradeCopyCost, upgradeGoldCost, rollGachaChar,
   type Grade,
 } from "./content3d";
@@ -137,13 +137,17 @@ export interface PullOutcome { save: SaveData; results: PullResult[]; unlocked: 
 export function pullCost(count: number): number {
   return count === 10 ? PULL_COST_TEN : PULL_COST_SINGLE * count;
 }
+export function pullTicketCost(count: number): number {
+  return count === 10 ? PULL_TICKET_TEN : PULL_TICKET_SINGLE * count;
+}
 
 // 가챠 뽑기 — payWith: "ticket"(무료 뽑기권) | "gold"(골드 구매)
 export function gachaPull(count: number, payWith: "ticket" | "gold"): PullOutcome {
   const d = loadSave();
   if (payWith === "ticket") {
-    if (d.tickets < count) return { save: d, results: [], unlocked: [], milestones: [], ok: false };
-    d.tickets -= count;
+    const cost = pullTicketCost(count);
+    if (d.tickets < cost) return { save: d, results: [], unlocked: [], milestones: [], ok: false };
+    d.tickets -= cost;
   } else {
     const cost = pullCost(count);
     if (d.gold < cost) return { save: d, results: [], unlocked: [], milestones: [], ok: false };

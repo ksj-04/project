@@ -79,8 +79,10 @@ export function charEmblem(id: string): string {
 export const STARTER_ID = CHARACTERS[0].id;
 
 // ───────── 가챠(인형뽑기) ─────────
-export const PULL_COST_SINGLE = 10;   // 1장 = 10 골드
-export const PULL_COST_TEN = 90;      // 10장 = 90 골드
+export const PULL_COST_SINGLE = 10000;  // 1회 = 10,000 골드
+export const PULL_COST_TEN = 50000;     // 10회 = 50,000 골드
+export const PULL_TICKET_SINGLE = 10;   // 1회 = 뽑기권 10장
+export const PULL_TICKET_TEN = 100;     // 10회 = 뽑기권 100장
 // 등급별 뽑기 확률
 export const GACHA_RATES: Record<Grade, number> = { common: 0.70, epic: 0.22, legendary: 0.075, mythic: 0.005 };
 // 누적 뽑기 횟수 보상(지정 선택권) 마일스톤
