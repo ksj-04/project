@@ -37,6 +37,8 @@ const REAPER_SKILLS = [
 import { SkillRuntime, type SkillHost } from "./skills";
 import { TRAIT_BY_ID, TRAIT_EVO, EVO_LV, TRAIT_TRANS, TRANS_LV, TRANS_COLOR, transEffectText, ACTIVE_TRAITS, traitsFor, skillTraitsFor, legendTraitsFor, palOf, evoEffectText, masteryText, type FxPalette, type TraitDef } from "./traits";
 import { loadCharacterModel, loadEnemyTemplate, loadEnvModel, loadTerrainModel, loadInstanceTemplate, loadMergedTemplate, type LoadedCharModel, type EnemyTemplate } from "./modelLoader";
+import { StageField, stageRawHeight, makeDetailNormal, applyGroundGlow, type StageCollider } from "./stageWorld";
+import { buildStageWorld } from "./stageLandmarks";
 
 // 툰 외곽선(OutlineEffect)으로 씬을 렌더해 컴포저 버퍼에 쓰는 커스텀 패스.
 // 이후 UnrealBloomPass가 발광을 합성한다.
@@ -487,6 +489,8 @@ export class Engine3D {
   /** 지형 판의 아레나 바깥 여유 폭(양쪽 합) — 대형 맵은 산자락이 원경 산맥 발치까지 이어지도록 넓게 */
   private get terrainMargin() { return this.realm ? 220 : 60; }
   private heightmap: Float32Array | null = null; // (hmN+1)^2 그리드 높이값
+  private stageField: StageField | null = null;   // 스테이지 2~8 지형(1m 격자로 구운 테마 지형 · 물/부지 판정)
+  private stageColliders: StageCollider[] = [];   // 스테이지 랜드마크 충돌체(프롭 재배치로 colliders가 초기화돼도 유지)
   private hmN = 256;                              // 그리드 분할 수
   private hmHalf = 0;                             // 그리드가 덮는 월드 반경(= SIZE/2)
   private scatterToken = 0;                       // 초원 인스턴스 프롭 비동기 로드 가드
@@ -699,6 +703,11 @@ export class Engine3D {
   private terrainHeight(x: number, z: number): number {
     // 초원(테마0): Height Map 기반 — 시각 메시와 물리(이동/충돌/몬스터)가 동일 소스를 공유
     if (this.themeIndex === 0 && this.heightmap) return this.sampleHeightmap(x, z);
+    // 스테이지 2~8: 테마별 고유 거시 지형(사구/빙하/용암 강·화산/늪/동굴 벽/뿌리 능선/메사) — 맵 끝은 자연 경계로 솟음
+    if (this.themeIndex !== 0) {
+      const f = this.stageField;
+      return f && f.theme === this.themeIndex ? f.height(x, z) : stageRawHeight(this.themeIndex, this.arena, x, z);
+    }
     const t = this.theme;
     // 스테이지별 고유 지형 형태(사구/봉우리/균열/메사 등) — 각 스테이지 완전히 다른 실루엣
     let h = this.themeHeight(x, z);
@@ -725,6 +734,7 @@ export class Engine3D {
   }
   private inWater(x: number, z: number): boolean {
     if (this.themeIndex === 0 && this.heightmap) return this.grStreamDist(x, z) < 4.2 || (this.realm && Math.hypot(x - RL_LAKE.x, z - RL_LAKE.z) < RL_LAKE.r + 1.5); // 초원: 개울(+대형 맵 호수)
+    if (this.stageField && this.stageField.theme === this.themeIndex) return this.stageField.water(x, z); // 용암 강/독 늪/빙판 호수
     for (const w of this.theme.water) { const dx = x - w.x, dz = z - w.z; if (dx * dx + dz * dz < w.r * w.r) return true; }
     return false;
   }
@@ -1107,7 +1117,9 @@ export class Engine3D {
     this.envGroup.clear(); this.coverChunks = []; this.realmAnim = [];
     this.grWater = undefined; this.grWaterBase = undefined; this.grWaterUniforms = undefined; this.grWindUniforms = undefined; this.grSparkle = undefined; this.grMist = undefined; this.grMistSpeed = undefined; this.ambPts = undefined; this.ambVel = undefined; this.lavaUniforms = undefined; // 이전 개울/폭포/파티클/용암 참조 해제
     // 초원(테마0): Height Map 선생성(지형 메시 버텍스가 이 높이를 사용) / 그 외 테마는 절차적 공식 유지
-    if (this.themeIndex === 0) this.buildHeightmap(); else this.heightmap = null;
+    if (this.themeIndex === 0) { this.buildHeightmap(); this.stageField = null; }
+    else { this.heightmap = null; this.stageField = new StageField(this.themeIndex, this.arena, this.arena * 2 + this.terrainMargin); }
+    this.stageColliders = [];
     this.scene.background = new THREE.Color(this.theme.fog);
     // 테마별 안개(near/far) — 늪·용암은 짙게, 사막·초원은 멀리까지
     const fogND: [number, number][] = [[112, 325], [155, 400], [95, 280], [60, 210], [50, 185], [75, 235], [85, 255], [120, 340]];
@@ -1214,22 +1226,14 @@ export class Engine3D {
         colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
       }
     } else {
-      // 테마별 다중존 색 — 저지대(어두움)↔고지(강조색) + 급경사 노출암 + 노이즈 변주 + 베이크드 AO (각 테마 고유색이라 스테이지마다 distinct)
-      const nrm = geo.attributes.normal;
-      const base = new THREE.Color(this.theme.ground);
-      const darkC = base.clone().multiplyScalar(0.55);
-      const peakC = base.clone().lerp(new THREE.Color(this.theme.accent), 0.3);
-      const rockC = base.clone().multiplyScalar(0.62).lerp(new THREE.Color(0x101010), 0.12);
+      // 스테이지 2~8: 테마별 고유 팔레트(사구 마루/미끄럼면, 눈·빙판, 현무암+발광 균열, 늪 진흙·이끼, 수정 광맥, 부엽토, 붉은 지층) + 베이크드 AO
+      const nrm = geo.attributes.normal, field = this.stageField!;
       const c = new THREE.Color();
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), z = -pos.getY(i), y = pos.getZ(i);
-        const hN = THREE.MathUtils.clamp((y + 8) / 28, 0, 1);
-        if (hN < 0.5) c.copy(darkC).lerp(base, hN / 0.5); else c.copy(base).lerp(peakC, (hN - 0.5) / 0.5);
         const slope = THREE.MathUtils.clamp(1 - nrm.getZ(i), 0, 1);
-        c.lerp(rockC, this.smoothstep(0.3, 0.72, slope));                 // 급경사 = 노출암
-        c.multiplyScalar(0.88 + this.valueNoise(x * 0.3, z * 0.3) * 0.22); // 면 단조로움 방지
         const hn = (gridH(x + 2.2, z) + gridH(x - 2.2, z) + gridH(x, z + 2.2) + gridH(x, z - 2.2)) * 0.25;
-        c.multiplyScalar(1 - THREE.MathUtils.clamp((hn - y) * 0.08, 0, 0.24)); // 베이크드 AO
+        field.color(x, z, y, slope, (hn - y) * 0.09, c);
         colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
       }
     }
@@ -1241,8 +1245,11 @@ export class Engine3D {
       terrainMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, flatShading: false, metalness: 0, roughness: 1, map: set.map, normalMap: set.normal, roughnessMap: set.rough });
       terrainMat.normalScale.set(0.7, 0.7);
     } else {
-      terrainMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, vertexColors: true });
-      terrainMat.map = this.makeGroundTexture(); // 스타일라이즈드 바닥결
+      // 스무스 셰이딩 + 테마 디테일 노멀(사구 물결/눈결/균열/이끼/결정면/낙엽/점토) — 색은 버텍스 팔레트가 담당
+      const t = this.themeIndex, aniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      terrainMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: t === 2 ? 0.72 : 0.96, metalness: 0, flatShading: false, vertexColors: true, normalMap: makeDetailNormal(t, this.arena / 2.6, aniso) });
+      terrainMat.normalScale.set(0.85, 0.85);
+      if (t === 3 || t === 5) applyGroundGlow(terrainMat, t); // 용암 균열·수정 광맥 발광(픽셀 셰이더 — 정점 해상도와 무관하게 선명)
     }
     this.noOutline(terrainMat);
     const terrain = new THREE.Mesh(geo, terrainMat);
@@ -1258,7 +1265,8 @@ export class Engine3D {
     }
     // 맵 끝 고정 벽 (아주 높은 돌벽) — 바닥 깊이 아래(-18)까지 내려 파인 곳도 모두 막음
     // 대형 맵은 벽 없이 산자락이 경계(이동 제한은 코드로 처리) → 지평선 원경이 끊기지 않음
-    if (!this.realm) {
+    // 스테이지 2~8도 벽 없음 — 지형이 맵 끝에서 설산·절벽·동굴 벽 등 자연 경계로 솟아오름
+    if (!this.realm && this.themeIndex === 0) {
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x6b6256, roughness: 1, flatShading: true, side: THREE.DoubleSide });
     const WALL_H = 56, WALL_Y = 10; // 상단 +38, 하단 -18
     const wall = new THREE.Mesh(new THREE.CylinderGeometry(this.arena + 2, this.arena + 2, WALL_H, 128, 1, true), wallMat);
@@ -1289,10 +1297,17 @@ export class Engine3D {
       // 도형 폴백 프롭(600여 개 × 고유 지오메트리/재질)을 먼저 만들었다가 곧바로 GLB로 갈아끼우던 낭비 제거 —
       // GLB 에셋(작고 캐시됨)이 준비되면 바로 배치하고, 로드에 실패했을 때만 폴백(ensureEnvModels).
       this.colliders = [];
-      this.envStandardize(this.envGroup); // 환경은 리얼 PBR(툰X)
-      // GLB 프롭 로드(→ spawnProps(true)가 colliders 재구성) 완료 후 시그니처+히어로 배치 → 충돌체 리셋 경쟁 방지
+      this.envStandardize(this.envGroup); // 환경(지형)은 리얼 PBR(툰X) — 랜드마크는 이후에 만들어 셰이더·발광 유지
+      // 스테이지 랜드마크(절차적 고퀄 지형물 + 용암/늪/빙판/모래폭풍 셰이더) — 즉시 배치, 충돌체는 stageColliders로 보존
+      buildStageWorld({
+        theme: this.themeIndex, arena: this.arena, size: this.arena * 2 + this.terrainMargin,
+        group: this.envGroup, colliders: this.stageColliders, anim: this.realmAnim, field: this.stageField!,
+        aniso: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+      });
+      this.colliders.push(...this.stageColliders);
+      // GLB 프롭 로드(→ spawnProps(true)가 colliders 재구성) 완료 후 히어로 배치 → 충돌체 리셋 경쟁 방지
       const th = this.themeIndex;
-      void this.ensureEnvModels().then(() => { if (this.destroyed || this.themeIndex !== th) return; this.buildThemeSignature(); this.buildThemeHeroProps(); });
+      void this.ensureEnvModels().then(() => { if (this.destroyed || this.themeIndex !== th) return; this.buildThemeHeroProps(); });
       // 지형 GLB는 모두 같은 메시의 색만 바뀐 것(모양 동일)이라 미사용 → 테마별 고유 절차적 지형 유지
       this.ensureGroundCover(); // 테마별 초밀도 지면 커버(InstancedMesh)
     }
@@ -2106,106 +2121,38 @@ export class Engine3D {
   private async buildThemeHeroProps() {
     interface LM { a: string; x: number; z: number; h: number; r?: number; climb?: boolean; sink?: number }
     interface SC { a: string; count: number; h: [number, number]; inner: number; r?: number; climb?: boolean; sink?: number }
+    // 스테이지 2~8은 절차적 랜드마크(stageLandmarks)가 주인공 — 1스테이지용 유적·분수대·마차·캠핑장 GLB를 재사용하지 않고,
+    // 각 테마 분위기에 맞는 바위/고사목/이끼만 랜드마크 부지·물을 피해 자연 산포.
     const CFG: Record<number, { landmarks: LM[]; scatter: SC[] }> = {
-      1: { // 사막 — 폐허·고사목·바위·버려진 야영지(녹색 나무/이끼 제외)
-        landmarks: [
-          { a: "유적", x: -70, z: 30, h: 8.5, r: 5, climb: true },
-          { a: "분수대", x: -18, z: -12, h: 3.6, r: 2.6 },   // 마른 오아시스 분수
-          { a: "낡은 마차", x: 36, z: 34, h: 2.9, r: 2.2 },
-          { a: "버려진 캠핑장", x: 45, z: 42, h: 2.6, r: 3.0 },
-          { a: "비석", x: -62, z: 38, h: 2.1, r: 0.8 },
-          { a: "비석", x: -78, z: 24, h: 2.3, r: 0.8 },
-        ],
-        scatter: [
-          { a: "바위", count: 20, h: [2.4, 5.2], inner: 20, r: 2.2, climb: true },
-          { a: "죽은 나무", count: 16, h: [6, 9], inner: 22, r: 1.3 },
-          { a: "비석", count: 8, h: [1.7, 2.6], inner: 24, r: 0.8 },
-        ],
-      },
-      2: { // 설원 — 눈 덮인 폐허·고사목·바위(얼어붙은 분수)
-        landmarks: [
-          { a: "유적", x: -64, z: -34, h: 8.0, r: 5, climb: true },
-          { a: "분수대", x: 20, z: 14, h: 3.6, r: 2.6 },      // 얼어붙은 분수
-          { a: "낡은 마차", x: -34, z: 40, h: 2.9, r: 2.2 },
-          { a: "버려진 캠핑장", x: -42, z: 48, h: 2.6, r: 3.0 },
-          { a: "비석", x: -56, z: -26, h: 2.1, r: 0.8 },
-          { a: "비석", x: -72, z: -40, h: 2.3, r: 0.8 },
-        ],
-        scatter: [
-          { a: "바위", count: 22, h: [2.2, 5.0], inner: 20, r: 2.2, climb: true },
-          { a: "죽은 나무", count: 18, h: [6, 9], inner: 22, r: 1.3 },
-          { a: "비석", count: 7, h: [1.7, 2.5], inner: 24, r: 0.8 },
-        ],
-      },
-      3: { // 용암 — 갈라진 대지의 그을린 신전·화산암·탄 고사목(분수/캠핑 제외)
-        landmarks: [
-          { a: "유적", x: -58, z: 22, h: 8.5, r: 5, climb: true },   // 그을린 고대 신전
-          { a: "낡은 마차", x: 40, z: -30, h: 2.9, r: 2.2 },          // 불탄 마차 잔해
-          { a: "비석", x: -50, z: 30, h: 2.2, r: 0.8 },
-          { a: "비석", x: -66, z: 16, h: 2.0, r: 0.8 },
-        ],
-        scatter: [
-          { a: "바위", count: 28, h: [2.6, 6.0], inner: 20, r: 2.3, climb: true }, // 화산암 다수
-          { a: "죽은 나무", count: 20, h: [5, 8.5], inner: 22, r: 1.3 },            // 탄 고사목
-          { a: "비석", count: 6, h: [1.6, 2.4], inner: 24, r: 0.8 },
-        ],
-      },
-      4: { // 독기 늪지 — 이끼 낀 폐허·늪 고사목·이끼 바위(이끼 다수)
-        landmarks: [
-          { a: "유적", x: -50, z: -30, h: 7.5, r: 5, climb: true },  // 이끼 낀 폐허
-          { a: "낡은 마차", x: 34, z: 30, h: 2.9, r: 2.2 },           // 늪에 빠진 마차
-          { a: "비석", x: -42, z: -22, h: 2.1, r: 0.8 },
-          { a: "비석", x: -58, z: -36, h: 2.3, r: 0.8 },
-        ],
-        scatter: [
-          { a: "죽은 나무", count: 22, h: [5.5, 9], inner: 20, r: 1.3 }, // 늪 고사목
-          { a: "바위", count: 16, h: [2.0, 4.2], inner: 22, r: 2.0, climb: true }, // 이끼 바위
-          { a: "이끼", count: 26, h: [0.4, 0.9], inner: 10, sink: 0.05 }, // 이끼 다수(늪 바닥)
-          { a: "비석", count: 6, h: [1.6, 2.4], inner: 24, r: 0.8 },
-        ],
-      },
-      5: { // 수정 동굴 — 고대 수정 신전·수정 박힌 암석(동굴 바닥 이끼). 나무/분수/마차 제외
-        landmarks: [
-          { a: "유적", x: -48, z: 26, h: 8.0, r: 5, climb: true },   // 고대 수정 신전
-          { a: "비석", x: -40, z: 34, h: 2.2, r: 0.8 },
-          { a: "비석", x: -56, z: 20, h: 2.0, r: 0.8 },
-        ],
-        scatter: [
-          { a: "바위", count: 30, h: [2.4, 5.6], inner: 18, r: 2.3, climb: true }, // 수정 박힌 암석 다수
-          { a: "비석", count: 8, h: [1.6, 2.6], inner: 22, r: 0.8 },
-          { a: "이끼", count: 16, h: [0.35, 0.8], inner: 12, sink: 0.05 },          // 동굴 바닥 이끼
-        ],
-      },
-      6: { // 고목의 숲 — 거대 고사목 위주의 울창한 숲(나무 적극 활용)
-        landmarks: [
-          { a: "유적", x: -56, z: 28, h: 8.0, r: 5, climb: true },   // 이끼 낀 폐허
-          { a: "낡은 마차", x: 32, z: -34, h: 2.9, r: 2.2 },
-          { a: "비석", x: -48, z: 36, h: 2.2, r: 0.8 },
-          { a: "비석", x: -64, z: 20, h: 2.0, r: 0.8 },
-        ],
-        scatter: [
-          { a: "죽은 나무", count: 26, h: [7, 11], inner: 20, r: 1.4 }, // 고사목 다수
-          { a: "큰나무", count: 14, h: [9, 13], inner: 22, r: 1.4 },    // 거대 고목
-          { a: "긴 나무", count: 12, h: [11, 15], inner: 22, r: 1.3 },  // 키 큰 고목
-          { a: "바위", count: 14, h: [2.0, 4.4], inner: 20, r: 2.0, climb: true },
-          { a: "이끼", count: 20, h: [0.4, 0.9], inner: 12, sink: 0.05 },
-          { a: "비석", count: 6, h: [1.6, 2.4], inner: 24, r: 0.8 },
-        ],
-      },
-      7: { // 메마른 황야 — 메사/협곡의 바위·마른 고사목·폐허(녹색/분수 제외)
-        landmarks: [
-          { a: "유적", x: -58, z: -24, h: 8.0, r: 5, climb: true },
-          { a: "낡은 마차", x: 36, z: 32, h: 2.9, r: 2.2 },
-          { a: "버려진 캠핑장", x: 44, z: 38, h: 2.6, r: 3.0 },
-          { a: "비석", x: -50, z: -16, h: 2.2, r: 0.8 },
-          { a: "비석", x: -66, z: -30, h: 2.0, r: 0.8 },
-        ],
-        scatter: [
-          { a: "바위", count: 26, h: [2.6, 6.2], inner: 18, r: 2.4, climb: true }, // 메사 바위 다수
-          { a: "죽은 나무", count: 14, h: [5, 8], inner: 22, r: 1.3 },              // 마른 고사목
-          { a: "비석", count: 8, h: [1.6, 2.6], inner: 24, r: 0.8 },
-        ],
-      },
+      1: { landmarks: [], scatter: [ // 사막 — 사암 바위·말라죽은 고목
+        { a: "바위", count: 5, h: [2.4, 5.2], inner: 24, r: 2.2, climb: true },
+        { a: "죽은 나무", count: 4, h: [5, 8], inner: 26, r: 1.3 },
+      ] },
+      2: { landmarks: [], scatter: [ // 설원 — 눈 덮인 바위·얼어붙은 고사목
+        { a: "바위", count: 6, h: [2.2, 5.0], inner: 22, r: 2.2, climb: true },
+        { a: "죽은 나무", count: 5, h: [6, 9], inner: 24, r: 1.3 },
+      ] },
+      3: { landmarks: [], scatter: [ // 용암 — 화산암·탄 고사목
+        { a: "바위", count: 6, h: [2.6, 6.0], inner: 22, r: 2.3, climb: true },
+        { a: "죽은 나무", count: 5, h: [5, 8.5], inner: 24, r: 1.3 },
+      ] },
+      4: { landmarks: [], scatter: [ // 늪지 — 이끼 바위·늪 바닥 이끼
+        { a: "바위", count: 4, h: [2.0, 4.2], inner: 22, r: 2.0, climb: true },
+        { a: "이끼", count: 10, h: [0.4, 0.9], inner: 10, sink: 0.05 },
+      ] },
+      5: { landmarks: [], scatter: [ // 수정 동굴 — 암석·동굴 이끼
+        { a: "바위", count: 6, h: [2.4, 5.6], inner: 20, r: 2.3, climb: true },
+        { a: "이끼", count: 5, h: [0.35, 0.8], inner: 12, sink: 0.05 },
+      ] },
+      6: { landmarks: [], scatter: [ // 고목의 숲 — 고사목·이끼 바위·이끼
+        { a: "죽은 나무", count: 6, h: [7, 11], inner: 22, r: 1.4 },
+        { a: "바위", count: 4, h: [2.0, 4.4], inner: 20, r: 2.0, climb: true },
+        { a: "이끼", count: 8, h: [0.4, 0.9], inner: 12, sink: 0.05 },
+      ] },
+      7: { landmarks: [], scatter: [ // 황야 — 메사 바위·마른 고사목
+        { a: "바위", count: 6, h: [2.6, 6.2], inner: 20, r: 2.4, climb: true },
+        { a: "죽은 나무", count: 4, h: [5, 8], inner: 24, r: 1.3 },
+      ] },
     };
     const theme = this.themeIndex;
     const cfg = CFG[theme]; if (!cfg || this.destroyed) return;
@@ -2234,121 +2181,9 @@ export class Engine3D {
         t++;
         const a = rng() * Math.PI * 2, rr = Math.sqrt(rng()) * (this.arena - 8);
         const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
-        if (rr < sc.inner || this.inWater(x, z)) continue;
+        if (rr < sc.inner || this.inWater(x, z) || this.stageField?.reserved(x, z, 3)) continue;
         await place(sc.a, x, z, sc.h[0] + rng() * (sc.h[1] - sc.h[0]), { r: sc.r, climb: sc.climb, sink: sc.sink });
         n++;
-      }
-    }
-  }
-
-  // 흐르는 용암 ShaderMaterial — 노이즈 기반 뜨거운 균열 + 굳은 표면, HDR 발광(블룸). fog 미적용(발광 초점).
-  private makeLavaMaterial(uni: { uTime: { value: number } }, bright: number): THREE.ShaderMaterial {
-    const m = new THREE.ShaderMaterial({
-      uniforms: { uTime: uni.uTime, uBright: { value: bright } }, fog: false, side: THREE.DoubleSide,
-      vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-      fragmentShader: `uniform float uTime; uniform float uBright; varying vec3 vP;
-        float hash(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5); }
-        float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); float a = hash(i), b = hash(i + vec2(1,0)), c = hash(i + vec2(0,1)), d = hash(i + vec2(1,1)); return mix(mix(a, b, f.x), mix(c, d, f.x), f.y); }
-        void main(){
-          vec2 p = vP.xz * 0.25 + vP.y * 0.12;
-          float f = noise(p + uTime * 0.25) + 0.5 * noise(p * 2.3 - uTime * 0.4);
-          float crust = smoothstep(0.75, 1.4, f);                 // 검게 굳은 표면 조각
-          float hot = smoothstep(0.2, 1.1, f);                    // 뜨거운 용암
-          vec3 glow = mix(vec3(0.5, 0.06, 0.0), vec3(2.8, 1.05, 0.12), hot) * uBright; // HDR → 블룸
-          vec3 col = mix(glow, vec3(0.05, 0.02, 0.02), crust * 0.85);
-          gl_FragColor = vec4(col, 1.0);
-        }`,
-    });
-    this.noOutline(m); return m;
-  }
-  // 제목별 시그니처 지형물 — 스테이지1 랜드마크처럼 절차적 생성(피라미드/화산/빙첨탑/거대수정/세계수/바위아치).
-  // 각 스테이지 "높은 지형 1개" 역할 + noOutline + 충돌체. ensureEnvModels 이후 호출돼 colliders 생존.
-  private buildThemeSignature() {
-    const rng = this.makeRng(0x5169 + this.themeIndex);
-    const noOut = (m: THREE.Material) => this.noOutline(m);
-    const gyAt = (x: number, z: number) => this.terrainHeight(x, z);
-    switch (this.themeIndex) {
-      case 1: { // 사막 — 계단식 피라미드
-        const px = -8, pz = -58, gy = gyAt(px, pz);
-        const mat = new THREE.MeshStandardMaterial({ color: 0xd8c08a, roughness: 1, flatShading: true }); noOut(mat);
-        const g = new THREE.Group(); g.position.set(px, gy - 0.3, pz);
-        const layers = 7, base = 28, step = 3.2;
-        for (let i = 0; i < layers; i++) { const s = base - i * (base / layers); const b = new THREE.Mesh(new THREE.BoxGeometry(s, step, s), mat); b.position.y = i * step + step / 2; b.castShadow = true; b.receiveShadow = true; g.add(b); }
-        const capMat = new THREE.MeshStandardMaterial({ color: 0xffd27a, emissive: 0xffa030, emissiveIntensity: 0.8, roughness: 0.4, flatShading: true }); noOut(capMat);
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(2.4, 3.6, 4), capMat); cap.position.y = layers * step + 1.8; cap.rotation.y = Math.PI / 4; cap.castShadow = true; g.add(cap);
-        this.envGroup.add(g); this.colliders.push({ x: px, z: pz, r: base * 0.5, top: gy + layers * step, climb: true });
-        break;
-      }
-      // 설원(case 2): 대형 빙하 시그니처 제거(요청) — 시그니처 없음
-      case 3: { // 용암 — 화산(흐르는 용암 분화구 + 옆면 용암 줄기)
-        const vx = 10, vz = -52, gy = gyAt(vx, vz);
-        const rock = new THREE.MeshStandardMaterial({ color: 0x241612, roughness: 1, flatShading: true }); noOut(rock);
-        const cone = new THREE.Mesh(new THREE.CylinderGeometry(6, 22, 26, 12, 1, true), rock); cone.position.set(vx, gy + 13, vz); cone.castShadow = true; cone.receiveShadow = true; this.envGroup.add(cone);
-        const inner = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.6, 26, 12, 1, true), rock); inner.position.set(vx, gy + 13, vz); this.envGroup.add(inner); // 내벽(속 비침 방지)
-        const uni = this.lavaUniforms = { uTime: { value: 0 } };
-        const lavaMat = this.makeLavaMaterial(uni, 1.0);   // 분화구 용암(밝게)
-        const crater = new THREE.Mesh(new THREE.CircleGeometry(6, 24), lavaMat); crater.rotation.x = -Math.PI / 2; crater.position.set(vx, gy + 25.8, vz); this.envGroup.add(crater);
-        // 옆면 용암 줄기 — 분화구에서 흘러내리는 발광 띠
-        const streamMat = this.makeLavaMaterial(uni, 0.9);
-        for (let i = 0; i < 5; i++) {
-          const ang = (i / 5) * Math.PI * 2 + rng() * 0.5;
-          const strip = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 24, 1, 8), streamMat);
-          const rr = 14; strip.position.set(vx + Math.cos(ang) * rr, gy + 13, vz + Math.sin(ang) * rr);
-          strip.lookAt(vx, gy + 26, vz); strip.rotateX(Math.PI / 2 - 0.35); // 경사면을 따라 기울임
-          this.envGroup.add(strip);
-        }
-        this.colliders.push({ x: vx, z: vz, r: 20, top: gy + 24, climb: false }); // 진입 차단(속으로 못 들어감)
-        break;
-      }
-      case 4: { // 늪지 — 거대 뒤틀린 고목
-        const sx = -6, sz = -50, gy = gyAt(sx, sz), geo = this.makeProceduralTree("giant2");
-        if (geo) { const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }); noOut(mat); const m = new THREE.Mesh(geo, mat); m.scale.setScalar(20); m.position.set(sx, gy, sz); m.rotation.y = rng() * Math.PI; m.castShadow = true; this.envGroup.add(m); this.colliders.push({ x: sx, z: sz, r: 3, top: gy + 18, climb: false }); }
-        break;
-      }
-      case 5: { // 수정 동굴 — 거대 수정 군집(발광)
-        const cx = -6, cz = 30, gy = gyAt(cx, cz);
-        const crys = new THREE.MeshStandardMaterial({ color: 0x8be9ff, emissive: 0x2f9fe0, emissiveIntensity: 1.6, roughness: 0.2, metalness: 0.2, flatShading: true }); noOut(crys);
-        const g = new THREE.Group(); g.position.set(cx, gy, cz);
-        for (let i = 0; i < 6; i++) { const h = 12 + rng() * 16; const sp = new THREE.Mesh(new THREE.ConeGeometry(1.4 + rng() * 1.8, h, 6), crys); sp.position.set((rng() - 0.5) * 9, h / 2, (rng() - 0.5) * 9); sp.rotation.set((rng() - 0.5) * 0.4, rng() * Math.PI, (rng() - 0.5) * 0.4); sp.castShadow = true; g.add(sp); }
-        this.envGroup.add(g); this.colliders.push({ x: cx, z: cz, r: 7, top: gy + 4, climb: false });
-        break;
-      }
-      case 6: { // 고목 숲 — 세계수(초거대 고목)
-        const tx = -6, tz = -52, gy = gyAt(tx, tz), geo = this.makeProceduralTree("giant1");
-        if (geo) { const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }); noOut(mat); const m = new THREE.Mesh(geo, mat); m.scale.setScalar(28); m.position.set(tx, gy, tz); m.castShadow = true; this.envGroup.add(m); this.colliders.push({ x: tx, z: tz, r: 3.6, top: gy + 24, climb: false }); }
-        break;
-      }
-      case 7: { // 황야 — 부서진 건물(폐허): 들쭉날쭉 무너진 외벽 + 기울어진 벽 + 쓰러진 기둥 + 잔해 더미
-        const bx = -8, bz = -52;
-        let gy = Infinity; // footprint 최소 지형 높이 → 공중부양 방지
-        for (let sx = -14; sx <= 14; sx += 7) for (let sz = -11; sz <= 11; sz += 5.5) gy = Math.min(gy, this.terrainHeight(bx + sx, bz + sz));
-        const concrete = new THREE.MeshStandardMaterial({ color: 0x8f877a, roughness: 1, flatShading: true }); noOut(concrete);
-        const stain = new THREE.MeshStandardMaterial({ color: 0x6f675b, roughness: 1, flatShading: true }); noOut(stain);
-        const pick = () => rng() < 0.3 ? stain : concrete;
-        const g = new THREE.Group(); g.position.set(bx, gy, bz);
-        const FOUND = 3.0; // 지면 아래 기초 → 지형 굴곡에도 항상 땅에 박힘(뜨지 않음)
-        // 벽 = 조각(slat)들의 들쭉날쭉한 줄 — 조각마다 높이 다르고 일부는 완전히 무너짐
-        const addWall = (cx: number, cz: number, len: number, baseH: number, d: number, alongZ: boolean) => {
-          const slats = Math.max(2, Math.round(len / 2.2)), sw = len / slats;
-          for (let i = 0; i < slats; i++) {
-            if (rng() < 0.2) continue; // 무너진 틈
-            const hh = baseH * (0.4 + rng() * 0.8), H = hh + FOUND, t = -len / 2 + sw * (i + 0.5);
-            const lx = alongZ ? cx : cx + t, lz = alongZ ? cz + t : cz;
-            const geo = alongZ ? new THREE.BoxGeometry(d * (0.9 + rng() * 0.2), H, sw * 0.98) : new THREE.BoxGeometry(sw * 0.98, H, d * (0.9 + rng() * 0.2));
-            const m = new THREE.Mesh(geo, pick()); m.position.set(lx, (hh - FOUND) / 2, lz); m.rotation.set((rng() - 0.5) * 0.03, 0, (rng() - 0.5) * 0.03); m.castShadow = true; m.receiveShadow = true; g.add(m);
-            if (hh > 1.2) this.colliders.push({ x: bx + lx, z: bz + lz, r: Math.max(1.2, d * 0.7), top: gy + hh, climb: false });
-          }
-        };
-        addWall(0, -9, 26, 8.5, 1.5, false);  // 뒷벽(비교적 높음)
-        addWall(-13, 0, 19, 6.0, 1.5, true);  // 좌벽(반파)
-        addWall(13, 1, 12, 3.2, 1.5, true);   // 우벽(낮게 무너짐)
-        addWall(-8, 9, 9, 6.5, 1.5, false);   // 앞벽 조각(문 틈)
-        addWall(8, 9, 7, 3.5, 1.5, false);    // 앞벽 조각
-        for (let i = 0; i < 2; i++) { const px = (rng() - 0.5) * 16, pz = (rng() - 0.5) * 10; const m = new THREE.Mesh(new THREE.BoxGeometry(5 + rng() * 3, 5, 1.4), pick()); m.position.set(px, 1.4, pz); m.rotation.set((rng() - 0.5) * 0.3, rng() * Math.PI, 0.5 + rng() * 0.4); m.castShadow = true; g.add(m); } // 기울어 무너진 벽 조각
-        for (let i = 0; i < 5; i++) { const px = (rng() - 0.5) * 20, pz = (rng() - 0.5) * 13, ph = 2 + rng() * 4.5; const col = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.9, ph, 7), pick()); const fallen = rng() < 0.4; if (fallen) { col.position.set(px, 0.7, pz); col.rotation.set(Math.PI / 2, 0, rng() * Math.PI); } else { col.position.set(px, ph / 2, pz); col.rotation.z = (rng() - 0.5) * 0.15; this.colliders.push({ x: bx + px, z: bz + pz, r: 1.0, top: gy + ph, climb: false }); } col.castShadow = true; g.add(col); } // 부러진/쓰러진 기둥
-        for (let c = 0; c < 3; c++) { const cx2 = (rng() - 0.5) * 22, cz2 = (rng() - 0.5) * 15; for (let i = 0; i < 5; i++) { const s = 0.7 + rng() * 1.8; const b = new THREE.Mesh(new THREE.BoxGeometry(s, s * 0.7, s), pick()); b.position.set(cx2 + (rng() - 0.5) * 3, s * 0.3, cz2 + (rng() - 0.5) * 3); b.rotation.set((rng() - 0.5) * 0.6, rng() * Math.PI, (rng() - 0.5) * 0.6); b.castShadow = true; g.add(b); } } // 잔해 더미(군집)
-        this.envGroup.add(g);
-        break;
       }
     }
   }
@@ -2750,13 +2585,13 @@ export class Engine3D {
   private groundCoverCfg(): { asset: string; count: number; tint: number; scale: [number, number]; basic?: boolean }[] {
     switch (this.themeIndex) {
       case 0: return [{ asset: "bl_grassblade", count: 135000, tint: 0xffffff, scale: [0.9, 1.8] }];                                   // 초원: 울창한 잔디
-      case 1: return [{ asset: "bl_grassblade", count: 22000, tint: 0xc3a85c, scale: [0.55, 1.0] }, { asset: "bl_pebble", count: 16000, tint: 0xd8c48a, scale: [0.7, 1.5] }]; // 사막: 마른풀+모래자갈
-      case 2: return [{ asset: "bl_grassblade", count: 10000, tint: 0xb6bcae, scale: [0.5, 0.9] }, { asset: "bl_pebble", count: 9000, tint: 0xe6edf4, scale: [0.6, 1.2] }];    // 설원: 성긴 마른풀+눈알갱이
-      case 3: return [{ asset: "bl_ember", count: 18000, tint: 0xffffff, scale: [0.5, 1.1], basic: true }, { asset: "bl_pebble", count: 12000, tint: 0x3a2a22, scale: [0.5, 1.0] }]; // 용암: 빛나는 잉걸+검은돌
-      case 4: return [{ asset: "bl_grassblade", count: 95000, tint: 0x9ec47e, scale: [0.9, 1.6] }];                                    // 늪: 어두운 잔디
-      case 5: return [{ asset: "bl_shard", count: 19000, tint: 0xffffff, scale: [0.55, 1.2], basic: true }, { asset: "bl_pebble", count: 9000, tint: 0x6c7088, scale: [0.5, 1.0] }]; // 수정: 작은 결정+돌
-      case 6: return [{ asset: "bl_grassblade", count: 62000, tint: 0xcabf78, scale: [0.85, 1.4] }, { asset: "bl_pebble", count: 9000, tint: 0x7c6a4e, scale: [0.5, 1.1] }];   // 고목: 마른풀+돌
-      case 7: return [{ asset: "bl_grassblade", count: 24000, tint: 0xc2a868, scale: [0.55, 1.0] }, { asset: "bl_pebble", count: 18000, tint: 0x9a8260, scale: [0.6, 1.4] }];  // 황야: 마른풀+자갈
+      case 1: return [{ asset: "bl_grassblade", count: 13000, tint: 0xc3a85c, scale: [0.55, 1.0] }, { asset: "bl_pebble", count: 9000, tint: 0xd8c48a, scale: [0.7, 1.5] }]; // 사막: 마른풀+모래자갈
+      case 2: return [{ asset: "bl_grassblade", count: 6000, tint: 0xb6bcae, scale: [0.5, 0.9] }, { asset: "bl_pebble", count: 5500, tint: 0xe6edf4, scale: [0.6, 1.2] }];    // 설원: 성긴 마른풀+눈알갱이
+      case 3: return [{ asset: "bl_ember", count: 3500, tint: 0xffffff, scale: [0.5, 1.1], basic: true }, { asset: "bl_pebble", count: 7000, tint: 0x3a2a22, scale: [0.5, 1.0] }]; // 용암: 빛나는 잉걸+검은돌
+      case 4: return [{ asset: "bl_grassblade", count: 20000, tint: 0x7e8a62, scale: [0.9, 1.6] }];                                    // 늪: 어두운 잔디
+      case 5: return [{ asset: "bl_shard", count: 3200, tint: 0xffffff, scale: [0.55, 1.2], basic: true }, { asset: "bl_pebble", count: 5500, tint: 0x6c7088, scale: [0.5, 1.0] }]; // 수정: 작은 결정+돌
+      case 6: return [{ asset: "bl_grassblade", count: 20000, tint: 0xcabf78, scale: [0.85, 1.4] }, { asset: "bl_pebble", count: 5500, tint: 0x7c6a4e, scale: [0.5, 1.1] }];   // 고목: 마른풀+돌
+      case 7: return [{ asset: "bl_grassblade", count: 14000, tint: 0xc2a868, scale: [0.55, 1.0] }, { asset: "bl_pebble", count: 10000, tint: 0x9a8260, scale: [0.6, 1.4] }];  // 황야: 마른풀+자갈
       default: return [];
     }
   }
@@ -2823,13 +2658,13 @@ export class Engine3D {
   private themeAssets(): { big: string[]; deco: string[] } {
     switch (this.themeIndex) {
       case 0: return { big: ["bl_tree1", "bl_tree2", "bl_tree3", "bl_pine1", "bl_bush2", "bl_rockbig1"], deco: ["bl_grass1", "bl_grass2", "bl_grass_big", "bl_flowerpatch", "bl_flowerY", "bl_rock1", "bl_rock2", "bl_mushroom1"] };
-      case 1: return { big: ["bl_palm1", "bl_cactus1", "bl_dead1"], deco: ["bl_rock1", "bl_rock2", "bl_grass_dry", "bl_stump1"] };
-      case 2: return { big: ["bl_pine_snow", "bl_tree_snow", "bl_dead2"], deco: ["bl_rock1", "bl_ice1", "bl_grass_dry"] };
-      case 3: return { big: ["bl_dead1", "bl_deadbig1", "bl_dead2"], deco: ["bl_lava1", "bl_lavabig1", "bl_lava1"] };
-      case 4: return { big: ["bl_tree1", "bl_tree3", "bl_dead1", "bl_bush1", "bl_rockbig1"], deco: ["bl_mushroom1", "bl_mushroom2", "bl_grass_big", "bl_grass1", "bl_rock1", "bl_bush2"] };
-      case 5: return { big: ["bl_crystalbig1", "bl_crystaltall1", "bl_crystalbig1"], deco: ["bl_crystal1", "bl_ice1", "bl_rock1"] };
-      case 6: return { big: ["bl_deadbig1", "bl_tree1", "bl_tree3", "bl_dead1"], deco: ["bl_grass_big", "bl_grass1", "bl_rock1", "bl_mushroom1", "bl_stump1"] };
-      case 7: return { big: ["bl_dead2", "bl_deadbig1", "bl_rockbig2"], deco: ["bl_rock1", "bl_rock2", "bl_grass_dry", "bl_stump1"] };
+      case 1: return { big: ["bl_dead1", "bl_rockbig2"], deco: ["bl_rock1", "bl_rock2", "bl_grass_dry"] };
+      case 2: return { big: ["bl_dead2", "bl_rockbig1"], deco: ["bl_rock1", "bl_ice1"] };
+      case 3: return { big: ["bl_deadbig1", "bl_dead2", "bl_rockbig2"], deco: ["bl_lava1", "bl_lavabig1", "bl_rock2"] };
+      case 4: return { big: ["bl_dead1", "bl_bush1", "bl_rockbig1"], deco: ["bl_mushroom1", "bl_mushroom2", "bl_grass_big", "bl_bush2"] };
+      case 5: return { big: ["bl_crystalbig1", "bl_crystaltall1", "bl_rockbig2"], deco: ["bl_crystal1", "bl_rock1"] };
+      case 6: return { big: ["bl_deadbig1", "bl_dead1", "bl_dead2"], deco: ["bl_grass_big", "bl_rock1", "bl_mushroom1"] };
+      case 7: return { big: ["bl_dead2", "bl_rockbig2", "bl_rockbig1"], deco: ["bl_rock1", "bl_rock2", "bl_grass_dry"] };
       default: return { big: ["bl_tree1", "bl_tree2"], deco: ["bl_grass1", "bl_rock1", "bl_flowerY"] };
     }
   }
@@ -2852,7 +2687,7 @@ export class Engine3D {
   private spawnProps(useGLB: boolean) {
     const pg = this.propGroup; if (!pg) return;
     this.clearPropGroup(pg);
-    this.colliders = []; // 테마마다 재구성
+    this.colliders = this.stageColliders.slice(); // 테마마다 재구성(스테이지 랜드마크 충돌체는 유지)
     const assets = this.themeAssets();
     const bigOk = useGLB && assets.big.some((n) => this.envCache.has(n));
     const decoOk = useGLB && assets.deco.some((n) => this.envCache.has(n));
@@ -2865,8 +2700,8 @@ export class Engine3D {
       arr.push(new THREE.Matrix4().compose(tmpP.set(x, y, z), tmpQ.setFromAxisAngle(UP, rotY), tmpS.setScalar(s)));
     };
     // 큰 프롭 (넓어진 맵에 맞춰 밀도↑)
-    for (let i = 0; i < (bigOk ? 230 : 220); i++) {
-      const a = rng() * Math.PI * 2, r = 8 + rng() * (this.arena - 12); const x = Math.cos(a) * r, z = Math.sin(a) * r; if (this.inWater(x, z)) continue;
+    for (let i = 0; i < (this.themeIndex === 0 ? (bigOk ? 230 : 220) : 80); i++) { // 스테이지 2~8은 랜드마크가 주인공 → 잡프롭 밀도↓
+      const a = rng() * Math.PI * 2, r = 8 + rng() * (this.arena - 12); const x = Math.cos(a) * r, z = Math.sin(a) * r; if (this.inWater(x, z) || this.stageField?.reserved(x, z, 2)) continue;
       if (bigOk) {
         const name = assets.big[Math.floor(rng() * assets.big.length)]; if (!this.envCache.has(name)) continue; const s = this.envScale(name); const gy = this.terrainHeight(x, z);
         this.registerCollider(name, x, z, gy, s); place(name, x, gy - 0.15, z, rng() * Math.PI * 2, s); // 살짝 묻어 지면 접지
@@ -2876,7 +2711,7 @@ export class Engine3D {
       }
     }
     // 바닥 장식
-    for (let i = 0; i < (decoOk ? 380 : 400); i++) {
+    for (let i = 0; i < (this.themeIndex === 0 ? (decoOk ? 380 : 400) : 200); i++) {
       const a = rng() * Math.PI * 2, r = 4 + rng() * (this.arena - 8); const x = Math.cos(a) * r, z = Math.sin(a) * r; if (this.inWater(x, z)) continue;
       if (decoOk) {
         const name = assets.deco[Math.floor(rng() * assets.deco.length)]; if (!this.envCache.has(name)) continue; const s = this.envScale(name); const gy = this.terrainHeight(x, z);
@@ -3268,8 +3103,8 @@ export class Engine3D {
     if (moving) {
       move.normalize();
       let step = spd * dt;
-      // 경사도 기반 이동(초원): 오르막 감속 + 급경사 등반 제한 — 진행 방향 높이변화로 판정
-      if (this.themeIndex === 0 && this.heightmap && step > 1e-4) {
+      // 경사도 기반 이동(전 스테이지): 오르막 감속 + 급경사 등반 제한(메사 절벽·화산·맵 끝 산자락) — 진행 방향 높이변화로 판정
+      if ((this.heightmap || this.stageField) && step > 1e-4) {
         const curH = this.terrainHeight(this.player.position.x, this.player.position.z);
         const aheadH = this.terrainHeight(this.player.position.x + move.x * step, this.player.position.z + move.z * step);
         const slope = (aheadH - curH) / step;        // +오르막 / -내리막
