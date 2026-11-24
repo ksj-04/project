@@ -12,7 +12,7 @@ import { CHARACTERS, GACHA_RATES, GRADE_META, charEmblem, getCharacter, type Gra
 //  · 중앙: 3D 영웅 무대(CharacterPreview) + 마법진 단상 + 누적 뽑기 보상 바
 //  · 우: 등급별/개별 소환 확률 + 보유 현황
 //  · 하단: 재화 선택(뽑기권/골드) + 1회·10회 소환 버튼(게임식 장식 버튼) + 뒤로
-//  뽑기 후 영상 연출은 page.tsx의 CardReveal이 그대로 담당.
+//  뽑기 후 연출은 page.tsx의 SummonCinematic(실시간 3D 소환 시네마틱)이 담당.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type GachaSceneProps = {

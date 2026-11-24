@@ -28,7 +28,18 @@ function ShopDemo() {
 }
 import { FrameButton, PlateButton, PlateIcon, TopResources } from "../_components/hudFrames";
 import SoundToggle from "../_components/SoundToggle";
-import { CHARACTERS, PULL_COST_SINGLE, PULL_COST_TEN, PULL_TICKET_SINGLE, PULL_TICKET_TEN, PULL_MILESTONES } from "@/lib/game/content3d";
+import { CHARACTERS, PULL_COST_SINGLE, PULL_COST_TEN, PULL_TICKET_SINGLE, PULL_TICKET_TEN, PULL_MILESTONES, getCharacter, charEmblem } from "@/lib/game/content3d";
+import SummonCinematic from "../_components/SummonCinematic";
+
+// 소환 시네마틱 미리보기 — summon1(신화 1회) / summon1e(에픽 1회) / summon10(레전드·에픽 섞인 10연)
+const SUMMON_SETS: Record<string, string[]> = {
+  summon1: ["rift"], summon1e: ["frost"], summon1c: ["knight"],
+  summon10: ["knight", "archer", "frost", "skiskel", "knight", "chrono", "archer", "pyro", "skiskel", "mechanic"],
+};
+function SummonDemo({ ids }: { ids: string[] }) {
+  const [k, setK] = useState(0);
+  return <SummonCinematic key={k} results={ids.map((id, i) => ({ id, isNew: i % 4 === 1 }))} getChar={(id) => ({ ...getCharacter(id), img: charEmblem(id) })} milestonesHit={ids.length > 1 ? [300] : []} onClose={() => setK(k + 1)} />;
+}
 import { loadProgress, setProgressCache, type Progress } from "@/lib/game/progress3d";
 import { loadSave, setActiveUser, type SaveData } from "@/lib/game/save3d";
 
@@ -67,6 +78,7 @@ function UiDevInner() {
   if (s === "gameover" || s === "gameover-s") { const sv = s === "gameover-s"; return <div className="fixed inset-0" style={{ background: "url(/ui/stage-select-bg.jpg) center/cover" }}><GameOverPanel result={{ kills: 1322, level: 17, time: 217, gold: 486, chapter: 3, survival: sv }} gold={486} reward={{ shards: 16, score: 17287, rank: 1, newBestSurvival: sv } as never} onRestart={() => {}} onExit={() => {}} /></div>; }
   if (s === "guide") return <GuideScene onBack={() => {}} />;
   if (s === "shop") return <ShopDemo />;
+  if (SUMMON_SETS[s]) return <SummonDemo ids={SUMMON_SETS[s]} />;
   if (s === "gacha") return <GachaScene gold={save.gold} tickets={save.tickets} selectorTickets={0} shards={340} pullTotal={37} costSingle={PULL_COST_SINGLE} costTen={PULL_COST_TEN} ticketCostSingle={PULL_TICKET_SINGLE} ticketCostTen={PULL_TICKET_TEN} milestones={PULL_MILESTONES} odds="" owned={save.owned} user={{ displayName: "테스트", isAdmin: false }} onPull={() => {}} onBack={() => {}} onLogout={() => {}} />;
   return (
     <main className="relative flex min-h-[100dvh] w-full flex-col items-center overflow-y-auto bg-gradient-to-b from-[#0b1020] to-[#05070f] px-4 py-8 text-white">

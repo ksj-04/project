@@ -442,6 +442,19 @@ body {
   .gs-ember, .gs-mote, .gb-spark { display: none; }
 }
 
+/* ───────── 소환 시네마틱 결과 UI (app/_components/SummonCinematic.tsx) ───────── */
+.smn-in { animation: smn-in 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+@keyframes smn-in { from { opacity: 0; transform: translateY(10px); } }
+.smn-ok {
+  min-width: 200px; padding: 12px 44px; border-radius: 6px; font-size: 18px; font-weight: 900; letter-spacing: 0.4em; text-indent: 0.4em; color: #fff3d0;
+  border: 1px solid transparent; background: linear-gradient(180deg, #3a2a10, #15100a) padding-box, linear-gradient(160deg, #fff1bf, #b88a32 40%, #5a3b0c 70%, #f2d184) border-box;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6), 0 0 22px rgba(240, 180, 60, 0.22), inset 0 1px 0 rgba(255, 236, 182, 0.25);
+  text-shadow: 0 1px 2px #000, 0 0 12px rgba(255, 200, 90, 0.45); transition: transform 0.15s, filter 0.15s;
+}
+.smn-ok:hover { transform: translateY(-2px); filter: brightness(1.15); }
+.smn-ok:active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) { .smn-in { animation: none; } }
+
 /* ───────── 인게임 상점 (app/_components/Game3D.tsx ShopPanel) ───────── */
 .shp-crest {
   background: radial-gradient(circle at 50% 35%, #3a2a10, #140d05 70%);

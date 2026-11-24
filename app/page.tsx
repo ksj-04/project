@@ -6,7 +6,7 @@ import MenuScene from "./_components/MenuScene";
 import GachaScene from "./_components/GachaScene";
 import CharacterSelectScene from "./_components/CharacterSelectScene";
 import { FrameButton, PlateButton, PlateIcon, TopResources } from "./_components/hudFrames";
-import CardReveal from "./_components/CardReveal";
+import SummonCinematic from "./_components/SummonCinematic";
 import AuthScreen from "./_components/AuthScreen";
 import SiteFooter from "./_components/SiteFooter";
 import {
@@ -262,9 +262,9 @@ export default function Home() {
           onStart={() => startRun(true)} onBack={() => setScreen("menu")} onProgress={setProgress} />
       )}
 
-      {/* 뽑기 연출 — 영상(10연차) + 카드 이미지에 캐릭터 공개 */}
+      {/* 뽑기 연출 — 실시간 3D 소환 시네마틱(제단 점화 → 수렴 → 폭발 → 카드 현현·공개) */}
       {pullResults && (
-        <CardReveal
+        <SummonCinematic
           results={pullResults}
           getChar={(id) => ({ ...getCharacter(id), img: charEmblem(id) })}
           milestonesHit={pullMilestones}
