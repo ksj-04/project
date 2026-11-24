@@ -520,34 +520,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
 
       {/* 상점 */}
       {phase === "paused" && shopOpen && (
-        <Overlay>
-          <div className="flex items-center justify-between">
-            <h2 className="text-2xl font-black text-white">🛒 상점</h2>
-            <span className="rounded-full bg-amber-500/20 px-3 py-1 text-sm font-black text-amber-300 ring-1 ring-amber-500/40">🪙 {hud?.gold ?? 0}</span>
-          </div>
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            {shopItems.map((it) => {
-              const maxed = it.level >= it.maxLevel;
-              const afford = (hud?.gold ?? 0) >= it.cost;
-              return (
-                <button key={it.id} disabled={maxed || !afford} onClick={() => buy(it.id)}
-                  className={`flex items-center justify-between gap-3 rounded-xl border-2 p-3 text-left transition-all ${maxed ? "border-slate-700 opacity-50" : afford ? "border-amber-500/60 bg-slate-900/80 hover:scale-[1.02] hover:border-amber-300" : "border-slate-700 bg-slate-900/60 opacity-70"}`}>
-                  <div className="flex items-center gap-2">
-                    <span className="text-2xl">{it.icon}</span>
-                    <div>
-                      <div className="text-sm font-black text-white">{it.title} <span className="text-slate-400">Lv.{it.level}</span></div>
-                      <div className="text-xs text-slate-400">{it.description}</div>
-                    </div>
-                  </div>
-                  <span className="shrink-0 rounded-lg bg-black/40 px-2 py-1 text-xs font-black text-amber-300">{maxed ? "MAX" : `🪙 ${it.cost}`}</span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="mt-5 flex justify-center">
-            <MenuBtn onClick={() => setShopOpen(false)} className="from-slate-600 to-slate-500">← 뒤로</MenuBtn>
-          </div>
-        </Overlay>
+        <ShopPanel items={shopItems} gold={hud?.gold ?? 0} onBuy={buy} onBack={() => setShopOpen(false)} />
       )}
 
       {/* 게임 오버 */}
@@ -954,6 +927,125 @@ function OrnateDivider({ className = "" }: { className?: string }) {
   );
 }
 
+// ===== 인게임 상점 — 떠돌이 상인(삼중 금테 패널 · 종류별 메달리온 · 강화 보석 칸 · 금화 가격 버튼 · 구매 연출) =====
+// 상품별 테마색(RGB)·벡터 아이콘 키. 응급 치료는 전용 아이콘.
+const SHOP_UI: Record<string, { g: string; art?: string; tag: string }> = {
+  s_hp: { g: "255,72,98", art: "max_hp", tag: "생존" },
+  s_dmg: { g: "255,150,56", art: "damage", tag: "공격" },
+  s_haste: { g: "255,206,60", art: "attack_speed", tag: "공격" },
+  s_speed: { g: "86,186,255", art: "move_speed", tag: "기동" },
+  s_magnet: { g: "184,112,255", art: "pickup", tag: "보조" },
+  s_heal: { g: "72,226,138", tag: "회복" },
+};
+function HealIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden style={{ filter: "drop-shadow(0 2px 3px rgba(0,0,0,0.5))" }}>
+      <defs>
+        <linearGradient id="shpHeal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#d9ffe8" /><stop offset=".5" stopColor="#4ee08f" /><stop offset="1" stopColor="#13894a" /></linearGradient>
+        <radialGradient id="shpHealGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stopColor="#9effc8" stopOpacity=".7" /><stop offset="1" stopColor="#9effc8" stopOpacity="0" /></radialGradient>
+      </defs>
+      <circle cx="32" cy="32" r="28" fill="url(#shpHealGlow)" />
+      <path d="M25 10 h14 a3 3 0 0 1 3 3 v12 h12 a3 3 0 0 1 3 3 v8 a3 3 0 0 1 -3 3 H42 v12 a3 3 0 0 1 -3 3 H25 a3 3 0 0 1 -3 -3 V39 H10 a3 3 0 0 1 -3 -3 v-8 a3 3 0 0 1 3 -3 h12 V13 a3 3 0 0 1 3 -3 Z" fill="url(#shpHeal)" stroke="#0b5a30" strokeWidth="1.8" strokeLinejoin="round" />
+      <path d="M26 14 h7 v14 H13 v-1 a2 2 0 0 1 2 -2 h11 Z" fill="#fff" opacity=".45" />
+    </svg>
+  );
+}
+function ShopArt({ id, icon }: { id: string; icon: string }) {
+  const art = SHOP_UI[id]?.art;
+  if (id === "s_heal") return <HealIcon className="h-[78%] w-[78%]" />;
+  return art && hasBuffIcon(art) ? <BuffIcon o={{ id: art, icon }} className="h-[74%] w-[74%]" /> : <span className="text-2xl leading-none">{icon}</span>;
+}
+
+export function ShopPanel({ items, gold, onBuy, onBack }: { items: ShopItem[]; gold: number; onBuy: (id: string) => void; onBack: () => void }) {
+  const [fx, setFx] = useState<{ id: string; n: number } | null>(null); // 구매 연출(카드 섬광 + "+1 강화")
+  const buyNow = (it: ShopItem) => { onBuy(it.id); setFx((p) => ({ id: it.id, n: (p?.n ?? 0) + 1 })); };
+  return (
+    <div className="absolute inset-0 z-20 flex justify-center overflow-y-auto bg-black/65 px-4 py-10 backdrop-blur-md">
+      <div className="my-auto w-full max-w-[780px]">
+        <OrnatePanel className="px-4 pb-6 pt-5 sm:px-7">
+          {/* 헤더 — 상인 문장 + 제목 / 보유 골드 */}
+          <div className="flex w-full flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="shp-crest relative grid h-12 w-12 shrink-0 place-items-center rounded-full">
+                <svg viewBox="0 0 48 48" className="h-8 w-8" aria-hidden>
+                  <defs><linearGradient id="shpBag" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#ffe7a3" /><stop offset="1" stopColor="#b47714" /></linearGradient></defs>
+                  <path d="M17 12 q7 -6 14 0 l-3 4 h-8 Z" fill="url(#shpBag)" stroke="#5a3a08" strokeWidth="1.3" strokeLinejoin="round" />
+                  <path d="M19 16 h10 q12 8 11 18 q-1 8 -16 8 q-15 0 -16 -8 q-1 -10 11 -18 Z" fill="url(#shpBag)" stroke="#5a3a08" strokeWidth="1.4" strokeLinejoin="round" />
+                  <path d="M18 17 h12" stroke="#5a3a08" strokeWidth="2" strokeLinecap="round" />
+                  <text x="24" y="36" textAnchor="middle" fontSize="13" fontWeight="900" fill="#5a3a08">G</text>
+                  <path d="M14 26 q2 -5 6 -8" stroke="#fff" strokeWidth="2" strokeLinecap="round" opacity=".55" fill="none" />
+                </svg>
+              </span>
+              <div className="leading-tight">
+                <h2 className="bg-clip-text text-[26px] font-black tracking-[0.16em] text-transparent" style={{ backgroundImage: "linear-gradient(180deg,#fff6dc 10%,#f4d58a 50%,#c9963a 100%)", filter: "drop-shadow(0 2px 1px rgba(0,0,0,0.9))" }}>상점</h2>
+                <p className="text-[11px] font-bold tracking-[0.22em] text-amber-100/55">떠돌이 상인 · 전투 보급품</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 rounded-full py-1 pl-1 pr-4"
+              style={{ background: "linear-gradient(180deg,#2a2010,#140f08)", border: "1px solid rgba(255,214,130,0.55)", boxShadow: "inset 0 1px 0 rgba(255,236,176,0.3), inset 0 -2px 6px rgba(0,0,0,0.5), 0 4px 14px rgba(0,0,0,0.5), 0 0 16px rgba(240,180,60,0.28)" }}>
+              <CoinIcon className="h-7 w-7 shrink-0" />
+              <span className="text-[12px] font-black text-amber-200/80 [text-shadow:_0_1px_2px_#000]">보유</span>
+              <span key={gold} className="shp-gold text-[17px] font-black tabular-nums text-amber-300" style={{ textShadow: "0 0 10px rgba(255,200,90,0.6), 0 1px 2px rgba(0,0,0,0.9)" }}>{gold.toLocaleString()}</span>
+            </div>
+          </div>
+          <OrnateDivider className="my-4" />
+
+          {/* 상품 목록 */}
+          <div className="grid w-full gap-3 sm:grid-cols-2">
+            {items.map((it) => {
+              const ui = SHOP_UI[it.id] ?? { g: "243,194,96", tag: "보급" };
+              const maxed = it.level >= it.maxLevel, afford = gold >= it.cost, can = !maxed && afford;
+              const unlimited = it.maxLevel >= 50;
+              const flash = fx?.id === it.id;
+              return (
+                <button key={it.id} type="button" disabled={!can} onClick={() => buyNow(it)} data-sfx="none"
+                  aria-label={`${it.title} ${maxed ? "최대 강화" : `${it.cost} 골드로 구매`}`}
+                  className={`shp-card group relative flex w-full items-center gap-3 rounded-2xl p-2.5 pr-3 text-left ${can ? "shp-can" : ""} ${maxed ? "shp-max" : ""}`}
+                  style={{ ["--g" as string]: ui.g }}>
+                  {flash && <span key={fx!.n} aria-hidden className="shp-flash pointer-events-none absolute inset-0 rounded-2xl" />}
+                  {flash && <span key={"t" + fx!.n} aria-hidden className="shp-plus pointer-events-none absolute right-6 top-1 text-sm font-black" style={{ color: `rgb(${ui.g})` }}>+1 강화</span>}
+                  {/* 메달리온 아이콘 */}
+                  <span className="shp-medal relative grid h-[60px] w-[60px] shrink-0 place-items-center rounded-[14px]">
+                    <ShopArt id={it.id} icon={it.icon} />
+                    {!unlimited && it.level > 0 && <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-1.5 text-[10px] font-black leading-[16px] text-[#2a1402]" style={{ background: "linear-gradient(180deg,#ffe9a8,#d79a2a)", boxShadow: "0 1px 3px rgba(0,0,0,0.7)" }}>Lv {it.level}</span>}
+                  </span>
+                  {/* 이름 · 효과 · 강화 칸 */}
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate text-[15px] font-black text-[#fff3d6] [text-shadow:_0_1px_2px_#000]">{it.title}</span>
+                      <span className="shrink-0 rounded px-1 text-[9.5px] font-black tracking-wider" style={{ color: `rgb(${ui.g})`, background: `rgba(${ui.g},0.14)`, boxShadow: `inset 0 0 0 1px rgba(${ui.g},0.4)` }}>{ui.tag}</span>
+                    </span>
+                    <span className="mt-0.5 block truncate text-[12px] font-semibold text-slate-300/85">{it.description}</span>
+                    {unlimited
+                      ? <span className="mt-1.5 block text-[10.5px] font-bold text-emerald-300/80">즉시 사용 · 구매 제한 없음{it.level > 0 ? ` · ${it.level}회 사용` : ""}</span>
+                      : <span className="mt-1.5 flex gap-1">{Array.from({ length: it.maxLevel }, (_, i) => <i key={i} className={`shp-pip ${i < it.level ? "on" : ""}`} />)}</span>}
+                  </span>
+                  {/* 가격 / MAX */}
+                  {maxed
+                    ? <span className="shp-stamp shrink-0">MAX</span>
+                    : <span className={`shp-price shrink-0 ${afford ? "" : "short"}`}>
+                        <CoinIcon className="h-5 w-5 shrink-0" />
+                        <b className="tabular-nums">{it.cost.toLocaleString()}</b>
+                        {!afford && <em>골드 부족</em>}
+                      </span>}
+                </button>
+              );
+            })}
+          </div>
+
+          <OrnateDivider className="mt-5 mb-4" />
+          <div className="flex w-full flex-wrap items-center justify-between gap-3">
+            <p className="text-[11px] font-semibold text-slate-400">강화는 이번 판 동안 유지됩니다 · 금화는 몬스터와 상자에서 획득</p>
+            <button type="button" onClick={onBack} className="shp-back">
+              <span aria-hidden>←</span> 돌아가기
+            </button>
+          </div>
+        </OrnatePanel>
+      </div>
+    </div>
+  );
+}
+
 // ===== 일시정지 우측: 내 빌드(능력치 + 보유 버프와 중첩 수) =====
 const RARITY_UI: Record<BuffInfo["rarity"], { ko: string; c: string; g: string; bg: string }> = {
   legendary: { ko: "전설", c: "#ffd36b", g: "255,190,60", bg: "linear-gradient(150deg,#ffcf5a,#a8610a 55%,#2a1402)" },
@@ -1153,22 +1245,6 @@ function BarButton({ src, alt, onClick }: { src: string; alt: string; onClick: (
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={src} alt={alt} draggable={false}
         className="h-auto w-full select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.5)] transition duration-150 group-hover:brightness-110" />
-    </button>
-  );
-}
-
-function Overlay({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
-      <div className="w-full max-w-2xl rounded-3xl border border-white/10 bg-slate-950/90 p-6 shadow-2xl sm:p-8">{children}</div>
-    </div>
-  );
-}
-
-function MenuBtn({ children, onClick, className = "" }: { children: React.ReactNode; onClick: () => void; className?: string }) {
-  return (
-    <button onClick={onClick} className={`rounded-full bg-gradient-to-r px-8 py-3 text-lg font-black text-white shadow transition-all hover:brightness-110 active:scale-95 ${className}`}>
-      {children}
     </button>
   );
 }

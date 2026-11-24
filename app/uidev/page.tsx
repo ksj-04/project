@@ -7,7 +7,25 @@ import { useSearchParams } from "next/navigation";
 import { RuneScene, RankingScene, SurvivalScene } from "../_components/MetaScenes";
 import GuideScene from "../_components/GuideScene";
 import GachaScene from "../_components/GachaScene";
-import Game3D, { GameOverPanel } from "../_components/Game3D";
+import Game3D, { GameOverPanel, ShopPanel } from "../_components/Game3D";
+import type { ShopItem } from "@/lib/game/engine3d";
+
+// 인게임 상점 미리보기 — 구매하면 골드 차감·레벨 증가(엔진 buyShopItem과 같은 가격식: base × (레벨+1))
+function ShopDemo() {
+  const BASE: { id: string; title: string; description: string; icon: string; base: number; max: number; lv: number }[] = [
+    { id: "s_hp", title: "강철 체력", description: "최대 체력 +30", icon: "❤️", base: 12, max: 6, lv: 2 },
+    { id: "s_dmg", title: "공격 강화", description: "전체 데미지 +15%", icon: "⚔️", base: 18, max: 6, lv: 1 },
+    { id: "s_haste", title: "속사", description: "공격속도 +12%", icon: "⚡", base: 18, max: 6, lv: 0 },
+    { id: "s_speed", title: "민첩", description: "이동 속도 +0.8", icon: "👟", base: 15, max: 5, lv: 5 },
+    { id: "s_magnet", title: "자석", description: "획득 범위 +2", icon: "🧲", base: 12, max: 5, lv: 0 },
+    { id: "s_heal", title: "응급 치료", description: "체력 전체 회복", icon: "✚", base: 10, max: 99, lv: 1 },
+  ];
+  const [gold, setGold] = useState(64);
+  const [lv, setLv] = useState<Record<string, number>>(Object.fromEntries(BASE.map((b) => [b.id, b.lv])));
+  const items: ShopItem[] = BASE.map((b) => ({ id: b.id, title: b.title, description: b.description, icon: b.icon, cost: b.base * ((lv[b.id] ?? 0) + 1), level: lv[b.id] ?? 0, maxLevel: b.max }));
+  const buy = (id: string) => { const it = items.find((i) => i.id === id); if (!it || it.level >= it.maxLevel || gold < it.cost) return; setGold(gold - it.cost); setLv({ ...lv, [id]: it.level + 1 }); };
+  return <div className="fixed inset-0" style={{ background: "url(/ui/stage-select-bg.jpg) center/cover" }}><ShopPanel items={items} gold={gold} onBuy={buy} onBack={() => {}} /></div>;
+}
 import { FrameButton, PlateButton, PlateIcon, TopResources } from "../_components/hudFrames";
 import SoundToggle from "../_components/SoundToggle";
 import { CHARACTERS, PULL_COST_SINGLE, PULL_COST_TEN, PULL_TICKET_SINGLE, PULL_TICKET_TEN, PULL_MILESTONES } from "@/lib/game/content3d";
@@ -48,6 +66,7 @@ function UiDevInner() {
   if (s === "game") return <Game3D opts={{ preview: "monsters", charId: "knight", ability: "knight", startTheme: 0, maxHp: 999999 }} />;
   if (s === "gameover" || s === "gameover-s") { const sv = s === "gameover-s"; return <div className="fixed inset-0" style={{ background: "url(/ui/stage-select-bg.jpg) center/cover" }}><GameOverPanel result={{ kills: 1322, level: 17, time: 217, gold: 486, chapter: 3, survival: sv }} gold={486} reward={{ shards: 16, score: 17287, rank: 1, newBestSurvival: sv } as never} onRestart={() => {}} onExit={() => {}} /></div>; }
   if (s === "guide") return <GuideScene onBack={() => {}} />;
+  if (s === "shop") return <ShopDemo />;
   if (s === "gacha") return <GachaScene gold={save.gold} tickets={save.tickets} selectorTickets={0} shards={340} pullTotal={37} costSingle={PULL_COST_SINGLE} costTen={PULL_COST_TEN} ticketCostSingle={PULL_TICKET_SINGLE} ticketCostTen={PULL_TICKET_TEN} milestones={PULL_MILESTONES} odds="" owned={save.owned} user={{ displayName: "테스트", isAdmin: false }} onPull={() => {}} onBack={() => {}} onLogout={() => {}} />;
   return (
     <main className="relative flex min-h-[100dvh] w-full flex-col items-center overflow-y-auto bg-gradient-to-b from-[#0b1020] to-[#05070f] px-4 py-8 text-white">
