@@ -378,6 +378,8 @@ export class Engine3D {
   private playerSlowT = 0; // 보스 빙결 감속 남은 시간
   private jumpY = 0; private velY = 0; private grounded = true; private gravity = 26; private jumpForce = 10; private jumpQueued = false;
   private maxJumps = 1; private jumpsUsed = 0;
+  private prevGroundH = NaN; // 직전 프레임 발밑 높이(지형/지형물 윗면) — 착지·낙하 연속성(NaN = 기준 없음: 시작·챕터 이동 직후)
+  private fpCache = new Map<string, { r: number; top: number } | null>(); // 프롭 템플릿 실측 footprint(반경·높이, 단위 스케일)
   private joyX = 0; private joyZ = 0;
   private playerColor?: number;
   private sprintHeld = false; private stamina = 1; private sprinting = false;
@@ -1120,6 +1122,7 @@ export class Engine3D {
     if (this.themeIndex === 0) { this.buildHeightmap(); this.stageField = null; }
     else { this.heightmap = null; this.stageField = new StageField(this.themeIndex, this.arena, this.arena * 2 + this.terrainMargin); }
     this.stageColliders = [];
+    this.prevGroundH = NaN; // 챕터 이동(새 지형) 직후엔 높이 연속성 기준 초기화 → 순간 낙하/착지 오판 방지
     this.scene.background = new THREE.Color(this.theme.fog);
     // 테마별 안개(near/far) — 늪·용암은 짙게, 사막·초원은 멀리까지
     const fogND: [number, number][] = [[112, 325], [155, 400], [95, 280], [60, 210], [50, 185], [75, 235], [85, 255], [120, 340]];
@@ -1505,7 +1508,10 @@ export class Engine3D {
       if (this.realm) { rock.position.set(rockX, rbY - 0.4, rockZ); rock.scale.set(6.6, 5.4, 6.6); }
       else { rock.position.set(rockX, rbY + 0.8, rockZ); rock.scale.set(1.7, 1.4, 1.7); }
       rock.rotation.y = rng() * TAU; rock.castShadow = true; rock.receiveShadow = true; this.envGroup.add(rock);
-      this.colliders.push({ x: rockX, z: rockZ, r: 2.6, top: rbY + 2.2, climb: true });
+      { // 폭포 바위 — 실측 크기로(대형 맵은 6.6배 고해상도 바위라 고정 반경 2.6이면 대부분 뚫렸음)
+        rock.updateMatrixWorld(true); const rb = new THREE.Box3().setFromObject(rock);
+        this.colliders.push({ x: rockX, z: rockZ, r: Math.max(rb.max.x - rockX, rockX - rb.min.x, rb.max.z - rockZ, rockZ - rb.min.z) * 0.86, top: rb.max.y - 0.15, climb: true });
+      }
       const topY = rbY + (this.realm ? 3.4 : 3.6), fallX = sx + side * (this.realm ? 1.4 : 2.2), fallH = topY - waterY; // 대형 맵: 고퀄 바위 가장자리(곡면) 높이에 맞춤
       const wfMat = new THREE.MeshStandardMaterial({ color: 0xafe6ff, transparent: true, opacity: 0.6, roughness: 0.1, metalness: 0.1, emissive: 0x2a6f8f, emissiveIntensity: 0.3, side: THREE.DoubleSide });
       this.noOutline(wfMat);
@@ -2077,9 +2083,9 @@ export class Engine3D {
       g.rotation.y = rng() * Math.PI * 2;
       finish(g); this.envGroup.add(g);
       if (o?.r) { // 모델 실제 footprint(바운딩박스)로 충돌 반경 자동화 → 비주얼 안으로 못 들어감
-        const box = new THREE.Box3().setFromObject(g), size = new THREE.Vector3(); box.getSize(size);
-        const rr = Math.max(o.r, Math.max(size.x, size.z) * 0.42);
-        this.colliders.push({ x, z, r: rr, top: gy + size.y * (o.climb ? 0.5 : 1.0), climb: !!o.climb });
+        const box = new THREE.Box3().setFromObject(g);
+        const rr = Math.max(o.r, Math.max(box.max.x - x, x - box.min.x, box.max.z - z, z - box.min.z) * 0.86); // 중심 기준 실측 반경
+        this.colliders.push({ x, z, r: rr, top: o.climb ? box.max.y - 0.12 : box.max.y, climb: !!o.climb }); // 실제 윗면 높이(점프로 올라섬)
       }
     };
 
@@ -2167,9 +2173,9 @@ export class Engine3D {
       g.position.set(x, gy - (o?.sink ?? 0.2), z); g.rotation.y = rng() * Math.PI * 2;
       finish(g); this.envGroup.add(g);
       if (o?.r) { // 모델 실제 footprint(바운딩박스)로 충돌 반경 자동화 → 비주얼 안으로 못 들어감
-        const box = new THREE.Box3().setFromObject(g), size = new THREE.Vector3(); box.getSize(size);
-        const rr = Math.max(o.r, Math.max(size.x, size.z) * 0.42);
-        this.colliders.push({ x, z, r: rr, top: gy + size.y * (o.climb ? 0.5 : 1.0), climb: !!o.climb });
+        const box = new THREE.Box3().setFromObject(g);
+        const rr = Math.max(o.r, Math.max(box.max.x - x, x - box.min.x, box.max.z - z, z - box.min.z) * 0.86); // 중심 기준 실측 반경
+        this.colliders.push({ x, z, r: rr, top: o.climb ? box.max.y - 0.12 : box.max.y, climb: !!o.climb }); // 실제 윗면 높이(점프로 올라섬)
       }
     };
     for (const lm of cfg.landmarks) { if (this.destroyed || this.themeIndex !== theme) return; await place(lm.a, lm.x, lm.z, lm.h, { r: lm.r, climb: lm.climb, sink: lm.sink }); }
@@ -2306,7 +2312,6 @@ export class Engine3D {
       { asset: "proc:elder", count: 3, h: [8.0, 11.0], kind: "tree", mode: "scatter", emissive: 0x2fd9b0, tintColor: 0xffffff }, // 판타지 특수 고목(발광 수관)
     ];
     const isCollider = (k: Kind) => k === "tree" || k === "stump" || k === "rock" || k === "rockbig";
-    const colliderName = (k: Kind) => (k === "rockbig" ? "rockbig" : k === "rock" ? "rock" : k === "stump" ? "stump" : "tree");
     const isBig = (k: Kind) => k !== "deco"; // 나무/바위/관목 = 큰 오브젝트(유적·중앙개방·경로 규칙 적용)
     const geoCache = new Map<string, THREE.BufferGeometry | null>();
 
@@ -2345,6 +2350,9 @@ export class Engine3D {
       if (leafy) inst.customDepthMaterial = this.getHqKit().leafDepth; // 잎 모양 그대로 그림자(사각 판 그림자 방지)
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color();
       const big = isBig(sp.kind);
+      // 바위·그루터기 충돌체는 템플릿 실측 크기(단위 높이 기준) — 넓적한 돌도 가장자리까지 막고 윗면 높이에 정확히 올라섬
+      geo.computeBoundingBox(); const bb = geo.boundingBox!;
+      const fpR = Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z) * 0.86, fpTop = bb.max.y;
       let n = 0, tries = 0;
       while (n < sp.count && tries < sp.count * 50) {
         tries++;
@@ -2380,7 +2388,7 @@ export class Engine3D {
           else col.setRGB(t, t * (0.95 + rng() * 0.1), t * 0.9);                  // 활엽수/관목: 녹색 밝기 변주
           inst.setColorAt(n, col);
         }
-        if (isCollider(sp.kind)) this.registerCollider(colliderName(sp.kind), x, z, baseY, H);
+        if (isCollider(sp.kind)) this.colliders.push({ x, z, r: Math.max(0.35, fpR * H * wob), top: baseY - 0.05 + fpTop * H * 0.95, climb: true });
         n++;
       }
       inst.count = n;
@@ -3138,6 +3146,18 @@ export class Engine3D {
     const support = this.resolveCollision(this.player.position.y);
     { const mr = this.arena - 2, rr = Math.hypot(this.player.position.x, this.player.position.z); if (rr > mr) { this.player.position.x *= mr / rr; this.player.position.z *= mr / rr; } }
     const groundH = Math.max(this.terrainHeight(this.player.position.x, this.player.position.z), support);
+    // 절대 높이 연속성 — 공중에서 지형물 위로 넘어가면(바닥이 솟음) 튀어오르지 않고 그 높이에 착지,
+    // 지형물/절벽에서 걸어 내려가면(바닥이 꺼짐) 순간이동 대신 자연 낙하. 큰 변화(텔레포트·챕터 이동)는 무시.
+    const dG = groundH - this.prevGroundH;
+    if (Math.abs(dG) < 12) {
+      if (!this.grounded && dG > 0) {
+        this.jumpY -= dG;
+        if (this.jumpY <= 0) { this.jumpY = 0; this.velY = 0; this.grounded = true; this.jumpsUsed = 0; this.skills.onLand(); }
+      } else if (this.grounded && dG < -0.8) { // 0.8m 이상 턱(바위·지형물 가장자리, 절벽)에서만 낙하 — 일반 내리막은 지면을 따라감
+        this.jumpY = -dG; this.velY = 0; this.grounded = false; this.jumpsUsed = Math.max(this.jumpsUsed, 1);
+      }
+    }
+    this.prevGroundH = groundH;
     this.player.position.y = groundH + this.jumpY;
     this.animateCharacter(dt, moving);
     // 공격 펀치 모션 (도형 모델일 때만 — 실제 모델은 공격 애니메이션 사용)
@@ -6636,10 +6656,21 @@ export class Engine3D {
   }
   private noOutline(mat: THREE.Material | THREE.Material[]) { const arr = Array.isArray(mat) ? mat : [mat]; for (const m of arr) m.userData.outlineParameters = { visible: false }; }
   // 큰 프롭을 충돌체로 등록 — 바위는 올라설 수 있고(climb), 나무/선인장/수정은 수평 차단만
+  // 템플릿 실측 footprint — 회전돼도 덮이도록 원점 기준 최대 수평 반경(×0.86) + 실제 높이. 단위 스케일 값(이후 s 곱).
+  private propFootprint(name: string): { r: number; top: number } | null {
+    if (this.fpCache.has(name)) return this.fpCache.get(name) ?? null;
+    const tpl = this.envCache.get(name); if (!tpl) return null;
+    const b = new THREE.Box3().setFromObject(tpl);
+    const fp = b.isEmpty() ? null : { r: Math.max(-b.min.x, b.max.x, -b.min.z, b.max.z) * 0.86, top: b.max.y };
+    this.fpCache.set(name, fp); return fp;
+  }
   private registerCollider(name: string, x: number, z: number, baseY: number, s: number) {
     const cl = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-    if (/rockbig/.test(name)) this.colliders.push({ x, z, r: s * 0.6, top: baseY + s * 0.85, climb: true });
-    else if (/rock/.test(name)) this.colliders.push({ x, z, r: s * 0.58, top: baseY + s * 0.7, climb: true });       // 모든 바위
+    // 바위류(바위·용암석·얼음덩이·작은 수정): 실제 모델 크기로 막고, 점프로 윗면에 올라설 수 있음
+    const fp = /rock|lava|ice1|crystal1/.test(name) ? this.propFootprint(name) : null;
+    if (fp) this.colliders.push({ x, z, r: Math.max(0.4, fp.r * s), top: baseY + fp.top * s * 0.94, climb: true });
+    else if (/rockbig/.test(name)) this.colliders.push({ x, z, r: s * 0.6, top: baseY + s * 0.85, climb: true });
+    else if (/rock/.test(name)) this.colliders.push({ x, z, r: s * 0.58, top: baseY + s * 0.7, climb: true });       // 모든 바위(템플릿 없을 때 폴백)
     else if (/pine|tree|palm|dead/.test(name)) this.colliders.push({ x, z, r: cl(s * 0.16, 0.85, 1.4), top: baseY + s * 4, climb: false }); // 나무(넓게 막음)
     else if (/cactus/.test(name)) this.colliders.push({ x, z, r: cl(s * 0.16, 0.5, 0.85), top: baseY + s * 3, climb: false });
     else if (/stump/.test(name)) this.colliders.push({ x, z, r: s * 0.52, top: baseY + s * 0.55, climb: true });     // 그루터기(올라서기)
@@ -6652,7 +6683,7 @@ export class Engine3D {
       const dx = this.player.position.x - c.x, dz = this.player.position.z - c.z;
       const d2 = dx * dx + dz * dz;
       if (d2 >= c.r * c.r) continue;
-      if (c.climb && footY >= c.top - 0.35) { if (c.top > support) support = c.top; } // 위에 올라섬
+      if (footY >= c.top - 0.35) { if (c.top > support) support = c.top; } // 윗면보다 높으면(점프 등) 어떤 지형물이든 위에 올라섬
       else { const d = Math.sqrt(d2) || 0.0001; this.player.position.x = c.x + (dx / d) * c.r; this.player.position.z = c.z + (dz / d) * c.r; } // 차단
     }
     return support;

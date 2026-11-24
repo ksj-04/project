@@ -408,8 +408,8 @@ function desert(ctx: StageCtx, T: THREE.IUniform) {
       if (h > 9) geos.push(xf(new THREE.BoxGeometry(3.6, 1.1, 3.6), { x, y: y + h - 0.6, z, ry: rr() }));
       col(ctx, x, z, 1.7, h);
     }
-    for (let i = 0; i < 6; i++) { const x = R.x + (rr() - 0.5) * 26, z = R.z + (rr() - 0.5) * 20; geos.push(xf(rockify(new THREE.BoxGeometry(7, 1.2, 4, 4, 1, 3), 0.18, 0.4, i), { x, y: gy(x, z) + 0.2, z, ry: rr() * TAU, rx: (rr() - 0.5) * 0.5, rz: 0.3 + rr() * 0.4 })); }
-    for (let i = 0; i < 5; i++) { const x = R.x + (rr() - 0.5) * 22, z = R.z + (rr() - 0.5) * 18; geos.push(xf(new THREE.CylinderGeometry(1.35, 1.35, 2.2, 18), { x, y: gy(x, z) + 0.9, z, rz: Math.PI / 2, ry: rr() * TAU })); }
+    for (let i = 0; i < 6; i++) { const x = R.x + (rr() - 0.5) * 26, z = R.z + (rr() - 0.5) * 20; geos.push(xf(rockify(new THREE.BoxGeometry(7, 1.2, 4, 4, 1, 3), 0.18, 0.4, i), { x, y: gy(x, z) + 0.2, z, ry: rr() * TAU, rx: (rr() - 0.5) * 0.5, rz: 0.3 + rr() * 0.4 })); col(ctx, x, z, 3.2, 1.8, true); }
+    for (let i = 0; i < 5; i++) { const x = R.x + (rr() - 0.5) * 22, z = R.z + (rr() - 0.5) * 18; geos.push(xf(new THREE.CylinderGeometry(1.35, 1.35, 2.2, 18), { x, y: gy(x, z) + 0.9, z, rz: Math.PI / 2, ry: rr() * TAU })); col(ctx, x, z, 1.6, 2.1, true); }
     const ob = { x: R.x + 2, z: R.z - 2 }; const oy = gy(ob.x, ob.z);
     geos.push(xf(new THREE.CylinderGeometry(1.2, 2.2, 18, 4, 1), { x: ob.x, y: oy + 9, z: ob.z, ry: Math.PI / 4, rz: 0.12 }));
     geos.push(xf(new THREE.ConeGeometry(1.25, 2.4, 4), { x: ob.x + 1.1, y: oy + 19.1, z: ob.z, ry: Math.PI / 4, rz: 0.12 }));
@@ -519,7 +519,7 @@ function snow(ctx: StageCtx, T: THREE.IUniform) {
     for (const p of ring(rng, L, 26, L.r + 2, L.r + 9)) list.push({ x: p.x, y: gy(p.x, p.z) - 0.4, z: p.z, s: 0.9 + rng() * 1.4, sy: 1, rx: (rng() - 0.5) * 0.7, ry: rng() * TAU, rz: (rng() - 0.5) * 0.7 });
     for (const p of scatterPts(ctx, rng, 30, 40, ctx.arena - 14, 3)) list.push({ x: p.x, y: gy(p.x, p.z) - 0.4, z: p.z, s: 0.7 + rng() * 1.6, sy: 1, rx: (rng() - 0.5) * 0.6, ry: rng() * TAU, rz: (rng() - 0.5) * 0.6 });
     group.add(inst(crystalGeo(1, 5), shardMat, list));
-    list.forEach((p) => { if (p.s > 1.4) col(ctx, p.x, p.z, p.s * 0.8, p.s * 4); });
+    list.forEach((p) => col(ctx, p.x, p.z, Math.max(0.6, p.s * 0.8), p.s * 4, true)); // 모든 빙정(작은 것은 점프로 올라섬)
   }
   // 지면 눈보라 안개층
   mist(ctx, T, 0xe4eef8, 0.32, 1.2); // 지면 눈보라
@@ -577,7 +577,7 @@ function lava(ctx: StageCtx, T: THREE.IUniform) {
       wall.computeVertexNormals(); const wu = wall.attributes.uv; for (let k = 0; k < wu.count; k++) wu.setXY(k, wu.getX(k) * w / 5, wu.getY(k) * h / 5);
       geos.push(xf(wall, { x, y: b + h / 2, z, ry })); col(ctx, x, z, w * 0.45, h * 0.6);
     }
-    for (let i = 0; i < 14; i++) { const x = C.x + (rr() - 0.5) * 30, z = C.z + (rr() - 0.5) * 26; geos.push(xf(rockify(new THREE.BoxGeometry(2, 1.4, 2), 0.25, 0.8, i), { x, y: gy(x, z) + 0.4, z, ry: rr() * TAU, s: 0.6 + rr() * 1.4 })); }
+    for (let i = 0; i < 14; i++) { const x = C.x + (rr() - 0.5) * 30, z = C.z + (rr() - 0.5) * 26, ry = rr() * TAU, s = 0.6 + rr() * 1.4; geos.push(xf(rockify(new THREE.BoxGeometry(2, 1.4, 2), 0.25, 0.8, i), { x, y: gy(x, z) + 0.4, z, ry, s })); col(ctx, x, z, s * 1.15, 0.4 + s * 0.75, true); }
     group.add(mesh(merge(geos), charred)); col(ctx, tx, tz, 7, th);
     const fire = std(0x200800, { emissive: 0xff6a1a, emissiveIntensity: 2.6 });
     const wg: THREE.BufferGeometry[] = []; for (let r = 0; r < 3; r++) for (let k = 0; k < 4; k++) { const a = k / 4 * TAU + r; wg.push(xf(new THREE.BoxGeometry(1.2, 2.4, 0.5), { x: tx + Math.cos(a) * 6.1, y: tb + 7 + r * 6, z: tz + Math.sin(a) * 6.1, ry: -a + Math.PI / 2 })); }
@@ -587,7 +587,7 @@ function lava(ctx: StageCtx, T: THREE.IUniform) {
   // 흑요석 첨탑(검은 결정 + 주황 발광 테두리)
   {
     const obs = crystalMat(T, new THREE.Color(0.03, 0.02, 0.03), new THREE.Color(1.6, 0.42, 0.08), 0.45), list: { x: number; y: number; z: number; s: number; sy: number; rx: number; ry: number; rz: number }[] = [];
-    for (const p of scatterPts(ctx, rng, 34, 30, ctx.arena - 16, 4)) { const s = 1 + rng() * 2.2; list.push({ x: p.x, y: gy(p.x, p.z) - 0.6, z: p.z, s, sy: 1.1, rx: (rng() - 0.5) * 0.5, ry: rng() * TAU, rz: (rng() - 0.5) * 0.5 }); if (s > 1.6) col(ctx, p.x, p.z, s * 0.9, s * 5); }
+    for (const p of scatterPts(ctx, rng, 34, 30, ctx.arena - 16, 4)) { const s = 1 + rng() * 2.2; list.push({ x: p.x, y: gy(p.x, p.z) - 0.6, z: p.z, s, sy: 1.1, rx: (rng() - 0.5) * 0.5, ry: rng() * TAU, rz: (rng() - 0.5) * 0.5 }); col(ctx, p.x, p.z, s * 0.9, s * 5.4); }
     group.add(inst(crystalGeo(1, 6, 5), obs, list));
   }
   // 열기 아지랑이(붉은 안개층)
@@ -634,7 +634,7 @@ function swamp(ctx: StageCtx, T: THREE.IUniform) {
       capsG.push(xf(new THREE.LatheGeometry(prof, 32), { x: top.x, y: top.y - CR * 0.1, z: top.z, rx: tilt, rz: tilt * 0.6 }));
       gills.push(xf(new THREE.CylinderGeometry(CR * 0.88, r * 1.2, CR * 0.18, 32, 1, true), { x: top.x, y: top.y - CR * 0.12, z: top.z, rx: tilt, rz: tilt * 0.6 }));
       for (let k = 0; k < Math.round(h * 1.2); k++) { const a = rng() * TAU, u = 0.15 + rng() * 0.75, ph = u * Math.PI / 2; spots.push({ x: top.x + Math.cos(a) * Math.sin(ph) * CR, y: top.y - CR * 0.1 + Math.cos(ph) * CR * 0.62 + 0.05, z: top.z + Math.sin(a) * Math.sin(ph) * CR, s: CR * (0.05 + rng() * 0.06) }); }
-      if (h > 6) col(ctx, m.x, m.z, r * 1.8 + 0.4, h);
+      col(ctx, m.x, m.z, r * 1.8 + 0.4, h); // 모든 버섯(대 굵기로 막고, 갓 높이에 올라섬)
     }
     const capMat = texMat("cap", ["#6a3486", "#3a1650", "#a060c0"], 41, aniso, { roughness: 0.55, emissive: 0x2a0a3a, emissiveIntensity: 0.5 });
     group.add(mesh(merge(stems), texMat("bark", ["#cdbfa6", "#8a7a64", "#efe4cc"], 42, aniso, { roughness: 0.8 })));
@@ -674,7 +674,7 @@ function swamp(ctx: StageCtx, T: THREE.IUniform) {
   {
     const R = S.shrine, geos: THREE.BufferGeometry[] = [], runes: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 8; i++) { const a = i / 8 * TAU, x = R.x + Math.cos(a) * 11, z = R.z + Math.sin(a) * 11, y = gy(x, z) - 0.4, h = 5 + (i % 2) * 2.5; geos.push(xf(rockify(new THREE.BoxGeometry(2.2, h, 1.4, 2, 6, 2), 0.22, 0.6, i), { x, y: y + h / 2, z, ry: -a + Math.PI / 2, rz: (rng() - 0.5) * 0.15 })); runes.push(xf(new THREE.PlaneGeometry(0.9, h * 0.55), { x: x - Math.cos(a) * 0.75, y: y + h * 0.5, z: z - Math.sin(a) * 0.75, ry: -a - Math.PI / 2 })); col(ctx, x, z, 1.3, h); }
-    geos.push(xf(rockify(new THREE.CylinderGeometry(4, 4.6, 1.2, 16), 0.2, 0.5, 9), { x: R.x, y: gy(R.x, R.z) + 0.3, z: R.z }));
+    geos.push(xf(rockify(new THREE.CylinderGeometry(4, 4.6, 1.2, 16), 0.2, 0.5, 9), { x: R.x, y: gy(R.x, R.z) + 0.3, z: R.z })); col(ctx, R.x, R.z, 4.5, 0.95, true); // 제단(걸어 올라섬)
     group.add(mesh(merge(geos), texMat("stone", ["#4e5a44", "#232a1e", "#7a8a62"], 44, aniso)));
     const rm = std(0x0a200a, { emissive: 0x6aff5a, emissiveIntensity: 2.4, side: THREE.DoubleSide }); group.add(mesh(merge(runes), rm, false));
     embers(ctx, V3(R.x, gy(R.x, R.z) + 1, R.z), 60, new THREE.Color(0.6, 2.4, 0.6), 10, 5, 0.5);
@@ -711,13 +711,13 @@ function crystal(ctx: StageCtx, T: THREE.IUniform) {
   for (const p of scatterPts(ctx, rng, 26, 30, ctx.arena - 18, 4)) {
     const h = 4 + rng() * 9, c = Math.floor(rng() * 3), y = gy(p.x, p.z);
     for (const g of crystalCluster(rng, h, 4 + Math.floor(rng() * 3))) groups[c].push(xf(g, { x: p.x, y, z: p.z }));
-    if (h > 7) col(ctx, p.x, p.z, h * 0.18, h * 0.6);
+    col(ctx, p.x, p.z, Math.max(0.8, h * 0.2), h * 0.6); // 모든 수정 군락
   }
   groups.forEach((gs, i) => { if (gs.length) group.add(mesh(merge(gs), crystalMat(T, pal[i][0], pal[i][1]), false)); });
   // 석순(동굴 벽 쪽 밀집 + 중간 일부)
   {
     const geo = rockify(new THREE.ConeGeometry(1, 4, 9, 6), 0.18, 0.9, 2), list: { x: number; y: number; z: number; s: number; sy: number; ry: number; rx: number; rz: number }[] = [];
-    for (const p of scatterPts(ctx, rng, 70, ctx.arena - 46, ctx.arena - 6, 2)) { const s = 1.2 + rng() * 2.6; list.push({ x: p.x, y: gy(p.x, p.z) - 0.5, z: p.z, s, sy: 1 + rng() * 1.6, ry: rng() * TAU, rx: (rng() - 0.5) * 0.2, rz: (rng() - 0.5) * 0.2 }); }
+    for (const p of scatterPts(ctx, rng, 70, ctx.arena - 46, ctx.arena - 6, 2)) { const s = 1.2 + rng() * 2.6, sy = 1 + rng() * 1.6; list.push({ x: p.x, y: gy(p.x, p.z) - 0.5, z: p.z, s, sy, ry: rng() * TAU, rx: (rng() - 0.5) * 0.2, rz: (rng() - 0.5) * 0.2 }); col(ctx, p.x, p.z, s * 0.9, s * sy * 3.5); }
     for (const p of scatterPts(ctx, rng, 24, 28, ctx.arena - 46, 4)) { const s = 0.8 + rng() * 1.6; list.push({ x: p.x, y: gy(p.x, p.z) - 0.4, z: p.z, s, sy: 1 + rng(), ry: rng() * TAU, rx: 0, rz: 0 }); col(ctx, p.x, p.z, s * 0.9, s * 4); }
     group.add(mesh(merge(bases), rock)); group.add(inst(geo, rock, list));
   }
@@ -804,6 +804,7 @@ function deadwood(ctx: StageCtx, T: THREE.IUniform) {
       const slab = merge([new THREE.BoxGeometry(1.6, h, 0.4).translate(0, h / 2, 0), new THREE.CylinderGeometry(0.8, 0.8, 0.4, 12, 1, false, 0, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI / 2).translate(0, h, 0)]);
       const cross = i % 5 === 0 ? merge([new THREE.BoxGeometry(0.4, h * 1.3, 0.4).translate(0, h * 0.65, 0), new THREE.BoxGeometry(1.6, 0.4, 0.4).translate(0, h * 0.95, 0)]) : null;
       geos.push(xf(cross ?? slab, { x, y, z, ry: rng() * TAU, rx: (rng() - 0.5) * 0.5, rz: (rng() - 0.5) * 0.5 }));
+      col(ctx, x, z, 0.95, h * 0.95, true); // 묘비(막고, 점프로 올라섬)
     }
     const mx = G.x - 4, mz = G.z - 10, my = gy(mx, mz) - 0.5;
     for (const [ox, oz] of [[-5, -4], [5, -4], [-5, 4], [5, 4]]) { const h = 7 + rng() * 2; geos.push(xf(new THREE.CylinderGeometry(0.9, 1, h, 12), { x: mx + ox, y: my + h / 2, z: mz + oz })); col(ctx, mx + ox, mz + oz, 1.2, h); }
@@ -853,7 +854,7 @@ function badland(ctx: StageCtx, T: THREE.IUniform) {
       wall.computeVertexNormals(); const wu = wall.attributes.uv; for (let k = 0; k < wu.count; k++) wu.setXY(k, wu.getX(k) * w / 5, wu.getY(k) * h / 5);
       geos.push(xf(wall, { x, y: b + h / 2, z, ry })); col(ctx, x, z, w * 0.42, h * 0.6);
     }
-    for (let i = 0; i < 22; i++) { const x = C.x + (rr() - 0.5) * 44, z = C.z + (rr() - 0.5) * 40; geos.push(xf(rockify(new THREE.BoxGeometry(2, 1.4, 2), 0.25, 0.8, i), { x, y: gy(x, z) + 0.3, z, ry: rr() * TAU, s: 0.6 + rr() * 1.8 })); }
+    for (let i = 0; i < 22; i++) { const x = C.x + (rr() - 0.5) * 44, z = C.z + (rr() - 0.5) * 40, ry = rr() * TAU, s = 0.6 + rr() * 1.8; geos.push(xf(rockify(new THREE.BoxGeometry(2, 1.4, 2), 0.25, 0.8, i), { x, y: gy(x, z) + 0.3, z, ry, s })); col(ctx, x, z, s * 1.15, 0.3 + s * 0.75, true); }
     group.add(mesh(merge(geos), brick));
     const win = std(0x0c0604, { roughness: 1 }), wg: THREE.BufferGeometry[] = [];
     for (const [ox, oz, h, w] of towers) { const x = C.x + ox, z = C.z + oz, b = gy(x, z) - 1; for (let k = 1; k < 4; k++) wg.push(xf(new THREE.BoxGeometry(1.1, 2.8, 0.3), { x, y: b + h * k * 0.2 + 2, z: z + w * 0.86 - k * 0.12 })); }
