@@ -19,7 +19,7 @@ function fmtTime(s: number) {
 
 const REROLL_MAX = 3; // 강화 선택 새로고침: 한 게임당 총 횟수(엔진 REROLLS_PER_GAME 과 동일)
 
-export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStageClear, onMiniKill, onResult }: { opts?: EngineOptions; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => RunReward | null }) {
+export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStageClear, onMiniKill, onResult, onAbandon }: { opts?: EngineOptions; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => RunReward | null; onAbandon?: (s: { kills: number; time: number; survival: boolean }) => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine3D | null>(null);
   const miniRef = useRef<HTMLCanvasElement>(null);
@@ -208,7 +208,9 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
     return () => window.removeEventListener("keydown", onKey);
   }, [phase, choices]);
   const resume = () => { engineRef.current?.resume(); setShopOpen(false); };
-  const restart = () => setRunId((n) => n + 1);
+  // 끝나지 않은 판을 버릴 때(일시정지 → 다시하기/나가기) 그때까지의 처치·시간을 임무 기록용으로 넘김
+  const abandon = () => { if (phase !== "over" && hud && (hud.kills > 0 || hud.time > 0)) onAbandon?.({ kills: hud.kills, time: hud.time, survival: !!hud.survival }); };
+  const restart = () => { abandon(); setRunId((n) => n + 1); };
   const openShop = () => { setShopItems(engineRef.current?.getShopItems() ?? []); setShopOpen(true); };
   const buy = (id: string) => { engineRef.current?.buyShopItem(id); setShopItems(engineRef.current?.getShopItems() ?? []); setBuild(engineRef.current?.getBuildInfo() ?? null); };
 
@@ -493,7 +495,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
                 <BarButton src="/ui/btn-resume.png" alt="계속하기" onClick={resume} />
                 <BarButton src="/ui/btn-shop.png" alt="상점" onClick={openShop} />
                 <BarButton src="/ui/btn-restart.png" alt="다시하기" onClick={restart} />
-                <BarButton src="/ui/btn-exit.png" alt="나가기" onClick={() => onExit?.()} />
+                <BarButton src="/ui/btn-exit.png" alt="나가기" onClick={() => { abandon(); onExit?.(); }} />
               </div>
 
               <OrnateDivider className="my-5" />

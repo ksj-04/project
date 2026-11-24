@@ -3,6 +3,8 @@
 import { useCallback, useMemo, useState } from "react";
 import { FrameButton, TopResources, useCountUp } from "./hudFrames";
 import CharacterPreview from "./CharacterPreview";
+import { PityBoard, SummonHistory } from "./SummonRecords";
+import type { PityState, PullLogEntry } from "@/lib/game/save3d";
 import { CHARACTERS, GACHA_RATES, GRADE_META, charEmblem, getCharacter, type Grade } from "@/lib/game/content3d";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -28,6 +30,8 @@ export type GachaSceneProps = {
   milestones: number[];
   odds: string;
   owned?: string[]; // 보유 영웅 id (획득 가능 영웅 목록에 보유 표시)
+  pity: PityState;          // 천장 진행
+  pullLog: PullLogEntry[];  // 소환 기록(최근순)
   user: { displayName: string; isAdmin: boolean } | null;
   onPull: (count: number, payWith: "ticket" | "gold") => void;
   onBack: () => void;
@@ -110,7 +114,8 @@ const EMBERS = Array.from({ length: 28 }, (_, i) => ({
 const MOTES = Array.from({ length: 12 }, (_, i) => ({ left: 30 + ((i * 41) % 40), dur: 2.6 + ((i * 3) % 5) * 0.4, delay: -((i * 0.7) % 3.2) }));
 
 export default function GachaScene(props: GachaSceneProps) {
-  const { gold, tickets, selectorTickets, shards = 0, pullTotal, costSingle, costTen, ticketCostSingle, ticketCostTen, milestones, owned = [], user, onPull, onBack, onLogout } = props;
+  const { gold, tickets, selectorTickets, shards = 0, pullTotal, costSingle, costTen, ticketCostSingle, ticketCostTen, milestones, owned = [], pity, pullLog, user, onPull, onBack, onLogout } = props;
+  const [history, setHistory] = useState(false); // 소환 기록 창
   const [focusId, setFocusId] = useState(FEATURED_ID);
   // 결제 재화 — 처음엔 뽑기권으로 1회라도 가능하면 뽑기권, 아니면 골드
   const [currency, setCurrency] = useState<"ticket" | "gold">(() => (tickets >= ticketCostSingle ? "ticket" : "gold"));
@@ -131,7 +136,6 @@ export default function GachaScene(props: GachaSceneProps) {
   const cost10 = isTicket ? ticketCostTen : costTen;
   const discount = cost1 > 0 ? Math.round((1 - cost10 / (cost1 * 10)) * 100) : 0;
 
-  const nextMilestone = milestones.find((m) => pullTotal < m);
   const lineup = useMemo(() => GRADE_ORDER.flatMap((gr) => CHARACTERS.filter((c) => c.grade === gr)), []);
 
   return (
@@ -171,7 +175,7 @@ export default function GachaScene(props: GachaSceneProps) {
             {/* 넓은 화면: 상단 중앙 타이틀 */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/ui/title-summon.webp" alt="차원 소환" draggable={false}
-              className="pointer-events-none absolute left-1/2 top-1 hidden w-[clamp(240px,18vw,330px)] -translate-x-1/2 select-none drop-shadow-[0_6px_14px_rgba(0,0,0,0.7)] 2xl:block" />
+              className="pointer-events-none absolute left-1/2 top-1 hidden w-[clamp(196px,14.5vw,264px)] -translate-x-1/2 select-none drop-shadow-[0_6px_14px_rgba(0,0,0,0.7)] 2xl:block" />
           </header>
 
           {/* 본문 3단 */}
@@ -200,15 +204,15 @@ export default function GachaScene(props: GachaSceneProps) {
                       className="gs-thumb" style={{ ["--g" as string]: GRADE_RGB[c.grade] }}>
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={charEmblem(c.id)} alt="" draggable={false} className="block h-auto w-full select-none" />
-                      <span className="absolute inset-x-[12%] top-[3%] h-[3px] rounded-full" style={{ background: `rgb(${GRADE_RGB[c.grade]})`, boxShadow: `0 0 6px rgb(${GRADE_RGB[c.grade]})` }} />
-                      {has && <span className="absolute right-[4%] top-[8%] grid h-4 w-4 place-items-center rounded-full bg-emerald-500 text-[9px] font-black text-black ring-1 ring-black/60">✓</span>}
+                      <span className="absolute inset-x-[12%] top-[3%] h-[3px] rounded-[2px]" style={{ background: `rgb(${GRADE_RGB[c.grade]})`, boxShadow: `0 0 6px rgb(${GRADE_RGB[c.grade]})` }} />
+                      {has && <span className="absolute right-[4%] top-[8%] grid h-4 w-4 place-items-center rounded-[2px] bg-emerald-500 text-[9px] font-black text-black ring-1 ring-black/60">✓</span>}
                     </button>
                   );
                 })}
               </div>
 
               {/* 선택 영웅 정보 */}
-              <div key={hero.id} className="gs-fadein rounded-xl bg-black/35 p-3 ring-1 ring-white/[0.06]">
+              <div key={hero.id} className="gs-fadein rounded-[2px] bg-black/35 p-3 ring-1 ring-white/[0.06]">
                 <div className="flex items-center gap-2">
                   <GradeChip grade={hero.grade} />
                   <span className={`text-[11px] font-bold ${owned.includes(hero.id) ? "text-emerald-300" : "text-slate-400"}`}>{owned.includes(hero.id) ? "보유 중" : "미보유"}</span>
@@ -229,7 +233,7 @@ export default function GachaScene(props: GachaSceneProps) {
             <section className="order-1 flex min-w-0 flex-col items-center lg:order-2">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/ui/title-summon.webp" alt="차원 소환" draggable={false}
-                className="pointer-events-none relative z-10 -mb-2 w-[min(68vw,280px)] select-none drop-shadow-[0_6px_14px_rgba(0,0,0,0.7)] 2xl:hidden" />
+                className="pointer-events-none relative z-10 -mb-2 select-none drop-shadow-[0_6px_14px_rgba(0,0,0,0.7)] 2xl:hidden" style={{ width: "min(54vw, 224px)" }} />
               <div className="relative h-[clamp(300px,50vh,520px)] w-full lg:h-auto lg:min-h-[320px] lg:flex-1">
                 <div className="gs-stage-aura transition-[background] duration-700" />
                 <div className="gs-sigil-back"><Sigil color={`rgb(${g})`} /></div>
@@ -250,15 +254,9 @@ export default function GachaScene(props: GachaSceneProps) {
                 </div>
               </div>
 
-              {/* 누적 뽑기 보상 */}
+              {/* 천장 · 누적 소환 보상 · 소환 기록 */}
               <div className="mt-3 w-full max-w-[680px]">
-                <RewardBar pullTotal={pullTotal} milestones={milestones} />
-                <p className="text-center text-xs font-bold text-amber-100/90 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)] sm:text-sm">
-                  누적 소환 <span className="text-amber-300">{pullTotal.toLocaleString()}</span>회
-                  {nextMilestone != null
-                    ? <> · 다음 보상까지 <span className="text-amber-300">{(nextMilestone - pullTotal).toLocaleString()}</span>회</>
-                    : <> · <span className="text-emerald-300">전부 달성!</span></>}
-                </p>
+                <PityBoard pity={pity} pullTotal={pullTotal} milestones={milestones} onHistory={() => setHistory(true)} />
               </div>
             </section>
 
@@ -271,7 +269,7 @@ export default function GachaScene(props: GachaSceneProps) {
                   const rate = GACHA_RATES[gr];
                   const n = CHARACTERS.filter((c) => c.grade === gr).length;
                   return (
-                    <div key={gr} className="rounded-lg bg-black/30 px-3 py-2 ring-1 ring-white/[0.05]">
+                    <div key={gr} className="rounded-[2px] bg-black/30 px-3 py-2 ring-1 ring-white/[0.05]">
                       <div className="flex items-center gap-2">
                         <Diamond rgb={GRADE_RGB[gr]} />
                         <span className="text-sm font-black" style={{ color: `rgb(${GRADE_RGB[gr]})` }}>{GRADE_META[gr].label}</span>
@@ -323,6 +321,7 @@ export default function GachaScene(props: GachaSceneProps) {
           </footer>
         </div>
       </div>
+      {history && <SummonHistory log={pullLog} pity={pity} pullTotal={pullTotal} onClose={() => setHistory(false)} />}
     </div>
   );
 }
@@ -343,7 +342,7 @@ function Diamond({ rgb, size = 12 }: { rgb: string; size?: number }) {
 function GradeChip({ grade }: { grade: Grade }) {
   const rgb = GRADE_RGB[grade];
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-black tracking-wider"
+    <span className="inline-flex items-center gap-1.5 rounded-[2px] px-2.5 py-0.5 text-[11px] font-black tracking-wider"
       style={{ color: `rgb(${rgb})`, background: `linear-gradient(180deg, rgba(${rgb}, 0.28), rgba(${rgb}, 0.08))`, boxShadow: `inset 0 0 0 1px rgba(${rgb}, 0.6), 0 0 12px rgba(${rgb}, 0.35)` }}>
       <Diamond rgb={rgb} size={9} />{GRADE_META[grade].label}
     </span>
@@ -362,7 +361,7 @@ function Stat({ label, value, ratio }: { label: string; value: number | string; 
 
 function Owned({ label, value, color }: { label: string; value: number; color: string }) {
   return (
-    <div className="rounded-lg bg-black/35 px-2 py-2 ring-1 ring-white/[0.06]">
+    <div className="rounded-[2px] bg-black/35 px-2 py-2 ring-1 ring-white/[0.06]">
       <p className="text-[10.5px] font-bold text-slate-400">{label}</p>
       <p className="text-xl font-black tabular-nums" style={{ color, textShadow: `0 0 10px ${color}55` }}>{value.toLocaleString()}</p>
     </div>
@@ -502,59 +501,5 @@ function CurrencyTab({ kind, label, value, active, onClick }:
         <span className="gc-tab-val">{v.toLocaleString()}</span>
       </span>
     </button>
-  );
-}
-
-// ── 누적 뽑기 보상 바 ─────────────────────────────────────────────────────────
-// 틀(rb-frame) 위에 전부달성(rb-full)을 진행도만큼 clip으로 드러내고,
-// 각 노드에 색상 엠블럼(rb-emblem-i)을 올려 달성/미달성 상태 표시.
-const RB_NODES = [35.4, 48.4, 61.5, 76.6, 86.5]; // 틀 기준 노드 중심 x(%)
-const RB_TRACK_START = 21; // 타이틀 뱃지 이후, 실제 트랙이 시작하는 x(%) — 저횟수에서도 채움이 보이도록
-const RB_CHEST = 95;
-function rbFill(pullTotal: number, ms: number[]): number {
-  if (!ms.length) return 0;
-  if (pullTotal >= ms[ms.length - 1]) return 100;
-  const pts = [{ at: RB_TRACK_START, v: 0 }, ...RB_NODES.map((at, i) => ({ at, v: ms[i] })), { at: RB_CHEST, v: ms[ms.length - 1] }];
-  for (let i = 1; i < pts.length; i++) {
-    if (pullTotal < pts[i].v) {
-      const a = pts[i - 1], b = pts[i];
-      const t = b.v === a.v ? 0 : (pullTotal - a.v) / (b.v - a.v);
-      return a.at + t * (b.at - a.at);
-    }
-  }
-  return 100;
-}
-function RewardBar({ pullTotal, milestones }: { pullTotal: number; milestones: number[] }) {
-  const fill = rbFill(pullTotal, milestones);
-  return (
-    <div className="relative w-full">
-      {/* 게이지 바 (틀 + 실시간 채움) */}
-      <div className="relative drop-shadow-[0_6px_18px_rgba(0,0,0,0.55)]">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/ui/rb-frame.png" alt="누적 뽑기 보상 (지정 선물권)" draggable={false} className="block w-full select-none" />
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/ui/rb-full.png" alt="" aria-hidden draggable={false} className="pointer-events-none absolute inset-0 h-full w-full select-none"
-          style={{ clipPath: `inset(0 ${100 - fill}% 0 0)`, transition: "clip-path 0.7s cubic-bezier(0.22,1,0.36,1)" }} />
-      </div>
-      {/* 노드 엠블럼 — 각 게이지 아래에 달성/미달성 표시 */}
-      <div className="relative mt-0.5 h-[clamp(56px,9.5vw,78px)]">
-        {RB_NODES.map((x, i) => {
-          const done = pullTotal >= milestones[i];
-          return (
-            <div key={i} className="absolute top-0 -translate-x-1/2" style={{ left: `${x}%`, width: "10.5%" }}>
-              <div className="relative">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={`/ui/rb-emblem-${i}.png`} alt={`${milestones[i]}회`} draggable={false}
-                  className={`block w-full select-none transition ${done ? "drop-shadow-[0_0_9px_rgba(255,205,90,0.85)]" : "opacity-90 grayscale brightness-[0.72]"}`} />
-                {done && (
-                  <span className="absolute bottom-[1%] left-1/2 w-[76%] -translate-x-1/2 rounded-full border border-amber-200/80 bg-gradient-to-b from-amber-300 to-amber-600 text-center text-[1.5vw] font-black leading-tight text-amber-950 sm:text-[10px]"
-                    style={{ textShadow: "0 1px 0 rgba(255,240,200,0.5)" }}>달성</span>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
   );
 }

@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { UI, TITLE_FONT, SceneBackdrop, SceneTitle, Panel, Btn, BackBtn, UiStyles } from "./mmoUi";
+import { RewardList, RewardIcon, WaxSeal, IronChest } from "./questUi";
+import { GRADE_META, GACHA_RATES, PULL_COST_SINGLE, PULL_COST_TEN, PULL_TICKET_SINGLE, PULL_TICKET_TEN, PULL_MILESTONES, PITY_LEG, PITY_SOFT, PITY_SOFT_STEP, PITY_MYTH, PULL_LOG_MAX, CHAR_MAX_LEVEL, upgradeCopyCost, type Grade } from "@/lib/game/content3d";
+import { ATTEND, ATTEND_DAYS, DAILY, WEEKLY, DAILY_CHESTS, WEEKLY_CHEST } from "@/lib/game/quest";
 
 // ---------------------------------------------------------------------------
 // 가이드 — 게임 하는 방법. 다른 메타 화면(룬·랭킹·생존)과 같은 "배경 일러스트 + 흑철 창" 톤.
@@ -12,14 +15,16 @@ const GOLD = UI.gold;
 const INK = UI.text;
 const DIM = UI.dim;
 
-type ChapterId = "controls" | "combat" | "stage" | "survival" | "traits" | "growth";
+type ChapterId = "controls" | "combat" | "stage" | "survival" | "traits" | "growth" | "summon" | "daily";
 const CHAPTERS: { id: ChapterId; no: string; title: string; sub: string }[] = [
   { id: "controls", no: "I", title: "조작", sub: "움직이고, 뛰고, 둘러보기" },
   { id: "combat", no: "II", title: "전투의 기본", sub: "공격은 자동, 생존은 직접" },
   { id: "stage", no: "III", title: "스테이지", sub: "중간보스 · 상자 · 최종보스" },
   { id: "survival", no: "IV", title: "오래 생존하기", sub: "끝없는 웨이브와 기록" },
   { id: "traits", no: "V", title: "특성과 각성", sub: "Lv8에서 깨어나는 힘" },
-  { id: "growth", no: "VI", title: "성장", sub: "골드 · 뽑기 · 룬 · 랭킹" },
+  { id: "growth", no: "VI", title: "성장", sub: "영웅 해금 · 강화 · 룬 · 랭킹" },
+  { id: "summon", no: "VII", title: "소환", sub: "비용 · 천장 · 기록 · 연출" },
+  { id: "daily", no: "VIII", title: "출석과 임무", sub: "매일 · 매주 받는 보상" },
 ];
 
 export default function GuideScene({ onBack }: { onBack: () => void }) {
@@ -43,7 +48,7 @@ export default function GuideScene({ onBack }: { onBack: () => void }) {
       <SceneBackdrop img="/ui/gacha-bg.jpg" pos="50% 70%" />
 
       <div className="relative z-10 mx-auto flex min-h-full w-full max-w-6xl flex-col gap-4 px-4 pb-6 pt-6 sm:px-8">
-        <SceneTitle title="가이드" desc="처음 전장에 선 영웅을 위한 여섯 장의 교본 · ← → 키로 장을 넘기고 ESC로 닫습니다." />
+        <SceneTitle title="가이드" desc="처음 전장에 선 영웅을 위한 여덟 장의 교본 · ← → 키로 장을 넘기고 ESC로 닫습니다." />
 
         <div className="grid flex-1 items-start gap-3 lg:grid-cols-[240px_1fr]">
           {/* 목차 */}
@@ -75,6 +80,8 @@ export default function GuideScene({ onBack }: { onBack: () => void }) {
             {cur === "survival" && <Survival />}
             {cur === "traits" && <Traits />}
             {cur === "growth" && <Growth />}
+            {cur === "summon" && <Summon />}
+            {cur === "daily" && <Daily />}
 
             {/* 장 넘기기 */}
             <div className="mt-8 flex items-center justify-between border-t pt-4" style={{ borderColor: UI.line }}>
@@ -161,7 +168,9 @@ function Combat() {
       <Block title="살아남는 요령">
         <Lines items={[
           ["거리", "적은 몸으로 부딪혀 피해를 준다. 둘러싸이기 전에 빈 쪽으로 빠져나간다."],
-          ["지형", "바위 위에는 올라설 수 있고, 나무와 선인장은 통과할 수 없다. 막다른 곳에 몰리지 않게 주의."],
+          ["지형", "바위·나무·기둥 같은 지형물은 통과할 수 없다. 막다른 곳에 몰리지 않게 주의."],
+          ["올라서기", "점프로 지형물 윗면보다 높이 뛰면 그 위에 올라선다(점프 한 번 ≈1.9m, 2단 점프로 더 높이). 위에서 걸어 나가면 떨어진다."],
+          ["비탈", "너무 가파른 절벽·화산 사면·맵 끝 산자락은 걸어서 오를 수 없다."],
           ["질주", "스태미나는 위기에 쓰도록 아껴 둔다."],
           ["체력", "왼쪽 위 붉은 게이지. 0이 되면 그 판은 끝난다."],
         ]} />
@@ -191,7 +200,7 @@ function Stage() {
       </Block>
       <Block title="챕터를 넘어갈 때">
         <Lines items={[
-          ["지형", "다음 테마의 맵으로 바뀌고 몬스터가 더 강해진다"],
+          ["지형", "다음 테마의 맵으로 바뀌고 몬스터가 더 강해진다. 테마마다 사구·빙하 호수·용암 강과 화산·독 늪·수정 동굴·고목 숲·메사 협곡처럼 지형과 랜드마크가 완전히 다르다"],
           ["회복", "최대 체력의 40%를 회복한다"],
           ["유지", "레벨 · 특성 · 골드는 그대로 이어진다"],
         ]} />
@@ -277,18 +286,36 @@ function Growth() {
     <div className="flex flex-col gap-8">
       <Block title="골드">
         <Lines items={[
-          ["상점", "게임 중 ESC → 상점. 체력 · 공격 · 속사 · 민첩 · 자석 · 응급 치료"],
-          ["뽑기", "메인 화면 「뽑기」에서 골드로 캐릭터를 소환한다"],
+          ["상점", "게임 중 ESC → 상점. 체력 · 공격 · 속사 · 민첩 · 자석 · 응급 치료. 단계가 오를수록 값이 오르고, 응급 치료는 횟수 제한이 없다"],
+          ["소환", "메인 화면 「뽑기」에서 골드나 뽑기권으로 영웅을 소환한다 — VII장"],
         ]} />
       </Block>
-      <Block title="캐릭터">
+      <Block title="영웅 해금과 강화">
         <Lines items={[
-          ["뽑기권", "스테이지 클리어나 중간보스 처치 때 50% 확률로 3장"],
-          ["확률", "일반 70% · 에픽 22% · 레전드 7.5% · 신화 0.5%"],
-          ["해금", "같은 캐릭터의 사본을 정해진 수만큼 모으면 해금"],
-          ["강화", "남는 사본과 골드로 캐릭터 레벨을 올린다"],
-          ["선택권", "누적 뽑기 보상으로 원하는 캐릭터를 바로 해금"],
+          ["해금", "소환으로 같은 영웅의 사본을 아래 수만큼 모으면 그 영웅을 쓸 수 있다"],
+          ["강화", `해금 뒤 남는 사본과 골드로 레벨을 올린다(최대 Lv${CHAR_MAX_LEVEL}). 레벨마다 공격력 +8% · 체력 +6%`],
+          ["선택권", "지정 선택권 1장으로 원하는 영웅을 즉시 해금한다 — 캐릭터 선택 화면에서 사용"],
         ]} />
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[420px] text-[13px]" style={{ borderCollapse: "collapse" }}>
+            <thead>
+              <tr style={{ color: "#9a8460" }}>
+                {["등급", "해금 사본", `Lv1→${CHAR_MAX_LEVEL} 강화 사본`, "소환 확률"].map((h) => <th key={h} className="border-b px-3 py-2 text-left text-[11px] font-bold tracking-[0.12em]" style={{ borderColor: UI.line }}>{h}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {GRADES.map((g) => (
+                <tr key={g} style={{ color: INK }}>
+                  <td className="border-b px-3 py-2 font-bold" style={{ borderColor: "rgba(170,140,90,0.12)", color: GRADE_C[g] }}>{GRADE_META[g].label}</td>
+                  <td className="border-b px-3 py-2 tabular-nums" style={{ borderColor: "rgba(170,140,90,0.12)" }}>{GRADE_META[g].copiesToUnlock}개</td>
+                  <td className="border-b px-3 py-2 tabular-nums" style={{ borderColor: "rgba(170,140,90,0.12)" }}>{totalUpgrade(g)}개</td>
+                  <td className="border-b px-3 py-2 tabular-nums" style={{ borderColor: "rgba(170,140,90,0.12)" }}>{pct(GACHA_RATES[g])}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <Note>희귀한 등급일수록 사본이 드물게 나오므로 필요한 개수는 적다. 해금 기준을 넘는 사본은 다음 접속 때 자동으로 해금된다.</Note>
       </Block>
       <Block title="룬과 랭킹">
         <Lines items={[
@@ -297,6 +324,153 @@ function Growth() {
           ["랭킹", "점수와 생존 시간으로 다른 영웅들과 겨룬다"],
         ]} />
       </Block>
+    </div>
+  );
+}
+
+// ===== 소환 · 출석/임무 (수치는 게임 데이터에서 직접 읽음 — 조정해도 가이드가 따라감) =====
+const GRADES: Grade[] = ["common", "epic", "legendary", "mythic"];
+const GRADE_C: Record<Grade, string> = { common: "#c3ccd8", epic: "#b98cff", legendary: "#f0b445", mythic: "#ff5468" };
+const pct = (r: number) => `${+(r * 100).toFixed(2)}%`;
+const totalUpgrade = (g: Grade) => Array.from({ length: CHAR_MAX_LEVEL - 1 }, (_, i) => upgradeCopyCost(g, i + 1)).reduce((a, b) => a + b, 0);
+const won = (n: number) => n.toLocaleString();
+
+function Summon() {
+  return (
+    <div className="flex flex-col gap-8">
+      <Block title="소환 비용">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <CostCard title="1회 소환" ticket={PULL_TICKET_SINGLE} gold={PULL_COST_SINGLE} />
+          <CostCard title="10회 소환" ticket={PULL_TICKET_TEN} gold={PULL_COST_TEN} note={`골드는 1회 10번보다 ${Math.round((1 - PULL_COST_TEN / (PULL_COST_SINGLE * 10)) * 100)}% 저렴`} />
+        </div>
+        <Lines items={[
+          ["결제 선택", "소환 버튼 왼쪽에서 뽑기권 / 골드를 고른다"],
+          ["뽑기권", "스테이지 보스·중간보스 처치 때 50% 확률로 3장, 그리고 출석과 임무 보상(VIII장)"],
+          ["확률", GRADES.slice().reverse().map((g) => `${GRADE_META[g].label} ${pct(GACHA_RATES[g])}`).join(" · ")],
+        ]} />
+      </Block>
+      <Block title="천장">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Item glyph={<Glyph kind="gem" tone="#f0b445" />} name={`레전드 이상 · ${PITY_LEG}회 확정`} text={`레전드 이상 없이 ${PITY_LEG - 1}회가 지나면 다음은 반드시 레전드 이상. ${PITY_SOFT}회째부터는 회당 +${Math.round(PITY_SOFT_STEP * 100)}%p씩 확률이 오른다`} />
+          <Item glyph={<Glyph kind="skull" tone="#ff5468" />} name={`신화 · ${PITY_MYTH}회 확정`} text={`신화 없이 ${PITY_MYTH - 1}회가 지나면 다음은 반드시 신화`} />
+        </div>
+        <Lines items={[
+          ["초기화", "레전드나 신화를 얻으면 레전드 천장이, 신화를 얻으면 신화 천장이 0으로 돌아간다"],
+          ["게이지", "뽑기 화면 가운데 게이지에서 현재 횟수를 확인한다. 빗금 구간이 확률 상승 구간"],
+        ]} />
+      </Block>
+      <Block title="누적 소환 보상">
+        <div className="flex flex-wrap items-center gap-2">
+          {PULL_MILESTONES.map((m) => (
+            <span key={m} className="flex items-center gap-1.5 rounded-[2px] px-2.5 py-1.5" style={CELL}>
+              <RewardIcon kind="selector" size={22} />
+              <span className="text-[13px] font-bold tabular-nums" style={{ color: "#c9a8f2" }}>{won(m)}회</span>
+            </span>
+          ))}
+        </div>
+        <Note>누적 소환 횟수가 표시된 수에 닿으면 지정 선택권이 자동 지급된다. 받은 칸에는 붉은 인장이 찍힌다.</Note>
+      </Block>
+      <Block title="소환 연출과 기록">
+        <Lines items={[
+          ["연출", "제단의 소환진이 불붙고, 빛이 모였다가 폭발하며 카드가 나타난다. 최고 등급에 따라 빛의 색이 바뀐다(에픽 보라 · 레전드 금 · 신화 핏빛)"],
+          ["공개", "일반·에픽 카드는 연달아 뒤집히고, 레전드 이상은 마지막에 따로 떨리며 공개된다"],
+          ["건너뛰기", "오른쪽 위 「건너뛰기」로 바로 결과 화면을 본다"],
+          ["기록", `뽑기 화면 「소환 기록」에서 최근 ${PULL_LOG_MAX}회를 본다. 등급별로 거를 수 있고, 10회 소환은 묶어서, 천장으로 얻은 영웅은 「천장」, 새로 해금된 영웅은 「신규」로 표시된다`],
+        ]} />
+      </Block>
+    </div>
+  );
+}
+function CostCard({ title, ticket, gold, note }: { title: string; ticket: number; gold: number; note?: string }) {
+  return (
+    <div className="rounded-[3px] px-4 py-3" style={CELL}>
+      <div className="text-[15px] text-[#f1ddb0]" style={{ fontFamily: TITLE_FONT, fontWeight: 800 }}>{title}</div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] font-bold" style={{ color: INK }}>
+        <span className="flex items-center gap-1.5"><RewardIcon kind="tickets" size={22} />뽑기권 {won(ticket)}장</span>
+        <span className="px-1 text-[12px] font-normal" style={{ color: DIM }}>또는</span>
+        <span className="flex items-center gap-1.5"><RewardIcon kind="gold" size={22} />골드 {won(gold)}</span>
+      </div>
+      {note && <div className="mt-1 text-[12px]" style={{ color: DIM }}>{note}</div>}
+    </div>
+  );
+}
+
+function Daily() {
+  const big = ATTEND.map((r, i) => ({ day: i + 1, r })).filter((x) => x.day % 7 === 0);
+  return (
+    <div className="flex flex-col gap-8">
+      <Block title="어디서 받나">
+        <Lines items={[
+          ["입구", "메인 화면 왼쪽 「출석부」 · 「임무」 버튼"],
+          ["알림", "받을 보상이 있으면 버튼 모서리에 붉은 보석과 개수가 뜬다"],
+          ["갱신", "일일은 매일 자정, 주간은 매주 월요일 자정(기기 시각 기준)"],
+        ]} />
+      </Block>
+      <Block title={`출석부 · ${ATTEND_DAYS}일`}>
+        <div className="flex items-center gap-4">
+          <WaxSeal size={52} seed={5} style={{ transform: "rotate(-12deg)" }} />
+          <Lines items={[
+            ["하루 한 번", "「출석 도장 찍기」를 누르면 그날 칸에 인장이 찍히고 보상을 받는다"],
+            ["이어 받기", "빠진 날이 있어도 날짜가 아니라 다음 칸부터 이어서 받는다"],
+            ["새 출석부", `${ATTEND_DAYS}일을 모두 받으면 다음 날부터 처음 칸으로 돌아간다`],
+          ]} />
+        </div>
+        <div className="grid gap-2 sm:grid-cols-4">
+          {big.map((b) => (
+            <div key={b.day} className="rounded-[3px] px-3 py-2" style={CELL}>
+              <div className="text-[11px] font-bold tracking-[0.15em]" style={{ color: GOLD }}>{b.day}일째 특별</div>
+              <RewardList reward={b.r} size={22} className="mt-1" />
+            </div>
+          ))}
+        </div>
+      </Block>
+      <Block title="일일 임무">
+        <QuestTable list={DAILY} />
+        <div className="flex flex-wrap items-center gap-3">
+          {DAILY_CHESTS.map((c, i) => (
+            <span key={c.at} className="flex items-center gap-2 rounded-[3px] px-3 py-2" style={CELL}>
+              <IronChest size={34} tier={i as 0 | 1 | 2} />
+              <span className="flex flex-col">
+                <span className="text-[12px] font-bold" style={{ color: GOLD }}>활동 {c.at}점</span>
+                <RewardList reward={c.reward} size={18} />
+              </span>
+            </span>
+          ))}
+        </div>
+        <Note>일일 임무 보상을 받을 때마다 활동 점수가 쌓이고, 점수에 맞춰 궤짝을 연다.</Note>
+      </Block>
+      <Block title="주간 임무">
+        <QuestTable list={WEEKLY} />
+        <div className="flex items-center gap-3 rounded-[3px] px-3 py-2" style={CELL}>
+          <IronChest size={40} tier={2} />
+          <span className="flex flex-col">
+            <span className="text-[13px] font-bold text-[#f1ddb0]">주간 완주 궤짝</span>
+            <span className="text-[12px]" style={{ color: DIM }}>주간 임무를 모두 받으면 열린다</span>
+          </span>
+          <RewardList reward={WEEKLY_CHEST} size={22} className="ml-auto" />
+        </div>
+      </Block>
+      <Block title="진행이 쌓이는 때">
+        <Lines items={[
+          ["판 종료", "쓰러지면 그 판의 전투 · 처치 수 · 버틴 시간이 기록된다"],
+          ["중간에 나감", "일시정지에서 나가거나 다시해도 그때까지의 처치 수와 시간은 기록된다(1분 이상이면 전투 1회)"],
+          ["보스", "스테이지 보스·중간보스를 쓰러뜨린 순간 바로 기록된다"],
+          ["모두 받기", "임무 화면 오른쪽 「보상 모두 받기」로 한 번에 받는다"],
+        ]} />
+      </Block>
+    </div>
+  );
+}
+function QuestTable({ list }: { list: typeof DAILY }) {
+  return (
+    <div className="flex flex-col">
+      {list.map((m) => (
+        <div key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b py-1.5 text-[13px]" style={{ borderColor: "rgba(170,140,90,0.12)" }}>
+          <span className="w-28 shrink-0 font-bold text-[#f1ddb0]">{m.title}</span>
+          <span className="min-w-0 flex-1" style={{ color: INK }}>{m.desc}</span>
+          <RewardList reward={m.reward} size={20} />
+        </div>
+      ))}
     </div>
   );
 }

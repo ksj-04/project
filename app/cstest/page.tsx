@@ -2,7 +2,7 @@
 // 임시 검증 페이지(캐릭터선택 실제 씬) — 작업 후 삭제.
 import CharacterSelectScene from "../_components/CharacterSelectScene";
 import { CHARACTERS } from "@/lib/game/content3d";
-import type { SaveData } from "@/lib/game/save3d";
+import { defaultSave, type SaveData } from "@/lib/game/save3d";
 
 const GRADE = {
   common: { label: "일반", ring: "ring-slate-400", text: "text-slate-200", plate: "linear-gradient(160deg,#cdd6e2,#49566b)", glow: "" },
@@ -15,6 +15,7 @@ export default function CsTest() {
   const ids = CHARACTERS.map((c) => c.id);
   const sel = ids[0];
   const save: SaveData = {
+    ...defaultSave(),
     gold: 999999999, owned: ids, copies: {}, charLevel: {}, selected: sel,
     sensitivity: 1, clearedStages: [], tickets: 3, pullTotal: 0, selectorTickets: 0, milestonesClaimed: [],
   };

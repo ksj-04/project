@@ -20,10 +20,11 @@ export interface CharacterData {
 // 등급 메타 (색/라벨/해금에 필요한 사본 수)
 export interface GradeMeta { label: string; color: string; ring: string; copiesToUnlock: number; }
 export const GRADE_META: Record<Grade, GradeMeta> = {
-  common:    { label: "일반",   color: "#e5e7eb", ring: "#9ca3af", copiesToUnlock: 100 },
-  epic:      { label: "에픽",   color: "#b388ff", ring: "#7c3aed", copiesToUnlock: 800 },
-  legendary: { label: "레전드", color: "#ffd84d", ring: "#f59e0b", copiesToUnlock: 4000 },
-  mythic:    { label: "신화",   color: "#ff5a5a", ring: "#dc2626", copiesToUnlock: 50000 },
+  // 해금 사본 수 — 주당 소환 ≈80회(출석·임무 수입) 기준: 일반 ≈4일, 에픽 ≈2주, 레전드(특정) ≈3주, 신화 ≈천장 2회
+  common:    { label: "일반",   color: "#e5e7eb", ring: "#9ca3af", copiesToUnlock: 10 },
+  epic:      { label: "에픽",   color: "#b388ff", ring: "#7c3aed", copiesToUnlock: 15 },
+  legendary: { label: "레전드", color: "#ffd84d", ring: "#f59e0b", copiesToUnlock: 5 },
+  mythic:    { label: "신화",   color: "#ff5a5a", ring: "#dc2626", copiesToUnlock: 2 },
 };
 
 export const CHARACTERS: CharacterData[] = [
@@ -87,6 +88,12 @@ export const PULL_TICKET_TEN = 100;     // 10회 = 뽑기권 100장
 export const GACHA_RATES: Record<Grade, number> = { common: 0.70, epic: 0.22, legendary: 0.075, mythic: 0.005 };
 // 누적 뽑기 횟수 보상(지정 선택권) 마일스톤
 export const PULL_MILESTONES = [300, 500, 1000, 1500, 2500];
+// 천장 — 레전드 이상: PITY_LEG 회째 확정, PITY_SOFT 회째부터 회당 +PITY_SOFT_STEP 확률 상승 / 신화: PITY_MYTH 회째 확정
+export const PITY_LEG = 80;
+export const PITY_SOFT = 66;
+export const PITY_SOFT_STEP = 0.06;
+export const PITY_MYTH = 300;
+export const PULL_LOG_MAX = 200; // 소환 기록 보관 개수(최근순)
 
 export function rollGachaGrade(): Grade {
   const r = Math.random();
@@ -106,10 +113,12 @@ export function rollGachaChar(): CharacterData {
 
 // ───────── 캐릭터 업그레이드 (사본 + 골드) ─────────
 export const CHAR_MAX_LEVEL = 10;
-// 레벨업 비용: 등급·레벨 비례
+// 레벨업 사본 비용(현재 레벨 → 다음 레벨) — 1→10 합계: 일반·에픽 90, 레전드 25, 신화 15
+// (희귀할수록 사본이 덜 나오므로 개수는 적게, 대신 도달 기간은 길게)
 export function upgradeCopyCost(grade: Grade, level: number): number {
-  const base = grade === "mythic" ? 20 : grade === "legendary" ? 12 : grade === "epic" ? 6 : 3;
-  return base * level;
+  if (grade === "mythic") return Math.ceil(level / 4);       // 1,1,1,1,2,2,2,2,3
+  if (grade === "legendary") return Math.ceil(level / 2);    // 1,1,2,2,3,3,4,4,5
+  return 2 * level;                                          // 일반·에픽: 2,4,…,18
 }
 export function upgradeGoldCost(grade: Grade, level: number): number {
   const base = grade === "mythic" ? 400 : grade === "legendary" ? 250 : grade === "epic" ? 120 : 60;

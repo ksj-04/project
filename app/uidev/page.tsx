@@ -2,7 +2,7 @@
 
 // DEV 전용 — 메타 화면 미리보기(로그인 없이). /uidev?s=runes|ranking|survival|guide|gacha|gameover|gameover-s
 // 헤드리스 스크린샷으로 UI 톤을 비교·검증하기 위한 페이지. 프로덕션에서는 아무것도 렌더하지 않는다.
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { RuneScene, RankingScene, SurvivalScene } from "../_components/MetaScenes";
 import GuideScene from "../_components/GuideScene";
@@ -41,7 +41,10 @@ function SummonDemo({ ids }: { ids: string[] }) {
   return <SummonCinematic key={k} results={ids.map((id, i) => ({ id, isNew: i % 4 === 1 }))} getChar={(id) => ({ ...getCharacter(id), img: charEmblem(id) })} milestonesHit={ids.length > 1 ? [300] : []} onClose={() => setK(k + 1)} />;
 }
 import { loadProgress, setProgressCache, type Progress } from "@/lib/game/progress3d";
-import { loadSave, setActiveUser, type SaveData } from "@/lib/game/save3d";
+import { loadSave, setActiveUser, defaultSave, gachaPull, type SaveData } from "@/lib/game/save3d";
+import { AttendanceScene, MissionScene, QuickMenu } from "../_components/QuestScenes";
+import MenuScene from "../_components/MenuScene";
+import { dayKey, emptyQuest } from "@/lib/game/quest";
 
 const NAMES = ["달빛검객", "불꽃마녀", "강철곰", "새벽궁수", "그림자", "별바라기", "무쇠주먹", "청룡", "은빛늑대", "시간여행자", "철벽", "바람", "독수리눈", "검은장미"];
 function mockRecords() {
@@ -78,8 +81,10 @@ function UiDevInner() {
   if (s === "gameover" || s === "gameover-s") { const sv = s === "gameover-s"; return <div className="fixed inset-0" style={{ background: "url(/ui/stage-select-bg.jpg) center/cover" }}><GameOverPanel result={{ kills: 1322, level: 17, time: 217, gold: 486, chapter: 3, survival: sv }} gold={486} reward={{ shards: 16, score: 17287, rank: 1, newBestSurvival: sv } as never} onRestart={() => {}} onExit={() => {}} /></div>; }
   if (s === "guide") return <GuideScene onBack={() => {}} />;
   if (s === "shop") return <ShopDemo />;
+  if (s === "attend" || s === "missions") return <QuestSandbox kind={s} />;
+  if (s === "menuquick") return <MenuQuickDemo />;
   if (SUMMON_SETS[s]) return <SummonDemo ids={SUMMON_SETS[s]} />;
-  if (s === "gacha") return <GachaScene gold={save.gold} tickets={save.tickets} selectorTickets={0} shards={340} pullTotal={37} costSingle={PULL_COST_SINGLE} costTen={PULL_COST_TEN} ticketCostSingle={PULL_TICKET_SINGLE} ticketCostTen={PULL_TICKET_TEN} milestones={PULL_MILESTONES} odds="" owned={save.owned} user={{ displayName: "테스트", isAdmin: false }} onPull={() => {}} onBack={() => {}} onLogout={() => {}} />;
+  if (s === "gacha") return <GachaSandbox />;
   return (
     <main className="relative flex min-h-[100dvh] w-full flex-col items-center overflow-y-auto bg-gradient-to-b from-[#0b1020] to-[#05070f] px-4 py-8 text-white">
       <div className="relative z-30 -mt-5 flex w-full flex-wrap items-center justify-between gap-2">
@@ -98,6 +103,40 @@ function UiDevInner() {
 }
 
 // 룬 각인 샌드박스 — 관리자 모드 가상 계정(서버 전송 없음: 클라우드는 로그인 시에만 켜짐)으로 실제 각인 확률/연출을 눌러 본다
+// 출석·임무 미리보기 — 출석 9일째(어제까지), 임무 일부 진행 상태의 가짜 계정(실제 수령 로직 그대로 동작)
+function questSeed(): SaveData {
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  const s = defaultSave();
+  s.gold = 52000; s.tickets = 34;
+  s.attend = { count: 9, last: dayKey(y) };
+  s.quest = { ...emptyQuest(), d: { attend: 0, runs: 2, kills: 342, clears: 1, elites: 1, pulls: 10, playSec: 640, survRuns: 0 }, w: { attend: 3, runs: 11, kills: 2610, clears: 8, elites: 6, pulls: 34, playSec: 4210, survRuns: 1 }, dc: ["d_boss"], wc: ["w_boss"] };
+  return s;
+}
+function QuestSandbox({ kind }: { kind: "attend" | "missions" }) {
+  const [s, setS] = useState(() => { setActiveUser("uidev-quest", false, questSeed()); setProgressCache({ shards: 120 }); return loadSave(); });
+  const bg = <div className="fixed inset-0 -z-10 bg-black" />;
+  return <main className="relative flex min-h-[100dvh] w-full flex-col items-center px-4 py-8 text-white">{bg}{kind === "attend" ? <AttendanceScene save={s} onChange={setS} onBack={() => {}} /> : <MissionScene save={s} onChange={setS} onBack={() => {}} />}</main>;
+}
+// 뽑기 미리보기 — 가짜 계정으로 실제 뽑기를 돌려 천장·기록이 쌓인 상태(무작위라 브라우저에서만 생성)
+function GachaSandbox() {
+  const [st, setSt] = useState<SaveData | null>(null);
+  useEffect(() => {
+    const seed = { ...defaultSave(), gold: 900000, tickets: 1200, pullTotal: 290 };
+    setActiveUser("uidev-gacha", false, seed);
+    for (let i = 0; i < 6; i++) gachaPull(10, "ticket");
+    for (let i = 0; i < 5; i++) gachaPull(1, "gold");
+    // 검증용(천장 시뮬레이션): __pull = 실제 뽑기, __simReset = 골드 넉넉한 새 계정
+    Object.assign(window, { __pull: gachaPull, __simReset: () => setActiveUser("uidev-gacha-sim", false, { ...defaultSave(), gold: 2_000_000_000 }) });
+    const id = window.setTimeout(() => setSt(loadSave()), 0); // 이펙트 본문에서 동기 setState 피함
+    return () => window.clearTimeout(id);
+  }, []);
+  if (!st) return <div className="fixed inset-0 bg-black" />;
+  return <GachaScene gold={st.gold} tickets={st.tickets} selectorTickets={st.selectorTickets} shards={340} pullTotal={st.pullTotal} costSingle={PULL_COST_SINGLE} costTen={PULL_COST_TEN} ticketCostSingle={PULL_TICKET_SINGLE} ticketCostTen={PULL_TICKET_TEN} milestones={PULL_MILESTONES} odds="" owned={st.owned} pity={st.pity} pullLog={st.pullLog} user={{ displayName: "테스트", isAdmin: false }} onPull={(n, p) => { const o = gachaPull(n, p); if (o.ok) setSt(o.save); }} onBack={() => {}} onLogout={() => {}} />;
+}
+function MenuQuickDemo() {
+  return <><MenuScene heroImg={charEmblem("knight")} heroName="수습 기사" stageIcon="🌿" stageName="초원" /><QuickMenu attend={1} mission={3} onAttend={() => {}} onMission={() => {}} /></>;
+}
+
 function RunesSandbox({ progress, save }: { progress: Progress; save: SaveData }) {
   const [st, setSt] = useState(() => { setActiveUser("uidev", true, save); setProgressCache(progress); return { p: loadProgress(), s: loadSave() }; });
   return <RuneScene progress={st.p} save={st.s} onChange={(p, s) => setSt({ p, s })} onBack={() => {}} />;

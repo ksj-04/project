@@ -111,6 +111,10 @@ function writeProgress(p: Progress) {
   pCache = JSON.parse(JSON.stringify(p));
   queueProgress(pCache);
 }
+/** 룬 조각 지급(출석·임무 보상) */
+export function addShards(n: number): Progress {
+  const p = loadProgress(); if (n > 0) { p.shards += n; writeProgress(p); } return p;
+}
 
 // ───────────────────────── 룬 각인(확률) ─────────────────────────
 // 다음 레벨로 올릴 때의 기본 성공 확률(%) — 인덱스 = 현재 레벨

@@ -75,3 +75,13 @@ bolt/spread/orbit/laser/flame/melee. 근접(melee)은 **항상 스윙**(계속 �
 - **레벨업 선택지(`rollChoices`)**: 전용 특성 최소 1장(55% 확률 2장) 보장 + 기존 무기/능력치.
 - **아이콘**: `app/_components/TraitIcons.tsx` — 특성 id별 SVG 일러스트(`TraitArt`). 강화 카드(`UpgradeCards.tsx UpgradeCard`)의 팔각 메달리온에 채움. 전설(`_l_`) 일러스트는 배경 광선이 금빛.
 - **QA 라우트(dev 전용)**: `/fxdev?c=<캐릭터id>&lv=<특성레벨>&t=<테마>`(전 특성 부여 후 자동 전투), `/fxdev/icons`(일러스트 전체). 엔진 `devGrantTraits(lv)`.
+
+## 출석 · 임무 · 소환 천장/기록
+- **규칙** `lib/game/quest.ts`: 출석 28일 주기(`ATTEND`, 7·14·21·28일째 특별 / 28일째 지정 선택권, 빠진 날은 다음 칸부터), 일일 임무 6종(`DAILY`, 임무당 활동 20점 → 40/80/120점 궤짝 `DAILY_CHESTS`), 주간 임무 7종(`WEEKLY`, 전부 완료 시 `WEEKLY_CHEST`). 초기화: 일일 = 현지 자정, 주간 = 월요일 자정(`dayKey`/`weekKey`/`rolled`).
+- **저장** `SaveData`(save3d): `attend{count,last}` · `quest{dKey,wKey,d,w,dc,wc,dChest,wChest}` · `pity{leg,myth,legTotal,mythTotal}` · `pullLog`(최근 `PULL_LOG_MAX`=200, 짧은 키). 구 세이브는 `normalizeSave`가 기본값으로 채움, 관리자 `applyAdmin`은 나머지 필드 유지.
+- **진행 기록** `recordActivity(delta)`: page.tsx — 게임 오버 `onResult`(전투·처치·시간·생존), 보스 처치 `onStageClear`(clears), 중간보스 `onMiniKill`(elites), 일시정지에서 나가기/다시하기 `Game3D.onAbandon`(그때까지 처치·시간, 60초 이상이면 전투 1회). 소환 수는 `gachaPull` 내부에서.
+- **보상 수령** `lib/game/questActions.ts`(save3d·progress3d 순환 참조 회피용 별도 모듈): `claimAttendance` / `claimMission` / `claimDailyChest` / `claimWeeklyChest` / `claimAllMissions`. 룬 조각은 `progress3d.addShards`.
+- **천장** (content3d): 레전드 이상 `PITY_LEG`=80회째 확정, `PITY_SOFT`=66회째부터 회당 +6%p / 신화 `PITY_MYTH`=300회째 확정. `save3d.rollPityGrade`. 20,000회 시뮬레이션: 레전드 이상 최대 간격 74, 신화 300.
+- **화면**: `QuestScenes.tsx`(출석부 `AttendanceScene` · 임무 게시판 `MissionScene` · 메인 메뉴 왼쪽 `QuickMenu` + 받을 보상 알림 보석), `SummonRecords.tsx`(뽑기 화면 중앙 `PityBoard` = 천장 게이지 + 누적 소환 보상 트랙, 기록 창 `SummonHistory`), 공용 부품 `questUi.tsx`(재화 아이콘 = HUD 아트 크롭, 밀랍 인장, 쇠띠 궤짝, 각인 아이콘, 진행 홈). 구 이미지 보상 바(`rb-*.png`) 미사용.
+- **QA**: `/uidev?s=attend|missions|menuquick|gacha` — 가짜 계정으로 실제 수령/뽑기 로직 동작(gacha는 65회 미리 소환, dev에선 `window.__pull`·`__simReset`).
+- **영웅 사본 경제** (content3d `GRADE_META.copiesToUnlock` · `upgradeCopyCost`): 해금 일반 10 · 에픽 15 · 레전드 5 · 신화 2 / 최대 강화(1→10) 합계 일반·에픽 90 · 레전드 25 · 신화 15. 기준 = 주당 소환 약 80회(출석·임무). 실측(새 계정 5회): 일반 31~59회, 에픽 70~152회, 레전드 92~486회, 신화 120~405회에 해금. 기준을 넘는 사본을 가진 기존 계정은 `normalizeSave`가 자동 해금. 주간 완주 보상은 지정 선택권 대신 뽑기권 60 + 룬 조각 30.

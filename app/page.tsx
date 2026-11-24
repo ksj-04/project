@@ -16,7 +16,7 @@ import {
 } from "@/lib/game/content3d";
 import {
   loadSave, selectCharacter, setSensitivity, clearStage,
-  gachaPull, claimSelector, upgradeChar, grantPullTickets, setActiveUser,
+  gachaPull, claimSelector, upgradeChar, grantPullTickets, setActiveUser, defaultSave, recordActivity,
   type SaveData, type PullResult,
 } from "@/lib/game/save3d";
 import { fetchMe, logout, purgeLegacyLocalData, type SessionUser } from "@/lib/game/auth3d";
@@ -24,12 +24,14 @@ import { loadProgress, applyRunes, recordRun, setProgressCache, type Progress } 
 import { flushCloud, setCloudEnabled } from "@/lib/game/cloud";
 import { RuneScene, RankingScene, SurvivalScene } from "./_components/MetaScenes";
 import GuideScene from "./_components/GuideScene";
+import { AttendanceScene, MissionScene, QuickMenu } from "./_components/QuestScenes";
+import { claimableCounts } from "@/lib/game/quest";
 import RecoveryCodeModal from "./_components/RecoveryCodeModal";
 import { issueRecovery } from "@/lib/game/auth3d";
 import { menuAudio } from "@/lib/game/menuAudio";
 import SoundToggle from "./_components/SoundToggle";
 
-type Screen = "menu" | "select" | "stages" | "gacha" | "game" | "runes" | "ranking" | "survival" | "guide";
+type Screen = "menu" | "select" | "stages" | "gacha" | "game" | "runes" | "ranking" | "survival" | "guide" | "attend" | "missions";
 
 // 메인 메뉴 버튼(public/menu-btn/v3 — 불꽃/덩굴/수정 프레임 아트, 영문+한글 라벨 포함, 배경 투명)
 const MENU_ITEMS: { key: string; label: string; glow: string }[] = [
@@ -50,9 +52,7 @@ const GRADE: Record<Grade, { label: string; ring: string; text: string; plate: s
   mythic:    { label: "신화",   ring: "ring-rose-400",   text: "text-rose-300",   plate: "linear-gradient(160deg,#ff9a9a,#b91c1c)", glow: "shadow-[0_0_34px_rgba(239,68,68,0.7)]" },
 };
 
-function emptySave(): SaveData {
-  return { gold: 0, owned: [STARTER_ID], copies: {}, charLevel: { [STARTER_ID]: 1 }, selected: STARTER_ID, sensitivity: 1, clearedStages: [], tickets: 3, pullTotal: 0, selectorTickets: 0, milestonesClaimed: [] };
-}
+const emptySave = (): SaveData => defaultSave();
 
 export default function Home() {
   const [save, setSave] = useState<SaveData>(emptySave);
@@ -128,9 +128,13 @@ export default function Home() {
         opts={opts}
         sensitivity={save.sensitivity}
         onSensitivity={(v) => setSave(setSensitivity(v))}
-        onStageClear={() => { if (!survivalRun) clearStage(stage.id); setSave(grantPullTickets().save); }}
-        onMiniKill={() => setSave(grantPullTickets().save)}
-        onResult={(r) => { const rw = recordRun(r, user, char.id, char.name); setProgress(loadProgress()); return rw; }}
+        onStageClear={() => { if (!survivalRun) clearStage(stage.id); grantPullTickets(); setSave(recordActivity({ clears: 1 })); }}
+        onMiniKill={() => { grantPullTickets(); setSave(recordActivity({ elites: 1 })); }}
+        onResult={(r) => {
+          setSave(recordActivity({ runs: 1, kills: r.kills, playSec: r.time, survRuns: r.survival ? 1 : 0 })); // 임무 기록
+          const rw = recordRun(r, user, char.id, char.name); setProgress(loadProgress()); return rw;
+        }}
+        onAbandon={(s) => setSave(recordActivity({ runs: s.time >= 60 ? 1 : 0, kills: s.kills, playSec: s.time, survRuns: s.survival && s.time >= 60 ? 1 : 0 }))}
         onExit={() => { setSave(loadSave()); setProgress(loadProgress()); setScreen(survivalRun ? "survival" : "menu"); }}
       />
     );
@@ -175,6 +179,7 @@ export default function Home() {
       {screen === "menu" && (
         <>
           <MenuScene heroImg={charEmblem(save.selected)} heroName={getCharacter(save.selected).name} stageIcon={stage.icon} stageName={stage.name} />
+          {(() => { const cc = claimableCounts(save.quest, save.attend); return <QuickMenu attend={cc.attend} mission={cc.mission} onAttend={() => { setSave(loadSave()); setScreen("attend"); }} onMission={() => { setSave(loadSave()); setScreen("missions"); }} />; })()}
           <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-3">
             <div className="pointer-events-auto grid w-full max-w-xl grid-cols-4 gap-1.5 sm:gap-2 lg:max-w-5xl lg:grid-cols-8">
               {MENU_ITEMS.map((m) => (
@@ -239,6 +244,8 @@ export default function Home() {
           milestones={PULL_MILESTONES}
           odds="일반 70% · 에픽 22% · 레전드 7.5% · 신화 0.5%"
           owned={save.owned}
+          pity={save.pity}
+          pullLog={save.pullLog}
           user={user}
           onPull={doPull}
           onBack={() => setScreen("menu")}
@@ -250,6 +257,10 @@ export default function Home() {
       {screen === "runes" && progress && (
         <RuneScene progress={progress} save={save} onChange={(p, s) => { setProgress(p); setSave(s); }} onBack={() => setScreen("menu")} />
       )}
+
+      {/* 출석부 · 임무 게시판 */}
+      {screen === "attend" && <AttendanceScene save={save} onChange={(s) => { setSave(s); setProgress(loadProgress()); }} onBack={() => setScreen("menu")} />}
+      {screen === "missions" && <MissionScene save={save} onChange={(s) => { setSave(s); setProgress(loadProgress()); }} onBack={() => setScreen("menu")} />}
 
       {/* 랭킹 */}
       {screen === "ranking" && (
@@ -276,7 +287,7 @@ export default function Home() {
       {recovery && user && <RecoveryCodeModal code={recovery.code} username={user.username} reason={recovery.reason} onDone={() => setRecovery(null)} />}
 
       {/* 풀스크린 씬(메뉴·뽑기·선택·스테이지·룬·랭킹·생존)에는 푸터 없음 */}
-      {!["menu", "gacha", "select", "stages", "runes", "ranking", "survival", "guide"].includes(screen) && <SiteFooter className="mt-auto pt-10" />}
+      {!["menu", "gacha", "select", "stages", "runes", "ranking", "survival", "guide", "attend", "missions"].includes(screen) && <SiteFooter className="mt-auto pt-10" />}
     </main>
   );
 }
