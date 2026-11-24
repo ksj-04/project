@@ -55,13 +55,14 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
           <img src="/ui/logo-pandus.webp" alt="팬더스" draggable={false} className="absolute left-[2.5%] top-[2.5%] select-none" style={{ width: "15cqw", height: "auto", filter: "drop-shadow(0 0.3cqw 0.6cqw rgba(0,0,0,0.7))" }} />
 
           {/* 상단바 */}
-          <div className="pointer-events-auto absolute z-20 flex flex-wrap items-center justify-end" style={{ right: "calc((100cqw - 100vw) / 2 + 1.2cqw)", top: "calc((56.25cqw - 100dvh) / 2 + 1cqw)", gap: "0.8cqw", maxWidth: "46cqw" }}>
-            <TopResources gold={save.gold} tickets={save.tickets} shards={shards} name={user ? (user.isAdmin ? "관리자" : user.displayName) : null} size="4.6cqw" fontSize="1.25cqw" nameFont="1.15cqw" />
-            <FrameButton src="/ui/btn-logout.webp" size="3.6cqw" onClick={onLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
+          {/* 재화 3 + 이름 + 로그아웃 = 5개가 한 줄에 들어가도록 축소(줄바꿈 금지) */}
+          <div className="pointer-events-auto absolute z-20 flex flex-nowrap items-center justify-end" style={{ right: "calc((100cqw - 100vw) / 2 + 1.2cqw)", top: "calc((56.25cqw - 100dvh) / 2 + 1cqw)", gap: "0.5cqw" }}>
+            <TopResources gold={save.gold} tickets={save.tickets} shards={shards} name={user ? (user.isAdmin ? "관리자" : user.displayName) : null} size="3.4cqw" fontSize="0.95cqw" nameFont="0.9cqw" />
+            <FrameButton src="/ui/btn-logout.webp" size="2.7cqw" onClick={onLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
           </div>
 
           {/* 타이틀(이미지) */}
-          <img src="/ui/title-charselect.webp" alt="캐릭터 선택" draggable={false} className="absolute left-1/2 top-[2.5%] -translate-x-1/2 select-none" style={{ width: "34cqw", height: "auto", filter: "drop-shadow(0 0.3cqw 0.6cqw rgba(0,0,0,0.7))" }} />
+          <img src="/ui/title-charselect.webp" alt="캐릭터 선택" draggable={false} className="absolute left-1/2 top-[2.5%] -translate-x-1/2 select-none" style={{ width: "25cqw", height: "auto", filter: "drop-shadow(0 0.3cqw 0.6cqw rgba(0,0,0,0.7))" }} />
 
           {/* 캐릭터 그리드 */}
           <div className="pointer-events-auto absolute left-[9%] top-[21%]" style={{ width: "50cqw" }}>

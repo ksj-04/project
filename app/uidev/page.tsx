@@ -45,6 +45,21 @@ import { loadSave, setActiveUser, defaultSave, gachaPull, type SaveData } from "
 import { AttendanceScene, MissionScene, QuickMenu } from "../_components/QuestScenes";
 import MenuScene from "../_components/MenuScene";
 import { dayKey, emptyQuest } from "@/lib/game/quest";
+import CharacterSelectScene from "../_components/CharacterSelectScene";
+
+// 캐릭터 선택 미리보기 — 최대 자릿수 재화(상단 바 5개 한 줄 배치 확인용)
+const CS_GRADE = {
+  common:    { label: "일반",   ring: "ring-slate-400",  text: "text-slate-200",  plate: "linear-gradient(160deg,#cdd6e2,#49566b)", glow: "" },
+  epic:      { label: "에픽",   ring: "ring-violet-400", text: "text-violet-300", plate: "linear-gradient(160deg,#c4a6ff,#5b21b6)", glow: "" },
+  legendary: { label: "레전드", ring: "ring-amber-400",  text: "text-amber-300",  plate: "linear-gradient(160deg,#ffe07a,#b45309)", glow: "" },
+  mythic:    { label: "신화",   ring: "ring-rose-400",   text: "text-rose-300",   plate: "linear-gradient(160deg,#ff9a9a,#b91c1c)", glow: "" },
+};
+function CharSelectDemo() {
+  const [preview, setPreview] = useState("rift");
+  const save = { ...defaultSave(), gold: 999999999, tickets: 1004, owned: ["knight"], selected: "knight" } as SaveData;
+  return <CharacterSelectScene save={save} user={{ displayName: "관리자", isAdmin: true }} shards={99999} preview={preview} grade={CS_GRADE}
+    onPreview={setPreview} onSelect={() => {}} onUpgrade={() => {}} onClaim={() => {}} onBack={() => {}} onLogout={() => {}} />;
+}
 
 const NAMES = ["달빛검객", "불꽃마녀", "강철곰", "새벽궁수", "그림자", "별바라기", "무쇠주먹", "청룡", "은빛늑대", "시간여행자", "철벽", "바람", "독수리눈", "검은장미"];
 function mockRecords() {
@@ -85,6 +100,7 @@ function UiDevInner() {
   if (s === "menuquick") return <MenuQuickDemo />;
   if (SUMMON_SETS[s]) return <SummonDemo ids={SUMMON_SETS[s]} />;
   if (s === "gacha") return <GachaSandbox />;
+  if (s === "charselect") return <CharSelectDemo />;
   return (
     <main className="relative flex min-h-[100dvh] w-full flex-col items-center overflow-y-auto bg-gradient-to-b from-[#0b1020] to-[#05070f] px-4 py-8 text-white">
       <div className="relative z-30 -mt-5 flex w-full flex-wrap items-center justify-between gap-2">
