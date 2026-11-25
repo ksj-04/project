@@ -75,12 +75,20 @@ export function applyRunEvent(s: SaveData, kind: "clear" | "elite", mode: "stage
  * 판 종료 — r 은 서버가 검증·보정한 결과.
  * 끝까지 한 판: 골드·룬 조각·생존 기록·임무 기록. 중간에 버린 판: 임무 기록만(1분 이상이면 전투 1회).
  */
-export function applyRunEnd(s: SaveData, p: Progress, r: GameResult3D, abandoned: boolean): { gold: number; reward: Omit<RunReward, "rank"> | null } {
+export function applyRunEnd(s: SaveData, p: Progress, r: GameResult3D, abandoned: boolean, challenge = false): { gold: number; reward: Omit<RunReward, "rank"> | null } {
   if (abandoned) {
     bumpQuest(s, { runs: r.time >= 60 ? 1 : 0, kills: r.kills, playSec: r.time, survRuns: r.survival && r.time >= 60 ? 1 : 0 });
     return { gold: 0, reward: null };
   }
   s.gold += r.gold;
   bumpQuest(s, { runs: 1, kills: r.kills, playSec: r.time, survRuns: r.survival ? 1 : 0 });
-  return { gold: r.gold, reward: opRunProgress(p, r) };
+  return { gold: r.gold, reward: opRunProgress(p, r, !challenge) }; // 주간 도전은 개인 생존 최고 기록에 넣지 않음
+}
+
+/** 주간 정산 — 지난주 순위 보상 지급(주당 1회). 보상 계산은 서버(api/weekly)가 순위로 한다 */
+export function applyWeeklyClaim(s: SaveData, p: Progress, week: string, reward: Reward): { ok: true } | { ok: false; error: string } {
+  if (s.weeklyClaimed.includes(week)) return { ok: false, error: "이미 정산받은 주입니다." };
+  s.weeklyClaimed = [...s.weeklyClaimed, week].slice(-12);
+  s.gold += reward.gold ?? 0; s.tickets += reward.tickets ?? 0; s.selectorTickets += reward.selector ?? 0; p.shards += reward.shards ?? 0;
+  return { ok: true };
 }

@@ -76,6 +76,15 @@ bolt/spread/orbit/laser/flame/melee. 근접(melee)은 **항상 스윙**(계속 �
 - **아이콘**: `app/_components/TraitIcons.tsx` — 특성 id별 SVG 일러스트(`TraitArt`). 강화 카드(`UpgradeCards.tsx UpgradeCard`)의 팔각 메달리온에 채움. 전설(`_l_`) 일러스트는 배경 광선이 금빛.
 - **QA 라우트(dev 전용)**: `/fxdev?c=<캐릭터id>&lv=<특성레벨>&t=<테마>`(전 특성 부여 후 자동 전투), `/fxdev/icons`(일러스트 전체). 엔진 `devGrantTraits(lv)`.
 
+## 주간 시즌 — 주간 도전 · 주간 랭킹 (2026-11-25)
+- **주**: 한국 시각 월요일 0시 기준(`quest.ts weekKey/weekStartMs/shiftWeek/weekLabel`). 시즌 회차 1 = 2026-11-23 주.
+- **주간 도전**(`lib/game/weekly.ts challengeFor(week)` — 주간 키만으로 결정, 서버 저장 없음): 오래 생존하기 전용. 지정 영웅(10주 순환, 미보유여도 대여) · 강화 `CHALLENGE_LEVEL`=5 고정 · **개인 룬 미적용** + 저주 2(`CURSES` 8종) + 축복 1(`BLESSINGS` 6종, 상쇄 조합 제외). 대표 저주가 시련 이름·배너 그림(기존 배경 아트 크롭)을 정한다. `applyChallenge`가 엔진 옵션에 적용.
+- **엔진 보정 옵션**(`EngineOptions`): `enemyHpMult/enemyDmgMult/enemySpeedMult`(모든 스폰 경로 push 직후 `modEnemy`), `spawnMult`, `eliteMult`, `healMult`(0이면 회복 아이템 미드롭, 재생·웨이브 회복에도 적용), `survivalBossEvery`.
+- **서버**: `/api/run` start `mode:"challenge"` = 이번 주 지정 영웅만, `run_sessions.stage_id`에 주간 키 → end 시 `runs.mode='challenge'`, `runs.week` 기록. 개인 생존 최고 기록·티어엔 미반영(`opRunProgress countBest=false`), 순위·신기록은 그 주 도전 보드 기준. 결과 상한은 생존 규칙(챕터는 100초 기준).
+- **보드**(`progress3d leaderboard(b, all, {since|week})`): 일반 보드(점수·생존·처치)에서 도전 기록 제외. 명예의 전당 = 기간 "전체/이번 주" + "주간 도전" 탭. `/api/ranking`이 전체 기간·이번 주·이번 주 도전·지난주 도전 상위를 함께 내려준다.
+- **순위 보상**(`BRACKETS`): 주간 도전(생존 시간) + 주간 점수(일반·생존 최고 점수) 두 보드, 1/2/3/4~10/11~30위/참가. 정산 = `/api/weekly` POST(지난주, 주당 1회 — `save.weeklyClaimed`), 순위는 `lib/server/weekly.ts standing`(계정별 최고, 같은 기록은 먼저 달성 순). 접속 직후 받을 보상이 있으면 정산 창 자동 표시.
+- **UI**(`app/_components/WeeklyScenes.tsx`): 오래 생존하기 우측 상단 `WeeklyChallengeCard`, 상세 `WeeklyChallengeModal`(시련 효과·규칙 / 이번 주·지난주 순위 / 보상표·정산), `WeeklySettlement`, 인게임 유닛 프레임 아래 `TrialHud`. 메달리온(`ModMedallion`)은 SVG 쇠 베젤 + 법랑 + 금 상감 3겹. 미리보기 `/uidev?s=survival|weekly-detail|weekly-settle|ranking-week|ranking-trial|game-trial`.
+
 ## 출석 · 임무 · 소환 천장/기록
 - **규칙** `lib/game/quest.ts`: 출석 28일 주기(`ATTEND`, 7·14·21·28일째 특별 / 28일째 지정 선택권, 빠진 날은 다음 칸부터), 일일 임무 6종(`DAILY`, 임무당 활동 20점 → 40/80/120점 궤짝 `DAILY_CHESTS`), 주간 임무 7종(`WEEKLY`, 전부 완료 시 `WEEKLY_CHEST`). 초기화: 일일 = 현지 자정, 주간 = 월요일 자정(`dayKey`/`weekKey`/`rolled`).
 - **저장** `SaveData`(save3d): `attend{count,last}` · `quest{dKey,wKey,d,w,dc,wc,dChest,wChest}` · `pity{leg,myth,legTotal,mythTotal}` · `pullLog`(최근 `PULL_LOG_MAX`=200, 짧은 키). 구 세이브는 `normalizeSave`가 기본값으로 채움, 관리자 `applyAdmin`은 나머지 필드 유지.

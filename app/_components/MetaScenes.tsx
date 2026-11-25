@@ -11,10 +11,14 @@ import {
 } from "@/lib/game/progress3d";
 import type { SaveData } from "@/lib/game/save3d";
 import { upgradeRune, claimTier } from "@/lib/game/actions";
+import { challengeFor, BRACKETS, bracketOf, type WeeklyStatus } from "@/lib/game/weekly";
+import { weekKey, shiftWeek, weekStartMs, msToNextWeek, fmtRemain } from "@/lib/game/quest";
+import { useNow, remainText, RewardList } from "./questUi";
+import { WeeklyChallengeCard, WeeklyChallengeModal, RankCoin } from "./WeeklyScenes";
 import { CHARACTERS, charEmblem, type Grade } from "@/lib/game/content3d";
 import {
   UI, TITLE_FONT, SceneBackdrop, SceneTitle, Panel, SubHead, Btn, BackBtn, Tabs, ResChip, Slot, UiStyles, EmblemArt,
-  IconLock, IconSkull, IconBolt, IconHourglass, IconTicket, IconMedal, IconSwords, ShardIcon, CoinIcon,
+  IconLock, IconSkull, IconBolt, IconHourglass, IconTicket, IconMedal, IconSwords, IconCrown, ShardIcon, CoinIcon,
 } from "./mmoUi";
 
 /** 전체 유저 랭킹(서버) — 캐시로 먼저 그리고, 서버 응답이 오면 갱신 */
@@ -491,19 +495,29 @@ function CostLine({ icon, label, have, need }: { icon: React.ReactNode; label: s
 }
 
 // ═════════════════════════════════ 명예의 전당 ═════════════════════════════════
-const BOARD_ICON: Record<Board, React.ReactNode> = { score: <IconSwords className="h-3.5 w-3.5" />, survival: <IconHourglass className="h-3.5 w-3.5" />, kills: <IconSkull className="h-3.5 w-3.5" /> };
+const BOARD_ICON: Record<Board, React.ReactNode> = { score: <IconSwords className="h-3.5 w-3.5" />, survival: <IconHourglass className="h-3.5 w-3.5" />, kills: <IconSkull className="h-3.5 w-3.5" />, challenge: <IconCrown className="h-3.5 w-3.5" /> };
 
-export function RankingScene({ me, onBack }: { me: string; onBack: () => void }) {
-  const [board, setBoard] = useState<Board>("score");
+export function RankingScene({ me, onBack, initialBoard = "score", initialPeriod = "all" }: { me: string; onBack: () => void; initialBoard?: Board; initialPeriod?: "all" | "week" }) {
+  const [board, setBoard] = useState<Board>(initialBoard);
+  const [period, setPeriod] = useState<"all" | "week">(initialPeriod);
   const [cls, setCls] = useState<string>("all");
   const all = useRanking();
-  const rows = useMemo(() => leaderboard(board, cls === "all" ? all : all.filter((r) => r.charId === cls)), [board, cls, all]);
+  const { now, ready } = useNow();
+  const week = weekKey(now);
+  const weekly = board === "challenge" || period === "week"; // 주간 도전은 항상 이번 주
+  const filter = useMemo(() => (board === "challenge" ? { week } : period === "week" ? { since: weekStartMs(week) } : {}), [board, period, week]);
+  const rows = useMemo(() => leaderboard(board, cls === "all" ? all : all.filter((r) => r.charId === cls), filter), [board, cls, all, filter]);
   const unit = BOARDS.find((b) => b.id === board)!.unit;
   const label = BOARDS.find((b) => b.id === board)!.label;
-  const fmt = (r: RankRecord) => board === "survival" ? fmtTime(r.time) : `${boardValue(board, r).toLocaleString()}${unit}`;
+  const fmt = (r: RankRecord) => board === "survival" || board === "challenge" ? fmtTime(r.time) : `${boardValue(board, r).toLocaleString()}${unit}`;
   const myIdx = rows.findIndex((r) => r.username === me);
   const shown = rows.slice(0, 100);
   const pctile = myIdx >= 0 ? Math.max(1, Math.ceil(((myIdx + 1) / rows.length) * 100)) : null;
+  // 주간 순위 보상 대상 보드: 이번 주 최고 점수 / 주간 도전 (클래스 필터 없이 매긴 순위 기준)
+  const rewardBoard = board === "challenge" ? "challenge" : board === "score" && period === "week" ? "score" : null;
+  const fullRows = useMemo(() => (rewardBoard ? leaderboard(board, all, filter) : []), [rewardBoard, board, all, filter]);
+  const myFullRank = rewardBoard ? fullRows.findIndex((r) => r.username === me) + 1 || null : null;
+  const ch = useMemo(() => challengeFor(week), [week]);
 
   return (
     <section className="relative z-10 flex w-full max-w-5xl flex-1 flex-col items-center gap-4 pb-4">
@@ -514,8 +528,20 @@ export function RankingScene({ me, onBack }: { me: string; onBack: () => void })
       <div className="relative z-10 w-full">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <Tabs value={board} onChange={setBoard} tabs={BOARDS.map((b) => ({ id: b.id, label: b.label, icon: BOARD_ICON[b.id] }))} />
+          <div className="flex max-w-full items-center gap-2 pb-1.5">
+            {/* 기간 — 전체 / 이번 주(월요일 0시 초기화) */}
+            {board !== "challenge" && (
+              <div className="flex shrink-0 gap-[3px]">
+                {(["all", "week"] as const).map((p) => (
+                  <button key={p} onClick={() => setPeriod(p)} className="h-8 rounded-[3px] border px-2.5 text-[12px] font-bold transition"
+                    style={period === p ? { color: "#f1ddb0", borderColor: "#8a6a3a", background: "rgba(60,48,32,0.9)" } : { color: UI.dim, borderColor: "#3a3022", background: "rgba(10,9,8,0.75)" }}>
+                    {p === "all" ? "전체 기간" : "이번 주"}
+                  </button>
+                ))}
+              </div>
+            )}
           {/* 클래스 필터 */}
-          <div className="flex max-w-full items-center gap-1 overflow-x-auto pb-1.5">
+          <div className="flex max-w-full items-center gap-1 overflow-x-auto">
             <button onClick={() => setCls("all")} className="h-8 shrink-0 rounded-[3px] border px-2.5 text-[12px] font-bold transition"
               style={cls === "all" ? { color: "#f1ddb0", borderColor: "#8a6a3a", background: "rgba(60,48,32,0.9)" } : { color: UI.dim, borderColor: "#3a3022", background: "rgba(10,9,8,0.75)" }}>전체</button>
             {CHARACTERS.map((c) => (
@@ -526,13 +552,33 @@ export function RankingScene({ me, onBack }: { me: string; onBack: () => void })
               </button>
             ))}
           </div>
+          </div>
         </div>
 
-        <Panel bodyClass="!p-0" className="uiIn" key={board + cls}>
+        {/* 주간 보드 — 정산까지 남은 시간 + 순위 보상 구간 */}
+        {weekly && (
+          <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-[3px] border px-3 py-2" style={{ borderColor: "#4d3e28", background: "linear-gradient(90deg,rgba(52,40,24,0.9),rgba(14,12,9,0.88))" }}>
+            <span className="text-[13px]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#e7cf9c" }}>{board === "challenge" ? `시련 · ${ch.title}` : "이번 주 순위"}</span>
+            <span className="text-[12px]" style={{ color: UI.dim }}>정산까지 <b className="tabular-nums" style={{ color: UI.text }}>{remainText(ready, msToNextWeek(now), fmtRemain)}</b></span>
+            {rewardBoard ? (
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {BRACKETS[rewardBoard].slice(0, 4).map((b) => (
+                  <span key={b.label} className="flex items-center gap-1 text-[11px]" style={{ color: bracketOf(rewardBoard, myFullRank) === b ? "#f1ddb0" : UI.dim }}>
+                    {b.from <= 3 ? <RankCoin rank={b.from} size={16} /> : <b>{b.label}</b>}
+                    <RewardList reward={{ tickets: b.reward.tickets }} size={14} className="[&_span]:!text-[11px]" />
+                  </span>
+                ))}
+                <span className="text-[11px]" style={{ color: UI.faint }}>… 참가만 해도 보상</span>
+              </span>
+            ) : <span className="text-[11px]" style={{ color: UI.faint }}>주간 보상은 &lsquo;최고 점수&rsquo;와 &lsquo;주간 도전&rsquo; 순위로 정산됩니다</span>}
+          </div>
+        )}
+
+        <Panel bodyClass="!p-0" className="uiIn" key={board + cls + period}>
           {rows.length === 0 ? (
             <div className="py-16 text-center">
-              <div className="text-base font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>아직 등록된 기록이 없습니다</div>
-              <div className="mt-1 text-[13px]" style={{ color: UI.dim }}>{board === "survival" ? "오래 생존하기에 도전해 전당에 이름을 새기세요." : "게임을 플레이하면 기록이 등록됩니다."}</div>
+              <div className="text-base font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{weekly ? "이번 주 등록된 기록이 없습니다" : "아직 등록된 기록이 없습니다"}</div>
+              <div className="mt-1 text-[13px]" style={{ color: UI.dim }}>{board === "challenge" ? "오래 생존하기 화면의 주간 도전에서 시련에 입장하세요." : board === "survival" ? "오래 생존하기에 도전해 전당에 이름을 새기세요." : "게임을 플레이하면 기록이 등록됩니다."}</div>
             </div>
           ) : (
             <>
@@ -557,7 +603,7 @@ export function RankingScene({ me, onBack }: { me: string; onBack: () => void })
             ) : <span className="flex-1 text-[13px]" style={{ color: UI.dim }}>이 부문에 등록된 내 기록이 없습니다</span>}
           </div>
         </Panel>
-        <p className="mt-2 text-center text-[11px] text-slate-300/70 [text-shadow:0_1px_2px_#000]">점수 = 처치×10 + 챕터×1000 + 레벨×50 + 생존(초)</p>
+        <p className="mt-2 text-center text-[11px] text-slate-300/70 [text-shadow:0_1px_2px_#000]">{board === "challenge" ? "주간 도전 = 이번 주 시련의 최고 생존 시간 · 같은 기록이면 먼저 달성한 순" : "점수 = 처치×10 + 챕터×1000 + 레벨×50 + 생존(초) · 주간 도전 기록은 일반 부문에 포함되지 않습니다"}</p>
       </div>
       <div className="relative z-10"><BackBtn onClick={onBack} /></div>
     </section>
@@ -583,15 +629,23 @@ function RankRow({ rank, r, mine, value }: { rank: number; r: RankRecord; mine: 
         </span>
       </span>
       <span className="text-right font-bold tabular-nums" style={{ color: UI.text }}>{value}</span>
-      <span className="hidden text-right text-[12px] tabular-nums sm:block" style={{ color: UI.dim }}>{r.mode === "survival" ? `${r.chapter} 웨이브` : `${r.chapter} 챕터`}</span>
+      <span className="hidden text-right text-[12px] tabular-nums sm:block" style={{ color: UI.dim }}>{r.mode === "stage" ? `${r.chapter} 챕터` : `${r.chapter} 웨이브`}</span>
       <span className="hidden text-right text-[12px] tabular-nums sm:block" style={{ color: UI.faint }}>{fmtDate(r.at)}</span>
     </div>
   );
 }
 
 // ═════════════════════════════════ 오래 생존하기 ═════════════════════════════════
-export function SurvivalScene({ me, progress, heroId, heroName, onStart, onBack, onProgress }: { me: string; progress: Progress; heroId: string; heroName: string; onStart: () => void; onBack: () => void; onProgress: (p: Progress) => void }) {
+export function SurvivalScene({ me, progress, heroId, heroName, weekly, onStart, onChallenge, onSettle, onBack, onProgress }: {
+  me: string; progress: Progress; heroId: string; heroName: string; weekly: WeeklyStatus | null;
+  onStart: () => void; onChallenge: () => void; onSettle: () => void; onBack: () => void; onProgress: (p: Progress) => void;
+}) {
   const all = useRanking();
+  const { now } = useNow(60_000);
+  const week = weekKey(now);
+  const ch = useMemo(() => challengeFor(week), [week]);
+  const lastCh = useMemo(() => challengeFor(shiftWeek(week, -1)), [week]);
+  const [detail, setDetail] = useState(false);
   const top = useMemo(() => leaderboard("survival", all).slice(0, 10), [all]);
   const recent = useMemo(() => all.filter((r) => r.username === me && r.mode === "survival").sort((a, b) => b.at - a.at).slice(0, 5), [all, me]);
   const ti = tierOf(progress.bestSurvival), tier = SURV_TIERS[ti], next = SURV_TIERS[ti + 1];
@@ -609,7 +663,7 @@ export function SurvivalScene({ me, progress, heroId, heroName, onStart, onBack,
       <SceneBackdrop img="/ui/stage-select-bg.jpg" />
       <SceneTitle title="오래 생존하기" desc="포탈 없는 무한의 전장. 쓰러질 때까지 버틴 시간이 기록이 됩니다." />
 
-      <div className="uiIn relative z-10 grid w-full grid-cols-1 gap-3 lg:grid-cols-[310px_minmax(0,1fr)_290px]">
+      <div className="uiIn relative z-10 grid w-full grid-cols-1 gap-3 lg:grid-cols-[290px_minmax(0,1fr)_336px]">
         {/* 던전 정보 */}
         <Panel title="던전 정보">
           <div className="relative h-28 overflow-hidden rounded-[2px] border" style={{ borderColor: "#5a4a32" }}>
@@ -715,10 +769,12 @@ export function SurvivalScene({ me, progress, heroId, heroName, onStart, onBack,
           )}
         </Panel>
 
-        {/* 생존 랭킹 */}
+        {/* 우측: 주간 도전(상단) + 생존 랭킹 — 좁은 화면에선 맨 위로 */}
+        <div className="order-first flex min-w-0 flex-col gap-4 lg:order-none">
+        <WeeklyChallengeCard ch={ch} status={weekly} records={all} me={me} onEnter={onChallenge} onDetail={() => setDetail(true)} onSettle={onSettle} />
         <Panel title="생존 랭킹" bodyClass="!px-2 !py-2">
           {top.length === 0 ? <div className="py-10 text-center text-[13px]" style={{ color: UI.faint }}>첫 번째 기록의<br />주인공이 되세요</div> : (
-            <div>
+            <div className="max-h-[340px] overflow-y-auto">
               {top.map((r, i) => {
                 const t = tierOf(r.time);
                 return (
@@ -733,8 +789,10 @@ export function SurvivalScene({ me, progress, heroId, heroName, onStart, onBack,
             </div>
           )}
         </Panel>
+        </div>
       </div>
       <div className="relative z-10 mt-1"><BackBtn onClick={onBack} /></div>
+      {detail && <WeeklyChallengeModal ch={ch} lastCh={lastCh} status={weekly} records={all} me={me} onClose={() => setDetail(false)} onEnter={() => { setDetail(false); onChallenge(); }} onSettle={() => { setDetail(false); onSettle(); }} />}
     </section>
   );
 }

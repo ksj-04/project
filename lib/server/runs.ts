@@ -19,20 +19,21 @@ function maxLevelFor(xp: number): number {
   return lv;
 }
 
-export interface RunInfo { elapsedSec: number; mode: "stage" | "survival"; startChapter: number; admin: boolean }
+export interface RunInfo { elapsedSec: number; mode: "stage" | "survival" | "challenge"; startChapter: number; admin: boolean }
 
 /** 보고된 결과를 검증 가능한 범위로 자른 값(관리자는 시간만 검사 — 보스 즉시 소환 등 테스트 기능 때문) */
 export function clampRun(raw: Partial<GameResult3D> | null | undefined, info: RunInfo): { result: GameResult3D; clamped: boolean } {
   const r = raw ?? {};
   const time = int(r.time, Math.floor(info.elapsedSec) + TIME_SLACK);
-  const survival = info.mode === "survival";
+  const survival = info.mode !== "stage"; // 주간 도전도 오래 생존하기 규칙
   if (info.admin) {
     const result = { time, kills: int(r.kills, 1e7), chapter: Math.max(1, int(r.chapter, 1e4)), level: Math.max(1, int(r.level, 1e4)), gold: int(r.gold, 1e9), survival };
     return { result, clamped: result.time !== int(r.time, 1e9) };
   }
   const kills = int(r.kills, KILLS_PER_SEC * time + 30);
   // 챕터는 보스를 잡아야 오른다: 스테이지 보스는 300초마다, 생존 웨이브는 150초마다 → 각각 240초·120초로 넉넉히
-  const chapter = Math.max(1, int(r.chapter, survival ? 1 + Math.floor(time / 120) : info.startChapter + Math.floor(time / 240)));
+  // (주간 도전 '폭군'은 보스 주기 120초 → 100초로 잡음)
+  const chapter = Math.max(1, int(r.chapter, survival ? 1 + Math.floor(time / (info.mode === "challenge" ? 100 : 120)) : info.startChapter + Math.floor(time / 240)));
   const gold = int(r.gold, 15 * kills + 800 * (chapter - (survival ? 1 : info.startChapter)) + 200);
   const level = Math.max(1, int(r.level, maxLevelFor(25 * kills + 300 * chapter + 50)));
   const result: GameResult3D = { time, kills, chapter, gold, level, survival };

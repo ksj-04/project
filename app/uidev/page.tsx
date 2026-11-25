@@ -45,7 +45,9 @@ import { loadSave, setActiveUser, defaultSave, type SaveData } from "@/lib/game/
 import { gachaPull, setLocalMode } from "@/lib/game/actions";
 import { AttendanceScene, MissionScene, QuickMenu } from "../_components/QuestScenes";
 import MenuScene from "../_components/MenuScene";
-import { dayKey, emptyQuest } from "@/lib/game/quest";
+import { dayKey, emptyQuest, weekKey, shiftWeek } from "@/lib/game/quest";
+import { challengeFor, type WeeklyStatus } from "@/lib/game/weekly";
+import { WeeklySettlement, WeeklyChallengeModal } from "../_components/WeeklyScenes";
 import CharacterSelectScene from "../_components/CharacterSelectScene";
 
 // 캐릭터 선택 미리보기 — 최대 자릿수 재화(상단 바 5개 한 줄 배치 확인용)
@@ -64,12 +66,24 @@ function CharSelectDemo() {
 
 const NAMES = ["달빛검객", "불꽃마녀", "강철곰", "새벽궁수", "그림자", "별바라기", "무쇠주먹", "청룡", "은빛늑대", "시간여행자", "철벽", "바람", "독수리눈", "검은장미"];
 function mockRecords() {
-  const now = Date.now();
-  return NAMES.map((n, i) => {
+  const now = Date.now(), wk = weekKey(), ch = challengeFor(wk), lch = challengeFor(shiftWeek(wk, -1)), hero = CHARACTERS.find((c) => c.id === ch.heroId)!, lhero = CHARACTERS.find((c) => c.id === lch.heroId)!;
+  const base = NAMES.map((n, i) => {
     const c = CHARACTERS[i % CHARACTERS.length];
     const time = 1500 - i * 97, kills = 2400 - i * 150;
-    return { username: i === 6 ? "me" : `u${i}`, displayName: n, charId: c.id, charName: c.name, mode: i % 3 === 2 ? "stage" : "survival", score: 62000 - i * 3900, time, kills, level: 40 - i * 2, chapter: 14 - i, at: now - i * 86400000 };
+    return { username: i === 6 ? "me" : `u${i}`, displayName: n, charId: c.id, charName: c.name, mode: i % 3 === 2 ? "stage" : "survival", score: 62000 - i * 3900, time, kills, level: 40 - i * 2, chapter: 14 - i, at: now - i * 86400000, week: null as string | null };
   });
+  // 주간 도전(이번 주·지난주) 샘플 — 지정 영웅 고정
+  const trial = NAMES.slice(0, 11).map((n, i) => ({ username: i === 4 ? "me" : `u${i}`, displayName: n, charId: hero.id, charName: hero.name, mode: "challenge", score: 30000 - i * 1700, time: 1130 - i * 71, kills: 1900 - i * 120, level: 31 - i, chapter: 8 - Math.floor(i / 2), at: now - i * 3600000, week: wk }));
+  const lastTrial = NAMES.slice(2, 9).map((n, i) => ({ username: `u${i + 2}`, displayName: n, charId: lhero.id, charName: lhero.name, mode: "challenge", score: 25000 - i * 1500, time: 980 - i * 64, kills: 1500 - i * 110, level: 27 - i, chapter: 7 - Math.floor(i / 2), at: now - 8 * 86400000 - i * 3600000, week: shiftWeek(wk, -1) }));
+  return [...base, ...trial, ...lastTrial];
+}
+function mockWeekly(claimed = false): WeeklyStatus {
+  const wk = weekKey();
+  return {
+    week: wk,
+    cur: { challenge: { rank: 5, best: 846, total: 11 }, score: { rank: 7, best: 38600, total: 14 } },
+    last: { week: shiftWeek(wk, -1), challenge: { rank: 3, best: 852, total: 27 }, score: { rank: 12, best: 41200, total: 38 }, reward: { tickets: 98, shards: 49, gold: 38000 }, claimed },
+  };
 }
 
 // 랭킹 API 를 샘플 기록으로 대체(이 dev 페이지 모듈이 로드될 때 1회, 자식 컴포넌트의 fetch 보다 먼저)
@@ -94,6 +108,7 @@ function UiDevInner() {
   const progress: Progress = { shards: 340, runes: { might: 6, life: 4, swift: 2, fury: 0, ward: 3, regen: 1 }, heroRunes: { knight: 2, frost: 1 }, bestSurvival: 742, bestSurvivalWave: 6, survivalRuns: 17, tierClaimed: ["silver"], runePity: { might: 12 } };
   const save = { gold: 128400, tickets: 12, selectorTickets: 0, owned: ["knight", "skiskel", "archer", "frost"], selected: "knight", copies: {}, charLevel: {}, sensitivity: 1, clearedStages: [], pullTotal: 37, milestonesClaimed: [] } as unknown as SaveData;
   if (s === "game") return <Game3D opts={{ preview: "monsters", charId: "knight", ability: "knight", startTheme: 0, maxHp: 999999 }} />;
+  if (s === "game-trial") return <Game3D challenge={challengeFor(weekKey())} opts={{ preview: "monsters", charId: "knight", ability: "knight", startTheme: 0, maxHp: 999999 }} />;
   if (s === "gameover" || s === "gameover-s") { const sv = s === "gameover-s"; return <div className="fixed inset-0" style={{ background: "url(/ui/stage-select-bg.jpg) center/cover" }}><GameOverPanel result={{ kills: 1322, level: 17, time: 217, gold: 486, chapter: 3, survival: sv }} gold={486} reward={{ shards: 16, score: 17287, rank: 1, newBestSurvival: sv } as never} onRestart={() => {}} onExit={() => {}} /></div>; }
   if (s === "guide") return <GuideScene onBack={() => {}} />;
   if (s === "shop") return <ShopDemo />;
@@ -114,7 +129,11 @@ function UiDevInner() {
       </div>
       {s === "runes" && <RunesSandbox progress={progress} save={save} />}
       {s === "ranking" && <RankingScene me="me" onBack={() => {}} />}
-      {s === "survival" && <SurvivalScene me="me" progress={progress} heroId="knight" heroName="수습 기사" onStart={() => {}} onBack={() => {}} onProgress={() => {}} />}
+      {s === "ranking-week" && <RankingScene me="me" onBack={() => {}} initialBoard="score" initialPeriod="week" />}
+      {s === "ranking-trial" && <RankingScene me="me" onBack={() => {}} initialBoard="challenge" />}
+      {s === "survival" && <SurvivalScene me="me" progress={progress} heroId="knight" heroName="수습 기사" weekly={mockWeekly()} onStart={() => {}} onChallenge={() => {}} onSettle={() => {}} onBack={() => {}} onProgress={() => {}} />}
+      {s === "weekly-settle" && <WeeklySettlement status={mockWeekly()} onClaim={async () => { await new Promise((r) => setTimeout(r, 400)); return true; }} onClose={() => {}} />}
+      {s === "weekly-detail" && <WeeklyChallengeModal ch={challengeFor(weekKey())} lastCh={challengeFor(shiftWeek(weekKey(), -1))} status={mockWeekly()} records={mockRecords() as never} me="me" onClose={() => {}} onEnter={() => {}} onSettle={() => {}} />}
     </main>
   );
 }

@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Engine3D, type BuffInfo, type BuildInfo, type EngineOptions, type GameResult3D, type Hud3D, type ShopItem, type Upgrade3D } from "@/lib/game/engine3d";
 import { isAdminActive } from "@/lib/game/save3d";
+import type { WeeklyChallenge } from "@/lib/game/weekly";
+import { TrialHud } from "./WeeklyScenes";
 import { UI, SceneTitle, Panel, SubHead, Btn, Slot, UiStyles, ShardIcon } from "./mmoUi";
 import type { RunReward } from "@/lib/game/progress3d";
 import { UpgradeCard, RerollButton } from "./UpgradeCards";
@@ -19,7 +21,7 @@ function fmtTime(s: number) {
 
 const REROLL_MAX = 3; // 강화 선택 새로고침: 한 게임당 총 횟수(엔진 REROLLS_PER_GAME 과 동일)
 
-export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStart, onStageClear, onMiniKill, onResult, onAbandon }: { opts?: EngineOptions; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStart?: () => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => Promise<RunReward | null> | RunReward | null; onAbandon?: (s: { kills: number; time: number; survival: boolean }) => void }) {
+export default function Game3D({ opts, challenge, rankLabel, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStart, onStageClear, onMiniKill, onResult, onAbandon }: { opts?: EngineOptions; challenge?: WeeklyChallenge | null; rankLabel?: string; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStart?: () => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => Promise<RunReward | null> | RunReward | null; onAbandon?: (s: { kills: number; time: number; survival: boolean }) => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine3D | null>(null);
   const miniRef = useRef<HTMLCanvasElement>(null);
@@ -377,6 +379,8 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
               </div>
             );
           })()}
+          {/* 주간 도전: 이번 판에 걸린 시련(저주·축복) 표식 */}
+          {challenge && <TrialHud ch={challenge} />}
         </div>
       )}
 
@@ -529,7 +533,7 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
       )}
 
       {/* 게임 오버 */}
-      {phase === "over" && result && <GameOverPanel result={result} gold={countSilver} reward={reward} onRestart={restart} onExit={() => onExit?.()} />}
+      {phase === "over" && result && <GameOverPanel result={result} gold={countSilver} reward={reward} rankLabel={rankLabel} trial={challenge?.title} onRestart={restart} onExit={() => onExit?.()} />}
     </div>
   );
 }
@@ -777,7 +781,7 @@ function FinalBossBar({ name, hp, max }: { name: string; hp: number; max: number
 }
 
 // 게임 오버 — 메타 화면(룬·랭킹·생존)과 같은 "석판 제목 + 흑철 창" 톤. 불씨·회전 광선·날개 연출 없음.
-export function GameOverPanel({ result, gold, reward, onRestart, onExit }: { result: GameResult3D; gold: number; reward: RunReward | null; onRestart: () => void; onExit: () => void }) {
+export function GameOverPanel({ result, gold, reward, rankLabel, trial, onRestart, onExit }: { result: GameResult3D; gold: number; reward: RunReward | null; rankLabel?: string; trial?: string; onRestart: () => void; onExit: () => void }) {
   const stats: [string, string][] = [
     [result.survival ? "웨이브" : "챕터", String(result.chapter)],
     ["레벨", String(result.level)],
@@ -789,10 +793,10 @@ export function GameOverPanel({ result, gold, reward, onRestart, onExit }: { res
       style={{ background: "radial-gradient(80% 70% at 50% 40%, rgba(40,6,8,0.72), rgba(4,3,3,0.92) 75%)", backdropFilter: "blur(3px) grayscale(0.6)" }}>
       <UiStyles />
       <div className="uiIn flex w-full max-w-[500px] flex-col items-center gap-3">
-        <SceneTitle title="패배" desc={result.survival ? undefined : "영웅이 쓰러졌습니다"} />
+        <SceneTitle title="패배" desc={trial ? `시련 · ${trial}` : result.survival ? undefined : "영웅이 쓰러졌습니다"} />
         {result.survival && (
           <p className="-mt-1 text-center text-[13px] font-bold text-slate-200/85 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">
-            생존 기록 <span style={{ color: UI.gold }}>{fmtTime(result.time)}</span>
+            {trial ? "시련 생존 기록" : "생존 기록"} <span style={{ color: UI.gold }}>{fmtTime(result.time)}</span>
             {reward?.newBestSurvival && <span className="ml-2 rounded-[2px] px-1.5 py-0.5 text-[11px]" style={{ color: "#1a1206", background: UI.gold }}>신기록</span>}
           </p>
         )}
@@ -823,7 +827,7 @@ export function GameOverPanel({ result, gold, reward, onRestart, onExit }: { res
                 <span className="font-bold tabular-nums" style={{ color: UI.text }}>{reward.score.toLocaleString()}</span>
               </div>
               <div className="mt-1 flex items-center justify-between text-[13px]">
-                <span style={{ color: UI.dim }}>{result.survival ? "생존 랭킹" : "점수 랭킹"}</span>
+                <span style={{ color: UI.dim }}>{rankLabel ?? (result.survival ? "생존 랭킹" : "점수 랭킹")}</span>
                 <span className="font-bold tabular-nums" style={{ color: reward.rank && reward.rank <= 3 ? UI.gold : UI.text }}>{reward.rank ? `${reward.rank}위` : "-"}</span>
               </div>
             </>

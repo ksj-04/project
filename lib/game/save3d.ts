@@ -79,6 +79,7 @@ export interface SaveData {
   quest: QuestState;                   // 일일/주간 임무 진행
   pity: PityState;                     // 소환 천장
   pullLog: PullLogEntry[];             // 소환 기록(최근순, PULL_LOG_MAX 개)
+  weeklyClaimed: string[];             // 순위 보상을 정산받은 주간 키(최근 12주)
 }
 
 export function defaultSave(): SaveData {
@@ -87,6 +88,7 @@ export function defaultSave(): SaveData {
     selected: STARTER_ID, sensitivity: 1, clearedStages: [],
     tickets: 3, pullTotal: 0, selectorTickets: 0, milestonesClaimed: [],
     attend: { count: 0, last: "" }, quest: emptyQuest(), pity: { leg: 0, myth: 0, legTotal: 0, mythTotal: 0 }, pullLog: [],
+    weeklyClaimed: [],
   };
 }
 const defaults = defaultSave;
@@ -160,6 +162,7 @@ export function normalizeSave(raw: unknown): SaveData {
       ? { leg: Math.max(0, num(d.pity.leg)), myth: Math.max(0, num(d.pity.myth)), legTotal: Math.max(0, num(d.pity.legTotal)), mythTotal: Math.max(0, num(d.pity.mythTotal)) }
       : { leg: 0, myth: 0, legTotal: 0, mythTotal: 0 },
     pullLog: normLog(d.pullLog),
+    weeklyClaimed: Array.isArray(d.weeklyClaimed) ? [...new Set(d.weeklyClaimed.filter((x): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)))].slice(-12) : [],
   };
 }
 

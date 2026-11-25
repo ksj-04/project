@@ -116,6 +116,14 @@ export interface EngineOptions {
   cooldownMult?: number;     // 캐릭터 스킬 재사용 대기시간 배율
   xpMult?: number;           // 경험치 획득 배율
   bossDmgMult?: number;      // 보스·중간보스 대상 피해 배율
+  // 주간 도전(시련) 보정 — lib/game/weekly.ts
+  enemyHpMult?: number;      // 적 체력 배율(보스 포함)
+  enemyDmgMult?: number;     // 적 공격력 배율(보스 포함)
+  enemySpeedMult?: number;   // 적 이동 속도 배율(보스 포함)
+  spawnMult?: number;        // 웨이브당 출현 수 배율
+  eliteMult?: number;        // 정예 몬스터 출현 확률 배율
+  healMult?: number;         // 모든 회복(회복 아이템·웨이브 회복·재생) 배율. 0이면 회복 아이템이 나오지 않음
+  survivalBossEvery?: number; // 오래 생존하기 보스 강림 주기(초, 기본 150)
 }
 
 interface Parts { legL?: THREE.Object3D; legR?: THREE.Object3D; armL?: THREE.Object3D; armR?: THREE.Object3D; }
@@ -406,6 +414,13 @@ export class Engine3D {
   private keyCount = 0;
   private chests: Chest[] = []; private chestKindNearby: "silver" | "gold" | null = null;
   private nextMiniTime = 40; private nextSilverChest = 18; private enemyPowerMul = 1;
+  /** 주간 도전 보정(기본 1 = 영향 없음) */
+  private mod = { hp: 1, dmg: 1, spd: 1, spawn: 1, elite: 1, heal: 1, bossEvery: SURVIVAL_BOSS_EVERY };
+  /** 새로 생성된 적에 주간 도전 보정 적용 — 모든 스폰 경로에서 push 직후 호출 */
+  private modEnemy(e: Enemy | undefined) {
+    if (!e || (this.mod.hp === 1 && this.mod.dmg === 1 && this.mod.spd === 1)) return;
+    e.hp *= this.mod.hp; e.maxHp *= this.mod.hp; e.damage *= this.mod.dmg; e.speed *= this.mod.spd;
+  }
 
   private level = 1; private xp = 0; private xpToNext = 5; private kills = 0; private gold = 0; private pickupRange = 4.5;
   private damageMult = 1; private fireRateMult = 1; private extraProjectiles = 0; private projectileKnockback = 6;
@@ -532,7 +547,12 @@ export class Engine3D {
     this.playerColor = opts.color;
     if (opts.startChapter != null && opts.startChapter > 1) this.chapter = opts.startChapter;
     this.survival = opts.survival ?? false;
-    if (this.survival) this.nextBossTime = SURVIVAL_BOSS_EVERY;
+    this.mod = {
+      hp: opts.enemyHpMult ?? 1, dmg: opts.enemyDmgMult ?? 1, spd: opts.enemySpeedMult ?? 1,
+      spawn: opts.spawnMult ?? 1, elite: opts.eliteMult ?? 1, heal: Math.max(0, opts.healMult ?? 1),
+      bossEvery: Math.max(60, opts.survivalBossEvery ?? SURVIVAL_BOSS_EVERY),
+    };
+    if (this.survival) this.nextBossTime = this.mod.bossEvery;
     this.dmgTakenMult = opts.damageTakenMult ?? 1; this.regen = opts.regenPerSec ?? 0;
     this.critBonus = opts.critChance ?? 0; this.lifesteal = opts.lifesteal ?? 0; this.killHeal = opts.killHeal ?? 0;
     this.xpMult = opts.xpMult ?? 1; this.bossDmgMult = opts.bossDmgMult ?? 1;
@@ -3189,7 +3209,7 @@ export class Engine3D {
   private update(dt: number) {
     this.time += dt; if (this.invuln > 0) this.invuln -= dt; if (this.shootSfxCd > 0) this.shootSfxCd -= dt; if (this.hitTextCd > 0) this.hitTextCd -= dt;
     if (this.regen > 0 && this.hp > 0 && this.hp < this.maxHp) { // 재생의 룬
-      this.hp = Math.min(this.maxHp, this.hp + this.regen * dt);
+      this.hp = Math.min(this.maxHp, this.hp + this.regen * this.mod.heal * dt);
       if ((this.regenHudT -= dt) <= 0) { this.regenHudT = 0.5; this.pushHud(); }
     }
     if (this.demo) this.demoPilot(dt);
@@ -3391,7 +3411,7 @@ export class Engine3D {
     const room = this.maxEnemies - this.enemies.length - this.spawnQueue;
     if (room <= 0) return;
     const bonus = Math.floor(this.time / 18);
-    this.spawnQueue += Math.min(this.enemiesPerWave + bonus, room);
+    this.spawnQueue += Math.min(Math.round((this.enemiesPerWave + bonus) * this.mod.spawn), room);
   }
   private chapterMul() { return 1 + (this.chapter - 1) * 0.45; }
   private spawnPos(): THREE.Vector3 {
@@ -3446,7 +3466,7 @@ export class Engine3D {
     const avail = this.enemyTypes.filter((t) => this.time >= t.minTime);
     const type = (forceId ? this.enemyTypes.find((t) => t.id === forceId) : undefined) ?? avail[Math.floor(Math.random() * avail.length)];
     if (!type) return;
-    const elite = !forceId && this.time > 25 && Math.random() < 0.08;
+    const elite = !forceId && this.time > 25 && Math.random() < 0.08 * this.mod.elite;
     const p = at ?? this.spawnPos();
     const hpScale = (1 + this.time / 70) * this.chapterMul();
     const scale = type.scale * (elite ? 1.5 : 1);
@@ -3479,6 +3499,7 @@ export class Engine3D {
       name: elite ? "엘리트 " + type.id : type.id, bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
       isMini: false, dropsKey: false, stun: 0, slow: 0, model,
     });
+    this.modEnemy(this.enemies[this.enemies.length - 1]);
   }
 
   // 엘리트 고블린 템플릿(실제 3D 모델) 로드
@@ -3665,6 +3686,7 @@ export class Engine3D {
       xp: 10, gold: 24, name: "엘리트 고블린", bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(),
       slammed: false, phase2: false, isMini: false, dropsKey: false, stun: 0, slow: 0, model,
     });
+    this.modEnemy(this.enemies[this.enemies.length - 1]);
     this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.1, p.z), 0x00e5ff, 12);
     this.spawnBurst(new THREE.Vector3(p.x, 1.5, p.z), 0x00e5ff, 24, 8);
   }
@@ -3731,6 +3753,7 @@ export class Engine3D {
       isMini: true, dropsKey: true, stun: 0, slow: 0, model, reach: 2.4, // 낫 길이만큼 넓은 공격 범위(기본 0.7)
       skillCd: 4.5, skillIdx: 0, scyPivot,
     });
+    this.modEnemy(this.enemies[this.enemies.length - 1]);
     this.spawnBurst(obj.position, 0x9b4dff, 28, 8); this.spawnRing(obj.position.clone().setY(this.terrainHeight(p.x, p.z) + 0.2), 0x9b4dff, 11); this.sfx.play("roar", { pitch: 1.35, dur: 1.0, vol: 0.75 }); this.sfx.play("teleport", { pitch: 0.6 });
   }
   // 사신(그림 리퍼) 중간보스
@@ -3798,7 +3821,7 @@ export class Engine3D {
       for (const n of mouthNames) { let hit: THREE.Object3D | null = null; group.traverse((o) => { if (!hit && o.name.replace(/[^a-zA-Z0-9]/g, "").toLowerCase() === n) hit = o; }); if (hit) found.push(hit); }
       if (found.length) boss.mouths = found;
     }
-    this.enemies.push(boss); this.bossList.push(boss); if (!this.boss) this.boss = boss;
+    this.enemies.push(boss); this.modEnemy(boss); this.bossList.push(boss); if (!this.boss) this.boss = boss;
     this.spawnBurst(group.position, 0xff3030, 48, 10); this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.2, p.z), 0xff3030, 18); this.sfx.play("roar", { pitch: Math.max(0.55, 1.2 - boss.scale * 0.18), dur: 1.8 }); this.sfx.play("quake", { dur: 1.6, vol: 0.8 });
     if (def.kind === "final1" || def.kind === "final2") { // 최종보스 등장 연출
       const gy = this.terrainHeight(p.x, p.z), f2 = def.kind === "final2", col = f2 ? 0xffc04a : 0x9b4dff;
@@ -6260,7 +6283,7 @@ export class Engine3D {
       else {
         this.spawnChest("gold", e.obj.position.clone()); this.waveBossMax = 0; // 웨이브의 마지막 보스 처치 시 골드 상자
         if (this.survival) { // 포탈 대신 다음 웨이브: 같은 맵에서 난이도 상승 + 체력 일부 회복
-          this.chapter++; this.nextBossTime = this.time + SURVIVAL_BOSS_EVERY; this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.25);
+          this.chapter++; this.nextBossTime = this.time + this.mod.bossEvery; this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.25 * this.mod.heal);
           this.ensureFinalBossTpls(); // 최종보스 웨이브가 다가오면 모델 미리 로드
           this.prepareSurvivalWave(); // 다음 웨이브 보스(다른 보스) 미리 결정·로드
           this.announce(`WAVE ${this.chapter} · 적이 더 강해집니다`, "#ff7a5a");
@@ -6278,9 +6301,10 @@ export class Engine3D {
     this.dropPickup(e.obj.position, "xp", e.xp * lootMul); this.dropPickup(e.obj.position, "gold", e.gold * lootMul);
     if (this.ability === "miner" && Math.random() < 0.05) this.dropPickup(e.obj.position, "gold", 3);
     if (e.dropsKey) { this.keyCount++; this.spawnBurst(e.obj.position.clone().setY(e.obj.position.y + 1), 0xffe14a, 20, 6); this.sfx.play("key"); }
-    if (e.isBoss) { for (let i = 0; i < 6; i++) this.dropPickup(e.obj.position, "gold", 18); this.dropPickup(e.obj.position, "heal", 1); }
-    else if (e.isMini) this.dropPickup(e.obj.position, "heal", 1);
-    else if (Math.random() < 0.03) this.dropPickup(e.obj.position, "heal", 1);
+    const healOk = this.mod.heal > 0; // 주간 도전 '회복 불가'면 회복 아이템 자체가 나오지 않음
+    if (e.isBoss) { for (let i = 0; i < 6; i++) this.dropPickup(e.obj.position, "gold", 18); if (healOk) this.dropPickup(e.obj.position, "heal", 1); }
+    else if (e.isMini) { if (healOk) this.dropPickup(e.obj.position, "heal", 1); }
+    else if (healOk && Math.random() < 0.03) this.dropPickup(e.obj.position, "heal", 1);
   }
   private hurtPlayer(dmg: number) {
     if (this.godMode) return; // 관리자 무적
@@ -6565,7 +6589,7 @@ export class Engine3D {
         if (g.kind === "xp") this.gainXp(g.value);
         else if (g.kind === "gold") { this.gold += g.value; this.sfx.play("coin", { vol: 0.5 }); }
         else if (g.kind === "magnet") this.activateMagnet();
-        else { this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.3); this.spawnBurst(new THREE.Vector3(p.x, p.y + 1, p.z), 0xff3b5c, 12, 4); this.sfx.play("heal"); }
+        else { this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.3 * this.mod.heal); this.spawnBurst(new THREE.Vector3(p.x, p.y + 1, p.z), 0xff3b5c, 12, 4); this.sfx.play("heal"); }
         this.scene.remove(g.mesh); this.pickups.splice(i, 1);
       }
     }

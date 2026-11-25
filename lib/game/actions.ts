@@ -8,6 +8,7 @@ import { loadProgress, setProgressCache, type Progress, type RunReward } from ".
 import { applyAction, type ClaimActResult, type GameAction, type PullActResult, type RuneActResult } from "./rules";
 import type { Reward } from "./quest";
 import type { GameResult3D } from "./engine3d";
+import type { Standing, WeeklyStatus } from "./weekly";
 
 // ───────── 알림 ─────────
 type Fn<T> = (v: T) => void;
@@ -115,8 +116,30 @@ export function flushPrefs(): Promise<unknown> {
   return act({ t: "sens", v });
 }
 
+// ───────── 주간 시즌 ─────────
+/** 이번 주 내 순위 + 지난주 정산 정보(실패 시 null) */
+export async function fetchWeekly(): Promise<WeeklyStatus | null> {
+  if (localMode) return null;
+  try {
+    const r = await fetch("/api/weekly", { cache: "no-store" });
+    if (r.status === 401) { expired(); return null; }
+    return r.ok ? ((await r.json()) as WeeklyStatus) : null;
+  } catch { return null; }
+}
+/** 지난주 순위 보상 받기 */
+export function claimWeekly(): Promise<ActOut<{ granted: Reward; week: string; challenge: Standing | null; score: Standing | null }>> {
+  return enqueue(async () => {
+    const { status, json } = await post("/api/weekly", {});
+    if (status === 200) { absorb(json); return { ok: true as const, save: loadSave(), progress: loadProgress(), result: json.result as { granted: Reward; week: string; challenge: Standing | null; score: Standing | null } }; }
+    if (status === 401) { expired(); return { ok: false as const, error: "로그인이 만료되었습니다." }; }
+    const error = status === 0 ? NET_ERR : errText(json, "정산에 실패했습니다.");
+    if (status === 0 || status >= 500) reportError(error);
+    return { ok: false as const, error };
+  });
+}
+
 // ───────── 한 판 기록 ─────────
-export interface RunStart { charId: string; mode: "stage" | "survival"; stageId: string }
+export interface RunStart { charId: string; mode: "stage" | "survival" | "challenge"; stageId: string }
 export type RunEnd = { ok: true; save: SaveData; progress: Progress; reward: RunReward | null; gold: number } | { ok: false; error: string; pending?: boolean };
 
 let current: Promise<string | null> | null = null; // 진행 중인 판의 서버 run id

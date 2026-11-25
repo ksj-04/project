@@ -136,7 +136,7 @@ const SCHEMA = (pg: boolean) => [
 ];
 
 // 스키마 버전 — 마이그레이션을 추가하면 올린다(개발 서버 핫리로드 시에도 다시 준비되도록 캐시 키에 포함)
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const g = globalThis as unknown as { __gameDbReady?: Promise<Backend>; __gameDbVer?: number };
 
 async function init(): Promise<Backend> {
@@ -149,6 +149,10 @@ async function init(): Promise<Backend> {
   await b.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_recovery ON accounts(recovery_hash)`);
   // 마이그레이션: 세이브 버전(동시에 두 곳에서 바꿀 때 서로 덮어쓰지 않게)
   try { await b.query(`ALTER TABLE saves ADD COLUMN rev BIGINT NOT NULL DEFAULT 0`); } catch { /* 이미 있음 */ }
+  // 마이그레이션: 주간 도전 기록의 주간 키(일반 기록은 NULL) + 주간 랭킹 조회용 색인
+  try { await b.query(`ALTER TABLE runs ADD COLUMN week TEXT`); } catch { /* 이미 있음 */ }
+  await b.query(`CREATE INDEX IF NOT EXISTS idx_runs_week ON runs(mode, week)`);
+  await b.query(`CREATE INDEX IF NOT EXISTS idx_runs_at ON runs(at)`);
   // 관리자 계정 보장(환경변수가 있을 때만 — 아이디/비밀번호가 바뀌면 덮어씀)
   if (ADMIN_USERNAME && ADMIN_PW_HASH.startsWith("scrypt$")) {
     const now = Date.now(), uci = ADMIN_USERNAME.toLowerCase();

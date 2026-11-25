@@ -212,7 +212,8 @@ export function shardsForRun(r: GameResult3D): number {
 // ───────────────────────── 랭킹 ─────────────────────────
 export interface RankRecord {
   username: string; displayName: string; charId: string; charName: string;
-  mode: "stage" | "survival"; score: number; time: number; kills: number; level: number; chapter: number; at: number;
+  mode: "stage" | "survival" | "challenge"; score: number; time: number; kills: number; level: number; chapter: number; at: number;
+  week?: string | null; // 주간 도전 기록이면 그 주의 키
 }
 /** 점수 = 처치×10 + 챕터(웨이브)×1000 + 레벨×50 + 생존 초 */
 export function runScore(r: GameResult3D): number { return r.kills * 10 + r.chapter * 1000 + r.level * 50 + r.time; }
@@ -226,19 +227,27 @@ export async function fetchRanking(): Promise<RankRecord[]> {
   return rankCache;
 }
 
-export type Board = "score" | "survival" | "kills";
+export type Board = "score" | "survival" | "kills" | "challenge";
 export const BOARDS: { id: Board; label: string; unit: string }[] = [
   { id: "score", label: "최고 점수", unit: "점" },
   { id: "survival", label: "오래 생존", unit: "" },
   { id: "kills", label: "최다 처치", unit: "킬" },
+  { id: "challenge", label: "주간 도전", unit: "" },
 ];
-const boardVal = (b: Board, r: RankRecord) => b === "score" ? r.score : b === "survival" ? r.time : r.kills;
+const boardVal = (b: Board, r: RankRecord) => b === "score" ? r.score : b === "survival" || b === "challenge" ? r.time : r.kills;
 
-/** 보드별 유저 최고 기록 1건씩, 내림차순 */
-export function leaderboard(b: Board, all = loadRanking()): RankRecord[] {
+/** 랭킹 기간 — all: 전체, week: since(이번 주 월요일 0시, 한국) 이후 기록만 */
+export interface BoardFilter { since?: number; week?: string }
+/**
+ * 보드별 유저 최고 기록 1건씩, 내림차순(같으면 먼저 세운 기록이 위).
+ * 주간 도전 기록(조건이 다른 판)은 일반 보드에서 빠지고, challenge 보드는 filter.week 주의 도전 기록만.
+ */
+export function leaderboard(b: Board, all = loadRanking(), filter: BoardFilter = {}): RankRecord[] {
   const best = new Map<string, RankRecord>();
   for (const r of all) {
-    if (b === "survival" && r.mode !== "survival") continue;
+    if (b === "challenge") { if (r.mode !== "challenge" || (filter.week && r.week !== filter.week)) continue; }
+    else if (r.mode === "challenge" || (b === "survival" && r.mode !== "survival")) continue;
+    if (filter.since != null && r.at < filter.since) continue;
     const cur = best.get(r.username);
     if (!cur || boardVal(b, r) > boardVal(b, cur) || (boardVal(b, r) === boardVal(b, cur) && r.at < cur.at)) best.set(r.username, r);
   }
@@ -248,12 +257,15 @@ export function boardValue(b: Board, r: RankRecord): number { return boardVal(b,
 
 export interface RunReward { shards: number; score: number; newBestSurvival: boolean; bestSurvival: number; rank: number | null; }
 
-/** 한 판 결과(서버가 검증·보정한 값)로 룬 조각 지급 + 생존 최고 기록 갱신 — p 를 직접 바꾼다. 랭킹 순위는 서버가 채운다 */
-export function opRunProgress(p: Progress, r: GameResult3D): Omit<RunReward, "rank"> {
+/**
+ * 한 판 결과(서버가 검증·보정한 값)로 룬 조각 지급 + 생존 최고 기록 갱신 — p 를 직접 바꾼다. 랭킹 순위는 서버가 채운다.
+ * countBest=false(주간 도전): 조건이 다른 판이라 오래 생존하기 개인 최고 기록·티어에는 넣지 않는다.
+ */
+export function opRunProgress(p: Progress, r: GameResult3D, countBest = true): Omit<RunReward, "rank"> {
   const score = runScore(r);
   const shards = shardsForRun(r); p.shards += shards;
   let newBestSurvival = false;
-  if (r.survival) {
+  if (r.survival && countBest) {
     p.survivalRuns++;
     if (r.time > p.bestSurvival) { p.bestSurvival = r.time; newBestSurvival = true; }
     p.bestSurvivalWave = Math.max(p.bestSurvivalWave, r.chapter);

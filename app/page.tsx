@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Game3D from "./_components/Game3D";
 import MenuScene from "./_components/MenuScene";
 import GachaScene from "./_components/GachaScene";
@@ -19,8 +19,11 @@ import { fetchMe, logout, purgeLegacyLocalData, type SessionUser } from "@/lib/g
 import { loadProgress, applyRunes, setProgressCache, type Progress } from "@/lib/game/progress3d";
 import {
   gachaPull, selectCharacter, upgradeChar, claimSelector, setSensitivity, flushPrefs, settle,
-  beginRun, runEvent, endRun, flushPendingRuns, onSessionExpired, onActionError,
+  beginRun, runEvent, endRun, flushPendingRuns, onSessionExpired, onActionError, fetchWeekly, claimWeekly,
 } from "@/lib/game/actions";
+import { challengeFor, applyChallenge, CHALLENGE_LEVEL, type WeeklyChallenge, type WeeklyStatus } from "@/lib/game/weekly";
+import { weekKey } from "@/lib/game/quest";
+import { WeeklySettlement } from "./_components/WeeklyScenes";
 import { RuneScene, RankingScene, SurvivalScene } from "./_components/MetaScenes";
 import GuideScene from "./_components/GuideScene";
 import { AttendanceScene, MissionScene, QuickMenu } from "./_components/QuestScenes";
@@ -64,7 +67,15 @@ export default function Home() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
-  const [survivalRun, setSurvivalRun] = useState(false); // 이번 판이 오래 생존하기인지
+  // 이번 판 종류 — stage: 스테이지 / survival: 오래 생존하기 / challenge: 주간 도전(시련 조건은 시작 시점에 고정)
+  const [runMode, setRunMode] = useState<"stage" | "survival" | "challenge">("stage");
+  const [runCh, setRunCh] = useState<WeeklyChallenge | null>(null);
+  const survivalRun = runMode !== "stage";
+  // 주간 시즌 현황(이번 주 순위 · 지난주 정산) + 정산 창
+  const [weekly, setWeekly] = useState<WeeklyStatus | null>(null);
+  const [settleOpen, setSettleOpen] = useState(false);
+  const autoSettled = useRef(false);
+  const refreshWeekly = () => fetchWeekly().then((w) => { setWeekly(w); return w; });
 
   // 복구 코드 안내(가입·재설정·재발급 직후 1회)
   const [recovery, setRecovery] = useState<{ code: string; reason: "signup" | "reset" | "issue" | "first" } | null>(null);
@@ -78,6 +89,18 @@ export default function Home() {
     void flushPendingRuns().then((applied) => { if (applied) { setSave(loadSave()); setProgress(loadProgress()); setToast("지난번에 저장하지 못한 전투 기록을 반영했습니다."); } });
     // 복구 코드가 없는 계정(복구 기능 이전에 가입) → 자동 발급해 안내
     if (u.needsRecovery) void issueRecovery().then((r) => { if (r.ok) setRecovery({ code: r.code, reason: "first" }); });
+    // 주간 시즌 — 지난주 정산 보상이 있으면 접속 직후 한 번 정산 창을 띄운다
+    autoSettled.current = false;
+    void refreshWeekly().then((w) => {
+      if (!autoSettled.current && w && !w.last.claimed && (w.last.challenge || w.last.score)) { autoSettled.current = true; setSettleOpen(true); }
+    });
+  };
+  const claimSettlement = async (): Promise<boolean> => {
+    const o = await claimWeekly();
+    if (!o.ok) { setToast(o.error); return false; }
+    setSave(o.save); setProgress(o.progress);
+    void refreshWeekly();
+    return true;
   };
   // 로그인 만료(다른 기기에서 비밀번호 재설정 등) · 서버 연결 실패 알림 — 저장 실패가 조용히 묻히지 않게
   const [expired, setExpired] = useState(false);
@@ -122,7 +145,10 @@ export default function Home() {
   // 사이트 음악/메뉴 효과음 — 게임 플레이 중엔 음악을 내리고, 메뉴로 돌아오면 다시 재생
   useEffect(() => { menuAudio.install(); }, []);
   useEffect(() => { menuAudio.setScene(screen !== "game"); }, [screen]);
-  const startRun = (survival: boolean) => { setSurvivalRun(survival); setRunKey((n) => n + 1); setScreen("game"); };
+  const startRun = (mode: "stage" | "survival" | "challenge") => {
+    setRunMode(mode); setRunCh(mode === "challenge" ? challengeFor(weekKey()) : null);
+    setRunKey((n) => n + 1); setScreen("game");
+  };
   useEffect(() => { if (screen === "select") setPreview(save.selected); }, [screen, save.selected]);
 
   const handleAuth = (u: SessionUser, serverSave: unknown, serverProgress: unknown, rc?: { code: string; reason: "signup" | "reset" }) => {
@@ -152,26 +178,33 @@ export default function Home() {
   if (!user) return <><AuthScreen onAuth={handleAuth} /><div className="fixed right-3 top-3 z-50"><SoundToggle /></div></>;
 
   if (screen === "game") {
-    const char = getCharacter(save.selected);
-    const base = applyRunes(buildEngineOptions(char, save.charLevel[char.id] ?? 1));
-    const opts = survivalRun
-      ? { ...base, sensitivity: save.sensitivity, survival: true } // 오래 생존하기: 전용 대형 맵 「태초의 왕국」·웨이브 1부터
-      : { ...base, sensitivity: save.sensitivity, startTheme: stage.theme, startChapter: stage.startChapter };
+    const ch = runMode === "challenge" ? runCh : null;
+    const char = getCharacter(ch ? ch.heroId : save.selected);
+    const opts = ch
+      // 주간 도전: 지정 영웅 · 강화 Lv 고정 · 개인 룬 미적용 + 시련 효과(모두 같은 조건)
+      ? { ...applyChallenge(buildEngineOptions(char, CHALLENGE_LEVEL), ch), sensitivity: save.sensitivity }
+      : survivalRun
+        ? { ...applyRunes(buildEngineOptions(char, save.charLevel[char.id] ?? 1)), sensitivity: save.sensitivity, survival: true } // 오래 생존하기: 전용 대형 맵 「태초의 왕국」·웨이브 1부터
+        : { ...applyRunes(buildEngineOptions(char, save.charLevel[char.id] ?? 1)), sensitivity: save.sensitivity, startTheme: stage.theme, startChapter: stage.startChapter };
     // 판 기록은 서버가 검증: 시작 시각 기록 → 도중 보스/중간보스 → 종료 결과(서버가 점수·보상 계산)
     return (
       <>
         <Game3D
           key={runKey}
           opts={opts}
+          challenge={ch}
+          rankLabel={ch ? "주간 도전 순위" : undefined}
           sensitivity={save.sensitivity}
           onSensitivity={(v) => setSave(setSensitivity(v))}
-          onStart={() => beginRun({ charId: char.id, mode: survivalRun ? "survival" : "stage", stageId: survivalRun ? "survival" : stage.id })}
+          onStart={() => beginRun({ charId: char.id, mode: runMode, stageId: ch ? ch.week : survivalRun ? "survival" : stage.id })}
           onStageClear={() => { void runEvent("clear").then((o) => { if (o?.ok) setSave(o.save); }); }}
           onMiniKill={() => { void runEvent("elite").then((o) => { if (o?.ok) setSave(o.save); }); }}
           onResult={async (r) => {
             const o = await endRun(r, false);
             if (!o.ok) return null;
-            setSave(o.save); setProgress(o.progress); return o.reward;
+            setSave(o.save); setProgress(o.progress);
+            if (ch) void refreshWeekly();
+            return o.reward;
           }}
           onAbandon={(s) => {
             void endRun({ kills: s.kills, time: s.time, survival: s.survival, level: 1, chapter: 1, gold: 0 }, true)
@@ -231,12 +264,12 @@ export default function Home() {
                   sfx={m.key === "start" || m.key === "survival" ? "uiStart" : m.key === "gacha" || m.key === "runes" ? "uiMagic" : m.key === "exit" ? "uiBack" : "uiConfirm"}
                   onClick={() => {
                     switch (m.key) {
-                      case "start": startRun(false); break;
+                      case "start": startRun("stage"); break;
                       case "hero": setScreen("select"); break;
                       case "stages": setScreen("stages"); break;
                       case "gacha": setScreen("gacha"); break;
                       case "runes": setProgress(loadProgress()); setSave(loadSave()); setScreen("runes"); break;
-                      case "survival": setProgress(loadProgress()); setScreen("survival"); break;
+                      case "survival": setProgress(loadProgress()); void refreshWeekly(); setScreen("survival"); break;
                       case "ranking": setScreen("ranking"); break;
                       case "exit": quitGame(); break;
                     }
@@ -268,7 +301,7 @@ export default function Home() {
           stage={stage}
           clearedStages={save.clearedStages}
           onSelect={setStage}
-          onStart={() => startRun(false)}
+          onStart={() => startRun("stage")}
           onBack={() => setScreen("menu")}
         />
       )}
@@ -313,9 +346,13 @@ export default function Home() {
 
       {/* 오래 생존하기 로비 */}
       {screen === "survival" && progress && (
-        <SurvivalScene me={user.username} progress={progress} heroId={save.selected} heroName={getCharacter(save.selected).name}
-          onStart={() => startRun(true)} onBack={() => setScreen("menu")} onProgress={setProgress} />
+        <SurvivalScene me={user.username} progress={progress} heroId={save.selected} heroName={getCharacter(save.selected).name} weekly={weekly}
+          onStart={() => startRun("survival")} onChallenge={() => startRun("challenge")} onSettle={() => setSettleOpen(true)}
+          onBack={() => setScreen("menu")} onProgress={setProgress} />
       )}
+
+      {/* 주간 정산(지난주 순위 보상) */}
+      {settleOpen && weekly && <WeeklySettlement status={weekly} onClaim={claimSettlement} onClose={() => setSettleOpen(false)} />}
 
       {/* 뽑기 연출 — 실시간 3D 소환 시네마틱(제단 점화 → 수렴 → 폭발 → 카드 현현·공개) */}
       {pullResults && (

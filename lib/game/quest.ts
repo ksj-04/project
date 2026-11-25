@@ -36,6 +36,14 @@ const kstMidnight = (y: number, m: number, d: number) => Date.UTC(y, m, d) - KST
 export function dayKey(d = new Date()): string { return fmtUtc(kst(d)); }
 /** 주간 키 = 그 주 월요일 날짜 */
 export function weekKey(d = new Date()): string { const x = kst(d); const m = new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate() - ((x.getUTCDay() + 6) % 7))); return fmtUtc(m); }
+/** 주간 키(월요일 날짜) → 그 주 월요일 0시(한국)의 실제 시각(ms) */
+export function weekStartMs(key: string): number { const [y, m, d] = key.split("-").map(Number); return kstMidnight(y, m - 1, d); }
+/** 주간 키를 n주 옮긴 키(-1 = 지난주) */
+export function shiftWeek(key: string, n: number): string { return fmtUtc(new Date(weekStartMs(key) + KST_MS + n * 7 * 86_400_000)); }
+/** 1970-01-05(월) 기준 몇 번째 주인지 — 매주 순환(지정 영웅 등)에 사용 */
+export function weekIndex(key: string): number { return Math.round((weekStartMs(key) - weekStartMs("1970-01-05")) / (7 * 86_400_000)); }
+/** "11월 4주차" — 그 주 월요일이 속한 달 기준 */
+export function weekLabel(key: string): string { const [, m, d] = key.split("-").map(Number); return `${m}월 ${Math.ceil(d / 7)}주차`; }
 /** 다음 일일/주간 초기화까지 남은 ms */
 export function msToNextDay(now = new Date()): number { const x = kst(now); return kstMidnight(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate() + 1) - now.getTime(); }
 export function msToNextWeek(now = new Date()): number { const x = kst(now); return kstMidnight(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate() + (7 - ((x.getUTCDay() + 6) % 7))) - now.getTime(); }
