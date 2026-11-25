@@ -265,7 +265,7 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser, sav
         </AuthPanel>
       )}
 
-      <SiteFooter plain className="relative z-[1] mb-4 mt-2 px-4" />
+      <SiteFooter plain intro className="relative z-[1] mb-4 mt-6 px-4" />
 
       {/* 눈 */}
       <canvas ref={canvasRef} className="pointer-events-none fixed inset-0 z-10 h-full w-full" />

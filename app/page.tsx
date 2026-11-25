@@ -113,7 +113,13 @@ export default function Home() {
   };
 
   // 인증 게이트 — 로그인 전에는 로그인/회원가입 화면
-  if (!authReady) return <main className="flex min-h-[100dvh] w-full items-center justify-center bg-[#05070f] text-white"><span className="text-sm font-bold text-slate-400">불러오는 중…</span></main>;
+  // 로그인 확인 전(서버 HTML 포함)에도 게임 소개·안내 링크를 보여 줌 — 가입 전 방문자와 검색엔진이 읽을 수 있는 내용
+  if (!authReady) return (
+    <main className="flex min-h-[100dvh] w-full flex-col items-center bg-[#05070f] text-white">
+      <span className="mt-[30vh] text-sm font-bold text-slate-400">불러오는 중…</span>
+      <SiteFooter plain intro className="relative z-[1] mb-4 mt-[20vh] px-4" />
+    </main>
+  );
   if (!user) return <><AuthScreen onAuth={handleAuth} /><div className="fixed right-3 top-3 z-50"><SoundToggle /></div></>;
 
   if (screen === "game") {
