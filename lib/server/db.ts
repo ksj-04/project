@@ -36,10 +36,13 @@ export function dbErrorReason(e: unknown): string {
   return `DB 오류: ${m.slice(0, 160)}`;
 }
 
-// 관리자 계정 — 비밀번호는 scrypt 해시로만 보관(평문 없음)
-export const ADMIN_USERNAME = "poiuy90784";
+// 관리자 계정 — 소스에 두지 않고 환경변수로만 받는다(저장소가 공개돼도 해시가 새지 않게).
+//   ADMIN_USERNAME       관리자 아이디
+//   ADMIN_PASSWORD_HASH  `node tools/hash-password.mjs <비밀번호>` 로 만든 scrypt 해시
+// 둘 다 없으면 관리자 계정을 새로 만들거나 바꾸지 않는다(DB 에 이미 있는 계정은 그대로).
+export const ADMIN_USERNAME = (process.env.ADMIN_USERNAME ?? "").trim();
 export const ADMIN_DISPLAY = "관리자";
-const ADMIN_PW_HASH = "scrypt$5e60d0c7eb38a0bafc067633da9ffc39$5d713696be34004a64319bf699ae7948e9ed5dc06cbb55ee6b424fb490a20b30797a81103a020bcc21dbe6c96fe0f692eff357bb4a13e93c5c7ba1ba121db1be";
+const ADMIN_PW_HASH = (process.env.ADMIN_PASSWORD_HASH ?? "").trim();
 
 function pgBackend(): Backend {
   const sql = neon(PG_URL);
@@ -103,6 +106,29 @@ const SCHEMA = (pg: boolean) => [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_runs_account ON runs(account_id)`,
   `CREATE INDEX IF NOT EXISTS idx_sessions_exp ON auth_sessions(expires_at)`,
+  // 진행 중인 판 — 시작 시각을 서버가 기록해 결과(생존 시간·처치 수)를 검증한다
+  //   state: open(진행 중) / superseded(새 판 시작으로 닫힘, closed_at 까지만 인정) / ended(결과 처리 완료)
+  `CREATE TABLE IF NOT EXISTS run_sessions (
+    id TEXT PRIMARY KEY,
+    account_id BIGINT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    char_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    stage_id TEXT NOT NULL,
+    start_chapter BIGINT NOT NULL,
+    started_at BIGINT NOT NULL,
+    closed_at BIGINT,
+    state TEXT NOT NULL,
+    clears BIGINT NOT NULL DEFAULT 0,
+    elites BIGINT NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_run_sessions_account ON run_sessions(account_id)`,
+  // 요청 횟수 제한(고정 구간 카운터) — 서버리스라 메모리 대신 DB 에 센다
+  `CREATE TABLE IF NOT EXISTS rate_limits (
+    k TEXT PRIMARY KEY,
+    win BIGINT NOT NULL,
+    n BIGINT NOT NULL,
+    exp BIGINT NOT NULL
+  )`,
   // 예전 버전 게임의 테이블(구 계정) 정리
   `DROP TABLE IF EXISTS scores`,
   `DROP TABLE IF EXISTS sessions`,
@@ -110,7 +136,7 @@ const SCHEMA = (pg: boolean) => [
 ];
 
 // 스키마 버전 — 마이그레이션을 추가하면 올린다(개발 서버 핫리로드 시에도 다시 준비되도록 캐시 키에 포함)
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const g = globalThis as unknown as { __gameDbReady?: Promise<Backend>; __gameDbVer?: number };
 
 async function init(): Promise<Backend> {
@@ -121,16 +147,24 @@ async function init(): Promise<Backend> {
   // 마이그레이션: 계정 복구 코드 해시(이미 있으면 무시)
   try { await b.query(`ALTER TABLE accounts ADD COLUMN recovery_hash TEXT`); } catch { /* 이미 있음 */ }
   await b.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_recovery ON accounts(recovery_hash)`);
-  // 관리자 계정 보장(아이디/비밀번호가 바뀌면 덮어씀)
-  const now = Date.now();
-  await b.query(
-    `INSERT INTO accounts (username, username_ci, display_name, display_ci, pw_hash, is_admin, created_at)
-     VALUES ($1, $2, $3, $4, $5, 1, $6)
-     ON CONFLICT (username_ci) DO UPDATE SET pw_hash = EXCLUDED.pw_hash, is_admin = 1`,
-    [ADMIN_USERNAME, ADMIN_USERNAME.toLowerCase(), ADMIN_DISPLAY, ADMIN_DISPLAY.toLowerCase(), ADMIN_PW_HASH, now],
-  );
-  // 다른 계정이 관리자 권한을 갖지 않게
-  await b.query(`UPDATE accounts SET is_admin = 0 WHERE username_ci <> $1 AND is_admin <> 0`, [ADMIN_USERNAME.toLowerCase()]);
+  // 마이그레이션: 세이브 버전(동시에 두 곳에서 바꿀 때 서로 덮어쓰지 않게)
+  try { await b.query(`ALTER TABLE saves ADD COLUMN rev BIGINT NOT NULL DEFAULT 0`); } catch { /* 이미 있음 */ }
+  // 관리자 계정 보장(환경변수가 있을 때만 — 아이디/비밀번호가 바뀌면 덮어씀)
+  if (ADMIN_USERNAME && ADMIN_PW_HASH.startsWith("scrypt$")) {
+    const now = Date.now(), uci = ADMIN_USERNAME.toLowerCase();
+    // 관리자 아이디가 바뀐 경우: 예전 관리자 계정이 쥐고 있던 "관리자" 유저이름을 비워 준다(유저이름 중복 방지)
+    await b.query(`UPDATE accounts SET display_name = 'old_admin_' || id, display_ci = 'old_admin_' || id WHERE display_ci = $1 AND username_ci <> $2`, [ADMIN_DISPLAY.toLowerCase(), uci]);
+    await b.query(
+      `INSERT INTO accounts (username, username_ci, display_name, display_ci, pw_hash, is_admin, created_at)
+       VALUES ($1, $2, $3, $4, $5, 1, $6)
+       ON CONFLICT (username_ci) DO UPDATE SET pw_hash = EXCLUDED.pw_hash, is_admin = 1`,
+      [ADMIN_USERNAME, uci, ADMIN_DISPLAY, ADMIN_DISPLAY.toLowerCase(), ADMIN_PW_HASH, now],
+    );
+    // 다른 계정이 관리자 권한을 갖지 않게
+    await b.query(`UPDATE accounts SET is_admin = 0 WHERE username_ci <> $1 AND is_admin <> 0`, [uci]);
+  } else if (ADMIN_USERNAME || ADMIN_PW_HASH) {
+    console.warn("[db] ADMIN_USERNAME / ADMIN_PASSWORD_HASH 중 하나가 없거나 형식이 잘못돼 관리자 계정을 갱신하지 않았습니다.");
+  }
   return b;
 }
 

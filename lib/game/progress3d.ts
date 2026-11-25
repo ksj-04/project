@@ -1,6 +1,6 @@
 // 메타 진행: 룬 시스템 · 랭킹 · 오래 생존하기 기록 — 서버(DB) 기반(계정별 진행 + 전체 유저 랭킹)
-import { activeUsername, isAdminActive, loadSave, writeSave, type SaveData } from "./save3d";
-import { queueProgress } from "./cloud";
+// 진행 데이터를 바꾸는 처리(op*)는 서버가 실행한다. 클라이언트는 서버가 돌려준 값을 캐시에 넣어 보여 줄 뿐.
+import { isAdminActive, type Rng, type SaveData } from "./save3d";
 import type { EngineOptions, GameResult3D } from "./engine3d";
 
 // ───────────────────────── 룬 ─────────────────────────
@@ -79,42 +79,37 @@ export interface Progress {
 function emptyRunes(): Record<RuneId, number> { return { might: 0, life: 0, swift: 0, fury: 0, ward: 0, regen: 0 }; }
 function defaults(): Progress { return { shards: 0, runes: emptyRunes(), heroRunes: {}, bestSurvival: 0, bestSurvivalWave: 0, survivalRuns: 0, tierClaimed: [], runePity: {} }; }
 
-let pCache: unknown = null; // 현재 계정의 진행 데이터(서버 원본의 메모리 사본)
-/** 로그인 시 서버에서 받은 진행 데이터로 채운다(로그아웃 시 null) */
-export function setProgressCache(serverProgress: unknown) { pCache = serverProgress && typeof serverProgress === "object" ? JSON.parse(JSON.stringify(serverProgress)) : null; }
-
-export function loadProgress(): Progress {
+/** 저장된(또는 손상된) 진행 데이터 → 규칙에 맞게 정리된 새 사본(관리자면 룬 조각 넉넉히) */
+export function normalizeProgress(raw: unknown, admin: boolean): Progress {
   const d = defaults();
   try {
-    if (pCache) {
-      const o = pCache as Partial<Progress>;
+    if (raw && typeof raw === "object") {
+      const o = raw as Partial<Progress>;
       const runes = emptyRunes();
+      const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : 0);
       for (const r of RUNES) { const v = Number(o.runes?.[r.id]); runes[r.id] = Number.isFinite(v) ? Math.max(0, Math.min(RUNE_MAX, Math.floor(v))) : 0; }
       Object.assign(d, {
-        shards: typeof o.shards === "number" ? Math.max(0, o.shards) : 0, runes,
-        bestSurvival: typeof o.bestSurvival === "number" ? o.bestSurvival : 0,
-        bestSurvivalWave: typeof o.bestSurvivalWave === "number" ? o.bestSurvivalWave : 0,
-        survivalRuns: typeof o.survivalRuns === "number" ? o.survivalRuns : 0,
+        shards: n(o.shards), runes,
+        bestSurvival: n(o.bestSurvival),
+        bestSurvivalWave: n(o.bestSurvivalWave),
+        survivalRuns: n(o.survivalRuns),
         heroRunes: Object.fromEntries(HERO_RUNES.map((h) => { const v = Number(o.heroRunes?.[h.charId]); return [h.charId, Number.isFinite(v) ? Math.max(0, Math.min(HERO_RUNE_MAX, Math.floor(v))) : 0]; })),
-        tierClaimed: Array.isArray(o.tierClaimed) ? o.tierClaimed.filter((x) => typeof x === "string") : [],
+        tierClaimed: Array.isArray(o.tierClaimed) ? [...new Set(o.tierClaimed.filter((x) => typeof x === "string"))] : [],
         runePity: o.runePity && typeof o.runePity === "object"
-          ? Object.fromEntries(Object.entries(o.runePity).filter(([, v]) => typeof v === "number" && v > 0).map(([k, v]) => [k, Math.min(100, v as number)]))
+          ? Object.fromEntries(Object.entries(o.runePity).filter(([, v]) => typeof v === "number" && Number.isFinite(v) && v > 0).map(([k, v]) => [k, Math.min(100, v as number)]))
           : {},
       });
     }
   } catch { /* ignore */ }
-  if (isAdminActive()) d.shards = Math.max(d.shards, 99_999);
+  if (admin) d.shards = Math.max(d.shards, 99_999);
   return d;
 }
-function writeProgress(p: Progress) {
-  if (!activeUsername()) return;
-  pCache = JSON.parse(JSON.stringify(p));
-  queueProgress(pCache);
-}
-/** 룬 조각 지급(출석·임무 보상) */
-export function addShards(n: number): Progress {
-  const p = loadProgress(); if (n > 0) { p.shards += n; writeProgress(p); } return p;
-}
+
+let pCache: unknown = null; // 현재 계정의 진행 데이터(서버 원본의 메모리 사본)
+/** 서버에서 받은 진행 데이터로 채운다(로그아웃 시 null) */
+export function setProgressCache(serverProgress: unknown) { pCache = serverProgress && typeof serverProgress === "object" ? JSON.parse(JSON.stringify(serverProgress)) : null; }
+/** 화면 표시용 진행 데이터(사본) */
+export function loadProgress(): Progress { return normalizeProgress(pCache, isAdminActive()); }
 
 // ───────────────────────── 룬 각인(확률) ─────────────────────────
 // 다음 레벨로 올릴 때의 기본 성공 확률(%) — 인덱스 = 현재 레벨
@@ -131,14 +126,13 @@ export function runeChance(p: Progress, kind: "common" | "hero", id: string): { 
   return { base, bonus, total: Math.min(100, base + bonus) };
 }
 
-export type RuneUpgrade =
-  | { ok: true; success: boolean; chance: number; level: number; pityGained: number; progress: Progress; save: SaveData }
-  | { ok: false; reason: string };
+/** 룬 각인 결과(성공 여부와 무관하게 재료 소모) */
+export type RuneRoll = { ok: true; success: boolean; chance: number; level: number; pityGained: number } | { ok: false; reason: string };
 // 재료는 성공·실패와 무관하게 소모. 실패해도 레벨은 내려가지 않고 장인의 기운이 쌓이며, 성공하면 기운 초기화.
-function rollRune(p: Progress, s: SaveData, kind: "common" | "hero", id: string, cost: { shards: number; gold: number }, apply: () => number): RuneUpgrade {
+function rollRune(p: Progress, s: SaveData, kind: "common" | "hero", id: string, cost: { shards: number; gold: number }, admin: boolean, rng: Rng, apply: () => number): RuneRoll {
   const ch = runeChance(p, kind, id), key = pityKey(kind, id);
   p.shards -= cost.shards;
-  const success = Math.random() * 100 < ch.total;
+  const success = rng() * 100 < ch.total;
   let gained = 0, level: number;
   if (success) { level = apply(); delete p.runePity[key]; }
   else {
@@ -146,38 +140,37 @@ function rollRune(p: Progress, s: SaveData, kind: "common" | "hero", id: string,
     p.runePity[key] = (p.runePity[key] ?? 0) + gained;
     level = kind === "hero" ? (p.heroRunes[id] ?? 0) : p.runes[id as RuneId];
   }
-  writeProgress(p);
-  if (!isAdminActive()) { s.gold -= cost.gold; writeSave(s); }
-  return { ok: true, success, chance: ch.total, level, pityGained: gained, progress: p, save: s };
+  if (!admin) s.gold -= cost.gold;
+  return { ok: true, success, chance: ch.total, level, pityGained: gained };
 }
-export function upgradeRune(id: RuneId): RuneUpgrade {
-  const p = loadProgress(), s = loadSave();
+/** 공용 룬 각인 — p·s 를 직접 바꾼다 */
+export function opUpgradeRune(p: Progress, s: SaveData, id: RuneId, admin: boolean, rng: Rng): RuneRoll {
+  if (!RUNE_BY_ID[id]) return { ok: false, reason: "알 수 없는 룬입니다." };
   const lv = p.runes[id];
   if (lv >= RUNE_MAX) return { ok: false, reason: "이미 최대 레벨입니다." };
   const c = runeCost(lv);
   if (p.shards < c.shards) return { ok: false, reason: "룬 조각이 부족합니다." };
-  if (s.gold < c.gold) return { ok: false, reason: "골드가 부족합니다." };
-  return rollRune(p, s, "common", id, c, () => (p.runes[id] = lv + 1));
+  if (!admin && s.gold < c.gold) return { ok: false, reason: "골드가 부족합니다." };
+  return rollRune(p, s, "common", id, c, admin, rng, () => (p.runes[id] = lv + 1));
 }
 
-/** 영웅 전용 룬 강화 — 보유한 영웅만 가능 */
-export function upgradeHeroRune(charId: string): RuneUpgrade {
-  const p = loadProgress(), s = loadSave();
+/** 영웅 전용 룬 각인 — 보유한 영웅만 가능 */
+export function opUpgradeHeroRune(p: Progress, s: SaveData, charId: string, admin: boolean, rng: Rng): RuneRoll {
   if (!HERO_RUNE_BY_CHAR[charId]) return { ok: false, reason: "전용 룬이 없는 영웅입니다." };
   if (!s.owned.includes(charId)) return { ok: false, reason: "보유한 영웅만 각인할 수 있습니다." };
   const lv = p.heroRunes[charId] ?? 0;
   if (lv >= HERO_RUNE_MAX) return { ok: false, reason: "이미 최대 레벨입니다." };
   const c = heroRuneCost(lv);
   if (p.shards < c.shards) return { ok: false, reason: "룬 조각이 부족합니다." };
-  if (s.gold < c.gold) return { ok: false, reason: "골드가 부족합니다." };
-  return rollRune(p, s, "hero", charId, c, () => (p.heroRunes[charId] = lv + 1));
+  if (!admin && s.gold < c.gold) return { ok: false, reason: "골드가 부족합니다." };
+  return rollRune(p, s, "hero", charId, c, admin, rng, () => (p.heroRunes[charId] = lv + 1));
 }
 
 /** 생존 티어 보상 수령 */
-export function claimTier(id: string): Progress | null {
-  const p = loadProgress(); const t = SURV_TIERS.find((x) => x.id === id);
-  if (!t || t.reward <= 0 || p.tierClaimed.includes(id) || p.bestSurvival < t.min) return null;
-  p.tierClaimed.push(id); p.shards += t.reward; writeProgress(p); return p;
+export function opClaimTier(p: Progress, id: string): boolean {
+  const t = SURV_TIERS.find((x) => x.id === id);
+  if (!t || t.reward <= 0 || p.tierClaimed.includes(id) || p.bestSurvival < t.min) return false;
+  p.tierClaimed.push(id); p.shards += t.reward; return true;
 }
 
 /** 룬 총 효과(실수) */
@@ -255,16 +248,9 @@ export function boardValue(b: Board, r: RankRecord): number { return boardVal(b,
 
 export interface RunReward { shards: number; score: number; newBestSurvival: boolean; bestSurvival: number; rank: number | null; }
 
-/** 게임 종료 시 1회 호출 — 랭킹 기록 + 룬 조각 지급 + 생존 최고 기록 갱신 */
-export function recordRun(r: GameResult3D, who: { username: string; displayName: string }, charId: string, charName: string): RunReward {
+/** 한 판 결과(서버가 검증·보정한 값)로 룬 조각 지급 + 생존 최고 기록 갱신 — p 를 직접 바꾼다. 랭킹 순위는 서버가 채운다 */
+export function opRunProgress(p: Progress, r: GameResult3D): Omit<RunReward, "rank"> {
   const score = runScore(r);
-  const rec: RankRecord = { username: who.username, displayName: who.displayName, charId, charName, mode: r.survival ? "survival" : "stage", score, time: r.time, kills: r.kills, level: r.level, chapter: r.chapter, at: Date.now() };
-  rankCache = [...rankCache, rec]; const all = rankCache;
-  // 서버에 기록(이름은 서버가 계정 정보로 채운다)
-  void fetch("/api/ranking", { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
-    body: JSON.stringify({ charId, charName, mode: rec.mode, score, time: r.time, kills: r.kills, level: r.level, chapter: r.chapter }) }).catch(() => { /* ignore */ });
-
-  const p = loadProgress();
   const shards = shardsForRun(r); p.shards += shards;
   let newBestSurvival = false;
   if (r.survival) {
@@ -272,8 +258,5 @@ export function recordRun(r: GameResult3D, who: { username: string; displayName:
     if (r.time > p.bestSurvival) { p.bestSurvival = r.time; newBestSurvival = true; }
     p.bestSurvivalWave = Math.max(p.bestSurvivalWave, r.chapter);
   }
-  writeProgress(p);
-  const board: Board = r.survival ? "survival" : "score";
-  const idx = leaderboard(board, all).findIndex((x) => x.username === who.username);
-  return { shards, score, newBestSurvival, bestSurvival: p.bestSurvival, rank: idx >= 0 ? idx + 1 : null };
+  return { shards, score, newBestSurvival, bestSurvival: p.bestSurvival };
 }

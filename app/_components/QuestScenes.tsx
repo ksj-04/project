@@ -6,7 +6,7 @@ import { UI, TITLE_FONT, SceneBackdrop, SceneTitle, Panel, SubHead, Btn, BackBtn
 import { NOISE, chamfer, useNow, remainText, RewardIcon, RewardList, WaxSeal, IronChest, Glyph, Groove, AlertGem, RewardBanner, type GlyphKind } from "./questUi";
 import { menuAudio } from "@/lib/game/menuAudio";
 import type { SaveData } from "@/lib/game/save3d";
-import { claimAttendance, claimMission, claimDailyChest, claimWeeklyChest, claimAllMissions } from "@/lib/game/questActions";
+import { claimAttendance, claimMission, claimDailyChest, claimWeeklyChest, claimAllMissions } from "@/lib/game/actions";
 import {
   ATTEND, ATTEND_DAYS, isBigDay, attendView, rolled, DAILY, WEEKLY, DAILY_CHESTS, DAILY_MAX_POINTS, WEEKLY_CHEST,
   missionProgress, missionDone, dailyPoints, msToNextDay, msToNextWeek, fmtRemain, rewardEntries, REWARD_NAME,
@@ -31,8 +31,8 @@ export function AttendanceScene({ save, onChange, onBack }: { save: SaveData; on
   const todayDay = v.claimedToday ? v.count : v.count + 1;
   const todayReward = ATTEND[todayDay - 1];
 
-  const claim = () => {
-    const out = claimAttendance();
+  const claim = async () => {
+    const out = await claimAttendance();
     if (!out.ok) return;
     onChange(out.save); setStamped(out.day);
     claimSound(isBigDay(out.day));
@@ -193,10 +193,10 @@ export function MissionScene({ save, onChange, onBack }: { save: SaveData; onCha
   const dReady = DAILY.filter((m) => !q.dc.includes(m.id) && missionDone(m, q.d)).length + DAILY_CHESTS.filter((ch) => pts >= ch.at && !q.dChest.includes(ch.at)).length;
   const wReady = WEEKLY.filter((m) => !q.wc.includes(m.id) && missionDone(m, q.w)).length + (!q.wChest && WEEKLY.every((m) => q.wc.includes(m.id)) ? 1 : 0);
 
-  const take = (m: Mission) => { const out = claimMission(m.id); if (!out.ok) return; onChange(out.save); setFresh(m.id); claimSound(false); window.setTimeout(() => show(m.title, out.granted), 380); };
-  const takeChest = (at: number) => { const out = claimDailyChest(at); if (!out.ok) return; onChange(out.save); claimSound(true); show(`활동 보상 ${at}점`, out.granted); };
-  const takeWeekly = () => { const out = claimWeeklyChest(); if (!out.ok) return; onChange(out.save); claimSound(true); show("주간 완주 보상", out.granted); };
-  const takeAll = () => { const out = claimAllMissions(tab); if (!out.ok) return; onChange(out.save); claimSound(true); show(`보상 ${out.count}건 일괄 수령`, out.granted); };
+  const take = async (m: Mission) => { const out = await claimMission(m.id); if (!out.ok) return; onChange(out.save); setFresh(m.id); claimSound(false); window.setTimeout(() => show(m.title, out.granted), 380); };
+  const takeChest = async (at: number) => { const out = await claimDailyChest(at); if (!out.ok) return; onChange(out.save); claimSound(true); show(`활동 보상 ${at}점`, out.granted); };
+  const takeWeekly = async () => { const out = await claimWeeklyChest(); if (!out.ok) return; onChange(out.save); claimSound(true); show("주간 완주 보상", out.granted); };
+  const takeAll = async () => { const out = await claimAllMissions(tab); if (!out.ok) return; onChange(out.save); claimSound(true); show(`보상 ${out.count}건 일괄 수령`, out.granted); };
 
   return (
     <section className="relative z-10 flex w-full max-w-[1280px] flex-1 flex-col items-center gap-4 pb-4">

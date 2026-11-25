@@ -1,5 +1,6 @@
-// 영구 저장 — 서버(DB) 기반. 로그인 시 서버 세이브로 메모리 캐시를 채우고,
-// 바뀔 때마다 cloud.ts 가 서버로 올린다(어느 기기에서 로그인해도 같은 데이터).
+// 세이브 데이터 — 규칙(순수 함수)과 클라이언트 표시용 캐시.
+// 재화·캐릭터를 바꾸는 모든 처리(op*)는 서버(app/api/action, app/api/run)가 실행하고 결과를 저장한다.
+// 클라이언트는 서버가 돌려준 세이브를 캐시에 넣어 화면에 보여 줄 뿐, 직접 저장하지 않는다(lib/game/actions.ts).
 import {
   CHARACTERS, STARTER_ID, STAGES, GRADE_META, getCharacter,
   PULL_COST_SINGLE, PULL_COST_TEN, PULL_TICKET_SINGLE, PULL_TICKET_TEN, PULL_MILESTONES,
@@ -7,13 +8,15 @@ import {
   PITY_LEG, PITY_SOFT, PITY_SOFT_STEP, PITY_MYTH, PULL_LOG_MAX,
   type Grade, type CharacterData,
 } from "./content3d";
-import { queueSave } from "./cloud";
 import { emptyQuest, rolled, emptyCounters, type AttendState, type QuestState, type QuestCounters } from "./quest";
 
-// ───────── 계정 연동 (사용자별 저장 / 관리자 모드) ─────────
+/** 0 이상 1 미만 난수(서버는 crypto 기반을 넘긴다) */
+export type Rng = () => number;
+
+// ───────── 클라이언트 캐시 (로그인한 계정의 세이브 사본) ─────────
 let activeUser: string | null = null;
 let adminMode = false;
-let cache: SaveData | null = null; // 현재 계정의 세이브(서버 원본의 메모리 사본)
+let cache: SaveData | null = null;
 
 // 로그인한 사용자/관리자 여부를 설정 — serverSave 는 서버에서 받은 세이브(없으면 새 계정 기본값)
 export function setActiveUser(username: string | null, admin = false, serverSave?: unknown) {
@@ -21,8 +24,15 @@ export function setActiveUser(username: string | null, admin = false, serverSave
   adminMode = admin;
   cache = username ? normalizeSave(serverSave) : null;
 }
+/** 서버 응답으로 받은 최신 세이브를 캐시에 반영 */
+export function setSaveCache(serverSave: unknown) { if (activeUser) cache = normalizeSave(serverSave); }
 export function isAdminActive(): boolean { return adminMode; }
 export function activeUsername(): string | null { return activeUser; }
+
+/** 화면 표시용 세이브(사본) */
+export function loadSave(): SaveData {
+  return prepareSave(cache, adminMode);
+}
 
 // 관리자: 모든 캐릭터 해금 + 최대 강화 + 재화·모든 스테이지 클리어
 const ADMIN_GOLD = 999_999_999;
@@ -41,6 +51,11 @@ function applyAdmin(d: SaveData): SaveData {
     selectorTickets: Math.max(d.selectorTickets, 99),
     milestonesClaimed: [...PULL_MILESTONES],
   };
+}
+/** 저장된(또는 손상된) 세이브 → 규칙에 맞게 정리된 새 사본(관리자면 관리자 혜택 적용) */
+export function prepareSave(raw: unknown, admin: boolean): SaveData {
+  const d = normalizeSave(raw);
+  return admin ? applyAdmin(d) : d;
 }
 
 /** 천장 카운터 — leg/myth: 마지막 레전드 이상/신화 이후 소환 수, *Total: 누적 획득 수 */
@@ -78,6 +93,8 @@ const defaults = defaultSave;
 
 const num = (v: unknown, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const GRADES = new Set<string>(["common", "epic", "legendary", "mythic"]);
+const CHAR_IDS = new Set(CHARACTERS.map((c) => c.id));
+const STAGE_IDS = new Set(STAGES.map((s) => s.id));
 function normCounters(raw: unknown): QuestCounters {
   const o = (raw && typeof raw === "object" ? raw : {}) as Partial<QuestCounters>, c = emptyCounters();
   for (const k of Object.keys(c) as (keyof QuestCounters)[]) c[k] = Math.max(0, num(o[k]));
@@ -95,49 +112,48 @@ function normQuest(raw: unknown): QuestState {
 }
 function normLog(raw: unknown): PullLogEntry[] {
   if (!Array.isArray(raw)) return [];
-  const ids = new Set(CHARACTERS.map((c) => c.id)), out: PullLogEntry[] = [];
+  const out: PullLogEntry[] = [];
   for (const e of raw) {
     if (!e || typeof e !== "object") continue;
     const x = e as Partial<PullLogEntry>;
-    if (typeof x.i !== "string" || !ids.has(x.i) || typeof x.g !== "string" || !GRADES.has(x.g)) continue;
+    if (typeof x.i !== "string" || !CHAR_IDS.has(x.i) || typeof x.g !== "string" || !GRADES.has(x.g)) continue;
     out.push({ i: x.i, g: x.g as Grade, t: num(x.t), c: x.c === "g" ? "g" : "t", b: num(x.b), ...(x.n ? { n: 1 as const } : {}), ...(x.p ? { p: 1 as const } : {}) });
     if (out.length >= PULL_LOG_MAX) break;
   }
   return out;
 }
+const numMap = (v: unknown): Record<string, number> => {
+  const out: Record<string, number> = {};
+  if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (CHAR_IDS.has(k) && typeof x === "number" && Number.isFinite(x)) out[k] = Math.max(0, Math.floor(x));
+  return out;
+};
 
-export function loadSave(): SaveData {
-  const d = readSave();
-  return adminMode ? applyAdmin(d) : d;
-}
-
-/** 서버에서 받은(또는 손상된) 세이브를 현재 게임 규칙에 맞게 정리 */
-function normalizeSave(raw: unknown): SaveData {
+/** 서버에 저장된(또는 손상된) 세이브를 현재 게임 규칙에 맞게 정리한 새 사본 */
+export function normalizeSave(raw: unknown): SaveData {
   const base = defaults();
   if (!raw || typeof raw !== "object") return base;
   const d = raw as Partial<SaveData>;
-  const ids = new Set(CHARACTERS.map((c) => c.id));
-  let owned = Array.isArray(d.owned) ? d.owned.filter((id) => ids.has(id)) : [];
+  let owned = Array.isArray(d.owned) ? [...new Set(d.owned.filter((id) => CHAR_IDS.has(id)))] : [];
   if (!owned.includes(STARTER_ID)) owned = [STARTER_ID, ...owned];
   const selected = typeof d.selected === "string" && owned.includes(d.selected) ? d.selected : STARTER_ID;
-  const charLevel: Record<string, number> = d.charLevel && typeof d.charLevel === "object" ? { ...d.charLevel } : {};
-  const copies: Record<string, number> = d.copies && typeof d.copies === "object" ? { ...d.copies } : {};
+  const charLevel = numMap(d.charLevel);
+  const copies = numMap(d.copies);
   // 해금 사본 수가 낮아진 뒤 — 이미 모아둔 사본이 기준을 넘는 영웅은 자동 해금(다시 뽑지 않아도)
   for (const c of CHARACTERS) {
     const need = GRADE_META[c.grade].copiesToUnlock;
     if (!owned.includes(c.id) && (copies[c.id] ?? 0) >= need) { owned.push(c.id); copies[c.id] -= need; }
   }
-  for (const id of owned) if (!charLevel[id]) charLevel[id] = 1;
+  for (const id of owned) charLevel[id] = Math.max(1, Math.min(CHAR_MAX_LEVEL, charLevel[id] || 1));
   return {
-    gold: typeof d.gold === "number" ? d.gold : 0,
+    gold: Math.max(0, num(d.gold)),
     owned, copies,
     charLevel, selected,
-    sensitivity: typeof d.sensitivity === "number" ? d.sensitivity : 1,
-    clearedStages: Array.isArray(d.clearedStages) ? [...d.clearedStages] : [],
-    tickets: typeof d.tickets === "number" ? d.tickets : 3,
-    pullTotal: typeof d.pullTotal === "number" ? d.pullTotal : 0,
-    selectorTickets: typeof d.selectorTickets === "number" ? d.selectorTickets : 0,
-    milestonesClaimed: Array.isArray(d.milestonesClaimed) ? [...d.milestonesClaimed] : [],
+    sensitivity: Math.max(0.2, Math.min(3, num(d.sensitivity, 1))),
+    clearedStages: Array.isArray(d.clearedStages) ? [...new Set(d.clearedStages.filter((id) => STAGE_IDS.has(id)))] : [],
+    tickets: Math.max(0, num(d.tickets, 3)),
+    pullTotal: Math.max(0, num(d.pullTotal)),
+    selectorTickets: Math.max(0, num(d.selectorTickets)),
+    milestonesClaimed: Array.isArray(d.milestonesClaimed) ? d.milestonesClaimed.filter((m) => typeof m === "number") : [],
     attend: d.attend && typeof d.attend === "object" ? { count: Math.max(0, Math.min(28, num(d.attend.count))), last: typeof d.attend.last === "string" ? d.attend.last : "" } : { count: 0, last: "" },
     quest: rolled(normQuest(d.quest)),
     pity: d.pity && typeof d.pity === "object"
@@ -147,72 +163,48 @@ function normalizeSave(raw: unknown): SaveData {
   };
 }
 
+// ───────── 규칙(순수 함수) — 인자로 받은 세이브 d 를 직접 바꾼다 ─────────
+
 /** 임무 진행 기록(전투 결과·보스 처치·소환 등) — 일일/주간 카운터에 동시에 더함 */
-export function recordActivity(delta: Partial<QuestCounters>): SaveData {
-  const d = loadSave(); bumpQuest(d, delta); writeSave(d); return d;
-}
-function bumpQuest(d: SaveData, delta: Partial<QuestCounters>) {
+export function bumpQuest(d: SaveData, delta: Partial<QuestCounters>) {
   d.quest = rolled(d.quest);
   for (const [k, v] of Object.entries(delta) as [keyof QuestCounters, number][]) {
-    if (!v || v < 0) continue;
+    if (!(k in d.quest.d) || !v || v < 0) continue;
     d.quest.d[k] += Math.floor(v); d.quest.w[k] += Math.floor(v);
   }
 }
 
-function readSave(): SaveData {
-  // 호출자가 결과를 수정해 writeSave 하므로 사본을 돌려준다
-  return cache ? normalizeSave(cache) : defaults();
+export function opClearStage(d: SaveData, id: string) {
+  if (STAGE_IDS.has(id) && !d.clearedStages.includes(id)) d.clearedStages.push(id);
 }
-
-export function writeSave(data: SaveData) {
-  if (!activeUser) return;
-  cache = normalizeSave(data);
-  queueSave(cache);
+export function opSensitivity(d: SaveData, v: number) {
+  if (Number.isFinite(v)) d.sensitivity = Math.max(0.2, Math.min(3, v));
 }
-
-export function clearStage(id: string): SaveData {
-  const d = loadSave();
-  if (!d.clearedStages.includes(id)) { d.clearedStages.push(id); writeSave(d); }
-  return d;
+export function opSelect(d: SaveData, id: string): boolean {
+  if (!d.owned.includes(id)) return false;
+  d.selected = id; return true;
 }
-
-export function setSensitivity(v: number): SaveData {
-  const d = loadSave(); d.sensitivity = Math.max(0.2, Math.min(3, v)); writeSave(d); return d;
-}
-
-export function addGold(amount: number): SaveData {
-  const d = loadSave(); d.gold += amount; writeSave(d); return d;
-}
-
-export function selectCharacter(id: string): SaveData {
-  const d = loadSave();
-  if (d.owned.includes(id)) { d.selected = id; writeSave(d); }
-  return d;
-}
-
-// 뽑기권/골드 획득 (스테이지 클리어·중간보스 처치 시 50% 확률 3장)
-export function grantPullTickets(): { save: SaveData; granted: number } {
-  const d = loadSave();
-  const granted = Math.random() < 0.5 ? 3 : 0;
-  if (granted) { d.tickets += granted; writeSave(d); }
-  return { save: d, granted };
+/** 스테이지 클리어·중간보스 처치 시 50% 확률로 뽑기권 3장 — 지급량 반환 */
+export function opGrantTickets(d: SaveData, rng: Rng): number {
+  const granted = rng() < 0.5 ? 3 : 0;
+  d.tickets += granted;
+  return granted;
 }
 
 export interface PullResult { id: string; grade: Grade; isNew: boolean; copies: number; need: number; pity?: boolean }
 
 /** 천장 반영 등급 추첨 — 레전드 확률에 소프트 천장 가산, 하드 천장 도달 시 확정 */
-function rollPityGrade(p: PityState): { grade: Grade; forced: boolean } {
+function rollPityGrade(p: PityState, rng: Rng): { grade: Grade; forced: boolean } {
   if (p.myth + 1 >= PITY_MYTH) return { grade: "mythic", forced: true };
-  if (p.leg + 1 >= PITY_LEG) return { grade: Math.random() < GACHA_RATES.mythic / (GACHA_RATES.mythic + GACHA_RATES.legendary) ? "mythic" : "legendary", forced: true };
+  if (p.leg + 1 >= PITY_LEG) return { grade: rng() < GACHA_RATES.mythic / (GACHA_RATES.mythic + GACHA_RATES.legendary) ? "mythic" : "legendary", forced: true };
   const soft = Math.max(0, p.leg + 1 - PITY_SOFT + 1) * PITY_SOFT_STEP; // PITY_SOFT 회째부터 회당 가산
-  const r = Math.random(), m = GACHA_RATES.mythic, l = GACHA_RATES.legendary + soft, e = GACHA_RATES.epic;
+  const r = rng(), m = GACHA_RATES.mythic, l = GACHA_RATES.legendary + soft, e = GACHA_RATES.epic;
   return { grade: r < m ? "mythic" : r < m + l ? "legendary" : r < m + l + e ? "epic" : "common", forced: false };
 }
-function pickOfGrade(g: Grade): CharacterData {
+function pickOfGrade(g: Grade, rng: Rng): CharacterData {
   const pool = CHARACTERS.filter((c) => c.grade === g), list = pool.length ? pool : CHARACTERS;
-  return list[Math.floor(Math.random() * list.length)];
+  return list[Math.floor(rng() * list.length)];
 }
-export interface PullOutcome { save: SaveData; results: PullResult[]; unlocked: string[]; milestones: number[]; ok: boolean; }
 
 export function pullCost(count: number): number {
   return count === 10 ? PULL_COST_TEN : PULL_COST_SINGLE * count;
@@ -221,23 +213,24 @@ export function pullTicketCost(count: number): number {
   return count === 10 ? PULL_TICKET_TEN : PULL_TICKET_SINGLE * count;
 }
 
-// 가챠 뽑기 — payWith: "ticket"(무료 뽑기권) | "gold"(골드 구매)
-export function gachaPull(count: number, payWith: "ticket" | "gold"): PullOutcome {
-  const d = loadSave();
+export type PullOp = { ok: true; results: PullResult[]; unlocked: string[]; milestones: number[] } | { ok: false; reason: string };
+// 가챠 뽑기 — payWith: "ticket"(무료 뽑기권) | "gold"(골드 구매). count 는 1 또는 10
+export function opGachaPull(d: SaveData, count: number, payWith: "ticket" | "gold", rng: Rng, now = Date.now()): PullOp {
+  if (count !== 1 && count !== 10) return { ok: false, reason: "잘못된 소환 횟수입니다." };
   if (payWith === "ticket") {
     const cost = pullTicketCost(count);
-    if (d.tickets < cost) return { save: d, results: [], unlocked: [], milestones: [], ok: false };
+    if (d.tickets < cost) return { ok: false, reason: "뽑기권이 부족합니다." };
     d.tickets -= cost;
   } else {
     const cost = pullCost(count);
-    if (d.gold < cost) return { save: d, results: [], unlocked: [], milestones: [], ok: false };
+    if (d.gold < cost) return { ok: false, reason: "골드가 부족합니다." };
     d.gold -= cost;
   }
   const results: PullResult[] = [];
   const unlockedNow: string[] = [];
-  const batch = d.pullTotal, now = Date.now(), logs: PullLogEntry[] = [];
+  const batch = d.pullTotal, logs: PullLogEntry[] = [];
   for (let i = 0; i < count; i++) {
-    const roll = rollPityGrade(d.pity), c = pickOfGrade(roll.grade);
+    const roll = rollPityGrade(d.pity, rng), c = pickOfGrade(roll.grade, rng);
     // 천장 카운터: 레전드 이상이면 레전드 천장, 신화면 신화 천장 초기화
     d.pity.leg = c.grade === "legendary" || c.grade === "mythic" ? 0 : d.pity.leg + 1;
     d.pity.myth = c.grade === "mythic" ? 0 : d.pity.myth + 1;
@@ -261,28 +254,24 @@ export function gachaPull(count: number, payWith: "ticket" | "gold"): PullOutcom
       d.milestonesClaimed.push(m); d.selectorTickets += 1; reached.push(m);
     }
   }
-  writeSave(d);
-  return { save: d, results, unlocked: unlockedNow, milestones: reached, ok: true };
+  return { ok: true, results, unlocked: unlockedNow, milestones: reached };
 }
 
 // 지정 선택권으로 원하는 캐릭터 즉시 해금
-export function claimSelector(id: string): SaveData {
-  const d = loadSave();
-  if (d.selectorTickets > 0 && !d.owned.includes(id)) {
-    d.selectorTickets--; d.owned.push(id); d.charLevel[id] = 1; writeSave(d);
-  }
-  return d;
+export function opClaimSelector(d: SaveData, id: string): boolean {
+  if (!CHAR_IDS.has(id) || d.selectorTickets <= 0 || d.owned.includes(id)) return false;
+  d.selectorTickets--; d.owned.push(id); d.charLevel[id] = 1;
+  return true;
 }
 
 // 사본 + 골드로 캐릭터 강화
-export function upgradeChar(id: string): SaveData {
-  const d = loadSave();
+export function opUpgradeChar(d: SaveData, id: string): boolean {
+  if (!CHAR_IDS.has(id) || !d.owned.includes(id)) return false;
   const c = getCharacter(id);
-  if (!d.owned.includes(id)) return d;
   const lv = d.charLevel[id] ?? 1;
-  if (lv >= CHAR_MAX_LEVEL) return d;
+  if (lv >= CHAR_MAX_LEVEL) return false;
   const cc = upgradeCopyCost(c.grade, lv), gc = upgradeGoldCost(c.grade, lv);
-  if ((d.copies[id] ?? 0) < cc || d.gold < gc) return d;
-  d.copies[id] -= cc; d.gold -= gc; d.charLevel[id] = lv + 1; writeSave(d);
-  return d;
+  if ((d.copies[id] ?? 0) < cc || d.gold < gc) return false;
+  d.copies[id] -= cc; d.gold -= gc; d.charLevel[id] = lv + 1;
+  return true;
 }

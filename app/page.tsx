@@ -14,14 +14,13 @@ import {
   PULL_COST_SINGLE, PULL_COST_TEN, PULL_TICKET_SINGLE, PULL_TICKET_TEN, PULL_MILESTONES,
   type Grade, type StageData,
 } from "@/lib/game/content3d";
-import {
-  loadSave, selectCharacter, setSensitivity, clearStage,
-  gachaPull, claimSelector, upgradeChar, grantPullTickets, setActiveUser, defaultSave, recordActivity,
-  type SaveData, type PullResult,
-} from "@/lib/game/save3d";
+import { loadSave, setActiveUser, defaultSave, type SaveData, type PullResult } from "@/lib/game/save3d";
 import { fetchMe, logout, purgeLegacyLocalData, type SessionUser } from "@/lib/game/auth3d";
-import { loadProgress, applyRunes, recordRun, setProgressCache, type Progress } from "@/lib/game/progress3d";
-import { flushCloud, setCloudEnabled } from "@/lib/game/cloud";
+import { loadProgress, applyRunes, setProgressCache, type Progress } from "@/lib/game/progress3d";
+import {
+  gachaPull, selectCharacter, upgradeChar, claimSelector, setSensitivity, flushPrefs, settle,
+  beginRun, runEvent, endRun, flushPendingRuns, onSessionExpired, onActionError,
+} from "@/lib/game/actions";
 import { RuneScene, RankingScene, SurvivalScene } from "./_components/MetaScenes";
 import GuideScene from "./_components/GuideScene";
 import { AttendanceScene, MissionScene, QuickMenu } from "./_components/QuestScenes";
@@ -73,11 +72,42 @@ export default function Home() {
   const enter = (u: SessionUser, serverSave: unknown, serverProgress: unknown) => {
     setActiveUser(u.username, u.isAdmin, serverSave);
     setProgressCache(serverProgress);
-    setCloudEnabled(true);
+    setExpired(false);
     setUser(u); setSave(loadSave()); setProgress(loadProgress());
+    // 지난번에 서버로 못 보낸 판 결과가 있으면 다시 보낸다
+    void flushPendingRuns().then((applied) => { if (applied) { setSave(loadSave()); setProgress(loadProgress()); setToast("지난번에 저장하지 못한 전투 기록을 반영했습니다."); } });
     // 복구 코드가 없는 계정(복구 기능 이전에 가입) → 자동 발급해 안내
     if (u.needsRecovery) void issueRecovery().then((r) => { if (r.ok) setRecovery({ code: r.code, reason: "first" }); });
   };
+  // 로그인 만료(다른 기기에서 비밀번호 재설정 등) · 서버 연결 실패 알림 — 저장 실패가 조용히 묻히지 않게
+  const [expired, setExpired] = useState(false);
+  const [toast, setToast] = useState("");
+  useEffect(() => {
+    const offE = onSessionExpired(() => setExpired(true));
+    const offT = onActionError((m) => setToast(m));
+    return () => { offE(); offT(); };
+  }, []);
+  useEffect(() => { if (!toast) return; const id = window.setTimeout(() => setToast(""), 4500); return () => window.clearTimeout(id); }, [toast]);
+  const relogin = () => {
+    setExpired(false); setActiveUser(null); setProgressCache(null);
+    setUser(null); setSave(emptySave()); setScreen("menu");
+  };
+  const overlays = (
+    <>
+      {toast && (
+        <div role="status" className="pointer-events-none fixed left-1/2 top-4 z-[90] w-[min(92vw,520px)] -translate-x-1/2 rounded-md border border-amber-400/50 bg-black/85 px-4 py-2.5 text-center text-sm font-bold text-amber-100 shadow-[0_6px_20px_rgba(0,0,0,0.6)]">{toast}</div>
+      )}
+      {expired && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-sm rounded-lg border border-amber-500/50 bg-[#120e09] p-5 text-center text-white shadow-2xl">
+            <p className="text-base font-black text-amber-200">로그인이 만료되었습니다</p>
+            <p className="mt-2 text-[13px] leading-5 text-slate-300">다시 로그인하면 이어서 할 수 있어요.<br />저장하지 못한 전투 기록은 로그인 후 자동으로 반영됩니다.</p>
+            <button onClick={relogin} className="mt-4 w-full rounded-md bg-amber-500 py-2.5 text-sm font-black text-stone-900 hover:bg-amber-400">다시 로그인</button>
+          </div>
+        </div>
+      )}
+    </>
+  );
   const reissueRecovery = () => {
     if (!window.confirm("복구 코드를 새로 발급할까요?\n이전 복구 코드는 더 이상 쓸 수 없게 됩니다.")) return;
     void issueRecovery().then((r) => { if (r.ok) setRecovery({ code: r.code, reason: "issue" }); else window.alert(r.error); });
@@ -102,9 +132,8 @@ export default function Home() {
   };
   const handleLogout = () => {
     void (async () => {
-      await flushCloud(); // 마지막 변경 저장 후 로그아웃
+      await flushPrefs(); await settle(); // 보내는 중인 요청을 끝낸 뒤 로그아웃
       await logout();
-      setCloudEnabled(false);
       setActiveUser(null); setProgressCache(null);
       setUser(null);
       setSave(emptySave());
@@ -128,26 +157,35 @@ export default function Home() {
     const opts = survivalRun
       ? { ...base, sensitivity: save.sensitivity, survival: true } // 오래 생존하기: 전용 대형 맵 「태초의 왕국」·웨이브 1부터
       : { ...base, sensitivity: save.sensitivity, startTheme: stage.theme, startChapter: stage.startChapter };
+    // 판 기록은 서버가 검증: 시작 시각 기록 → 도중 보스/중간보스 → 종료 결과(서버가 점수·보상 계산)
     return (
-      <Game3D
-        key={runKey}
-        opts={opts}
-        sensitivity={save.sensitivity}
-        onSensitivity={(v) => setSave(setSensitivity(v))}
-        onStageClear={() => { if (!survivalRun) clearStage(stage.id); grantPullTickets(); setSave(recordActivity({ clears: 1 })); }}
-        onMiniKill={() => { grantPullTickets(); setSave(recordActivity({ elites: 1 })); }}
-        onResult={(r) => {
-          setSave(recordActivity({ runs: 1, kills: r.kills, playSec: r.time, survRuns: r.survival ? 1 : 0 })); // 임무 기록
-          const rw = recordRun(r, user, char.id, char.name); setProgress(loadProgress()); return rw;
-        }}
-        onAbandon={(s) => setSave(recordActivity({ runs: s.time >= 60 ? 1 : 0, kills: s.kills, playSec: s.time, survRuns: s.survival && s.time >= 60 ? 1 : 0 }))}
-        onExit={() => { setSave(loadSave()); setProgress(loadProgress()); setScreen(survivalRun ? "survival" : "menu"); }}
-      />
+      <>
+        <Game3D
+          key={runKey}
+          opts={opts}
+          sensitivity={save.sensitivity}
+          onSensitivity={(v) => setSave(setSensitivity(v))}
+          onStart={() => beginRun({ charId: char.id, mode: survivalRun ? "survival" : "stage", stageId: survivalRun ? "survival" : stage.id })}
+          onStageClear={() => { void runEvent("clear").then((o) => { if (o?.ok) setSave(o.save); }); }}
+          onMiniKill={() => { void runEvent("elite").then((o) => { if (o?.ok) setSave(o.save); }); }}
+          onResult={async (r) => {
+            const o = await endRun(r, false);
+            if (!o.ok) return null;
+            setSave(o.save); setProgress(o.progress); return o.reward;
+          }}
+          onAbandon={(s) => {
+            void endRun({ kills: s.kills, time: s.time, survival: s.survival, level: 1, chapter: 1, gold: 0 }, true)
+              .then((o) => { if (o.ok) { setSave(o.save); setProgress(o.progress); } });
+          }}
+          onExit={() => { setSave(loadSave()); setProgress(loadProgress()); setScreen(survivalRun ? "survival" : "menu"); }}
+        />
+        {overlays}
+      </>
     );
   }
 
-  const doPull = (count: number, payWith: "ticket" | "gold") => {
-    const out = gachaPull(count, payWith);
+  const doPull = async (count: number, payWith: "ticket" | "gold") => {
+    const out = await gachaPull(count === 10 ? 10 : 1, payWith);
     if (!out.ok) return;
     setSave(out.save);
     setPullResults(out.results);
@@ -216,9 +254,9 @@ export default function Home() {
         <CharacterSelectScene
           save={save} user={user} shards={(progress ?? loadProgress()).shards} preview={preview} grade={GRADE}
           onPreview={setPreview}
-          onSelect={(id) => setSave(selectCharacter(id))}
-          onUpgrade={(id) => setSave(upgradeChar(id))}
-          onClaim={(id) => setSave(claimSelector(id))}
+          onSelect={(id) => { void selectCharacter(id).then(setSave); }}
+          onUpgrade={(id) => { void upgradeChar(id).then(setSave); }}
+          onClaim={(id) => { void claimSelector(id).then(setSave); }}
           onBack={() => setScreen("menu")}
           onLogout={handleLogout}
         />
@@ -253,7 +291,7 @@ export default function Home() {
           pity={save.pity}
           pullLog={save.pullLog}
           user={user}
-          onPull={doPull}
+          onPull={(n, p) => { void doPull(n, p); }}
           onBack={() => setScreen("menu")}
           onLogout={handleLogout}
         />
@@ -291,6 +329,7 @@ export default function Home() {
 
       {/* 복구 코드 안내 */}
       {recovery && user && <RecoveryCodeModal code={recovery.code} username={user.username} reason={recovery.reason} onDone={() => setRecovery(null)} />}
+      {overlays}
 
       {/* 풀스크린 씬(메뉴·뽑기·선택·스테이지·룬·랭킹·생존)에는 푸터 없음 */}
       {!["menu", "gacha", "select", "stages", "runes", "ranking", "survival", "guide", "attend", "missions"].includes(screen) && <SiteFooter className="mt-auto pt-10" />}

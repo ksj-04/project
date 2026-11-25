@@ -24,14 +24,21 @@ export interface QuestState {
   dChest: number[]; wChest: boolean;        // 받은 활동 상자(점수) · 주간 완주 상자
 }
 
-// ── 날짜 키(현지 시각) ──────────────────────────────────────────────────────
+// ── 날짜 키(한국 시각 KST 고정) ─────────────────────────────────────────────
+// 보상 지급을 서버(UTC)가 판정하므로 브라우저·서버의 시간대와 무관하게 항상 한국 자정 기준으로 계산한다.
 const pad = (n: number) => String(n).padStart(2, "0");
-export function dayKey(d = new Date()): string { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+const KST_MS = 9 * 3600_000;
+/** UTC 필드가 한국 시각이 되도록 옮긴 Date */
+const kst = (d: Date) => new Date(d.getTime() + KST_MS);
+const fmtUtc = (x: Date) => `${x.getUTCFullYear()}-${pad(x.getUTCMonth() + 1)}-${pad(x.getUTCDate())}`;
+/** 한국 날짜 (y, m, d) 의 자정을 실제 시각(ms)으로 */
+const kstMidnight = (y: number, m: number, d: number) => Date.UTC(y, m, d) - KST_MS;
+export function dayKey(d = new Date()): string { return fmtUtc(kst(d)); }
 /** 주간 키 = 그 주 월요일 날짜 */
-export function weekKey(d = new Date()): string { const m = new Date(d.getFullYear(), d.getMonth(), d.getDate()); m.setDate(m.getDate() - ((m.getDay() + 6) % 7)); return dayKey(m); }
+export function weekKey(d = new Date()): string { const x = kst(d); const m = new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate() - ((x.getUTCDay() + 6) % 7))); return fmtUtc(m); }
 /** 다음 일일/주간 초기화까지 남은 ms */
-export function msToNextDay(now = new Date()): number { const n = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1); return n.getTime() - now.getTime(); }
-export function msToNextWeek(now = new Date()): number { const n = new Date(now.getFullYear(), now.getMonth(), now.getDate()); n.setDate(n.getDate() + (7 - ((n.getDay() + 6) % 7))); return n.getTime() - now.getTime(); }
+export function msToNextDay(now = new Date()): number { const x = kst(now); return kstMidnight(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate() + 1) - now.getTime(); }
+export function msToNextWeek(now = new Date()): number { const x = kst(now); return kstMidnight(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate() + (7 - ((x.getUTCDay() + 6) % 7))) - now.getTime(); }
 export function fmtRemain(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000)), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
   return d > 0 ? `${d}일 ${pad(h)}:${pad(m)}:${pad(x)}` : `${pad(h)}:${pad(m)}:${pad(x)}`;

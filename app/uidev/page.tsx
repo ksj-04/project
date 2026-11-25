@@ -41,7 +41,8 @@ function SummonDemo({ ids }: { ids: string[] }) {
   return <SummonCinematic key={k} results={ids.map((id, i) => ({ id, isNew: i % 4 === 1 }))} getChar={(id) => ({ ...getCharacter(id), img: charEmblem(id) })} milestonesHit={ids.length > 1 ? [300] : []} onClose={() => setK(k + 1)} />;
 }
 import { loadProgress, setProgressCache, type Progress } from "@/lib/game/progress3d";
-import { loadSave, setActiveUser, defaultSave, gachaPull, type SaveData } from "@/lib/game/save3d";
+import { loadSave, setActiveUser, defaultSave, type SaveData } from "@/lib/game/save3d";
+import { gachaPull, setLocalMode } from "@/lib/game/actions";
 import { AttendanceScene, MissionScene, QuickMenu } from "../_components/QuestScenes";
 import MenuScene from "../_components/MenuScene";
 import { dayKey, emptyQuest } from "@/lib/game/quest";
@@ -129,7 +130,7 @@ function questSeed(): SaveData {
   return s;
 }
 function QuestSandbox({ kind }: { kind: "attend" | "missions" }) {
-  const [s, setS] = useState(() => { setActiveUser("uidev-quest", false, questSeed()); setProgressCache({ shards: 120 }); return loadSave(); });
+  const [s, setS] = useState(() => { setLocalMode(true); setActiveUser("uidev-quest", false, questSeed()); setProgressCache({ shards: 120 }); return loadSave(); });
   const bg = <div className="fixed inset-0 -z-10 bg-black" />;
   return <main className="relative flex min-h-[100dvh] w-full flex-col items-center px-4 py-8 text-white">{bg}{kind === "attend" ? <AttendanceScene save={s} onChange={setS} onBack={() => {}} /> : <MissionScene save={s} onChange={setS} onBack={() => {}} />}</main>;
 }
@@ -137,23 +138,27 @@ function QuestSandbox({ kind }: { kind: "attend" | "missions" }) {
 function GachaSandbox() {
   const [st, setSt] = useState<SaveData | null>(null);
   useEffect(() => {
+    let alive = true;
     const seed = { ...defaultSave(), gold: 900000, tickets: 1200, pullTotal: 290 };
+    setLocalMode(true); // 서버 없이 같은 규칙을 브라우저에서 실행
     setActiveUser("uidev-gacha", false, seed);
-    for (let i = 0; i < 6; i++) gachaPull(10, "ticket");
-    for (let i = 0; i < 5; i++) gachaPull(1, "gold");
-    // 검증용(천장 시뮬레이션): __pull = 실제 뽑기, __simReset = 골드 넉넉한 새 계정
+    void (async () => {
+      for (let i = 0; i < 6; i++) await gachaPull(10, "ticket");
+      for (let i = 0; i < 5; i++) await gachaPull(1, "gold");
+      if (alive) setSt(loadSave());
+    })();
+    // 검증용(천장 시뮬레이션): __pull = 실제 뽑기(Promise), __simReset = 골드 넉넉한 새 계정
     Object.assign(window, { __pull: gachaPull, __simReset: () => setActiveUser("uidev-gacha-sim", false, { ...defaultSave(), gold: 2_000_000_000 }) });
-    const id = window.setTimeout(() => setSt(loadSave()), 0); // 이펙트 본문에서 동기 setState 피함
-    return () => window.clearTimeout(id);
+    return () => { alive = false; };
   }, []);
   if (!st) return <div className="fixed inset-0 bg-black" />;
-  return <GachaScene gold={st.gold} tickets={st.tickets} selectorTickets={st.selectorTickets} shards={340} pullTotal={st.pullTotal} costSingle={PULL_COST_SINGLE} costTen={PULL_COST_TEN} ticketCostSingle={PULL_TICKET_SINGLE} ticketCostTen={PULL_TICKET_TEN} milestones={PULL_MILESTONES} odds="" owned={st.owned} pity={st.pity} pullLog={st.pullLog} user={{ displayName: "테스트", isAdmin: false }} onPull={(n, p) => { const o = gachaPull(n, p); if (o.ok) setSt(o.save); }} onBack={() => {}} onLogout={() => {}} />;
+  return <GachaScene gold={st.gold} tickets={st.tickets} selectorTickets={st.selectorTickets} shards={340} pullTotal={st.pullTotal} costSingle={PULL_COST_SINGLE} costTen={PULL_COST_TEN} ticketCostSingle={PULL_TICKET_SINGLE} ticketCostTen={PULL_TICKET_TEN} milestones={PULL_MILESTONES} odds="" owned={st.owned} pity={st.pity} pullLog={st.pullLog} user={{ displayName: "테스트", isAdmin: false }} onPull={(n, p) => { void gachaPull(n === 10 ? 10 : 1, p).then((o) => { if (o.ok) setSt(o.save); }); }} onBack={() => {}} onLogout={() => {}} />;
 }
 function MenuQuickDemo() {
   return <><MenuScene heroImg={charEmblem("knight")} heroName="수습 기사" stageIcon="🌿" stageName="초원" /><QuickMenu attend={1} mission={3} onAttend={() => {}} onMission={() => {}} /></>;
 }
 
 function RunesSandbox({ progress, save }: { progress: Progress; save: SaveData }) {
-  const [st, setSt] = useState(() => { setActiveUser("uidev", true, save); setProgressCache(progress); return { p: loadProgress(), s: loadSave() }; });
+  const [st, setSt] = useState(() => { setLocalMode(true); setActiveUser("uidev", true, save); setProgressCache(progress); return { p: loadProgress(), s: loadSave() }; });
   return <RuneScene progress={st.p} save={st.s} onChange={(p, s) => setSt({ p, s })} onBack={() => {}} />;
 }

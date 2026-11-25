@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Engine3D, type BuffInfo, type BuildInfo, type EngineOptions, type GameResult3D, type Hud3D, type ShopItem, type Upgrade3D } from "@/lib/game/engine3d";
-import { addGold, isAdminActive } from "@/lib/game/save3d";
+import { isAdminActive } from "@/lib/game/save3d";
 import { UI, SceneTitle, Panel, SubHead, Btn, Slot, UiStyles, ShardIcon } from "./mmoUi";
 import type { RunReward } from "@/lib/game/progress3d";
 import { UpgradeCard, RerollButton } from "./UpgradeCards";
@@ -19,7 +19,7 @@ function fmtTime(s: number) {
 
 const REROLL_MAX = 3; // 강화 선택 새로고침: 한 게임당 총 횟수(엔진 REROLLS_PER_GAME 과 동일)
 
-export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStageClear, onMiniKill, onResult, onAbandon }: { opts?: EngineOptions; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => RunReward | null; onAbandon?: (s: { kills: number; time: number; survival: boolean }) => void }) {
+export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStart, onStageClear, onMiniKill, onResult, onAbandon }: { opts?: EngineOptions; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStart?: () => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => Promise<RunReward | null> | RunReward | null; onAbandon?: (s: { kills: number; time: number; survival: boolean }) => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine3D | null>(null);
   const miniRef = useRef<HTMLCanvasElement>(null);
@@ -108,20 +108,23 @@ export default function Game3D({ opts, onExit, onEarnedSilver, sensitivity = 1, 
     engineRef.current = engine;
     if (process.env.NODE_ENV !== "production") (window as unknown as { __eng?: unknown }).__eng = engine; // dev: 헤드리스 검증용
     engine.start();
+    onStart?.(); // 서버에 판 시작 기록(시작 시각 기준으로 결과를 검증)
     if (godRef.current) engine.setGodMode(true);
     return () => { engine.destroy(); engineRef.current = null; };
     // opts는 생성 시에만 사용 — 중간에 바뀌어도 엔진을 재생성하지 않음
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId]);
 
-  // 게임 오버 → 골드·룬 조각 지급(1회)
+  // 게임 오버 → 서버가 결과를 검증해 골드·룬 조각 지급 + 랭킹 기록(1회)
+  const runIdRef = useRef(runId);
+  useEffect(() => { runIdRef.current = runId; }, [runId]);
   useEffect(() => {
     if (phase !== "over" || !result || awarded.current) return;
     awarded.current = true;
-    addGold(result.gold);
     onEarnedSilver?.(result.gold);
-    setReward(onResult?.(result) ?? null); // 랭킹 기록 + 룬 조각 지급
-  }, [phase, result, onEarnedSilver, onResult]);
+    const forRun = runId;
+    void Promise.resolve(onResult?.(result) ?? null).then((rw) => { if (runIdRef.current === forRun) setReward(rw); }); // 응답 전에 다시 하기를 눌렀으면 무시
+  }, [phase, result, onEarnedSilver, onResult, runId]);
   // 획득 골드 카운트업 — 지급과 분리. (예전엔 같은 이펙트에 있어서, 보상 기록으로 부모가 리렌더되며
   // onResult 가 새 함수가 되면 정리 함수가 애니메이션을 취소하고 awarded 가드로 재시작도 안 돼 "+0"에서 멈췄다)
   useEffect(() => {

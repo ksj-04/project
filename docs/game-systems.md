@@ -33,11 +33,11 @@ bolt/spread/orbit/laser/flame/melee. 근접(melee)은 **항상 스윙**(계속 �
 - 보스/미니보스: `spawnBoss`/`spawnMiniBoss`. 보스는 `bossTpls[kind]` 있으면 실모델 — **클립 있으면 `makeAnimatedClone`(믹서, updateBossAI와 공존), 없으면 `cloneBossTemplate`(정적)**, 둘 다 없으면 절차적 `buildBoss`. Meshy 리깅 보스(cleopatra 지팡이/mummy 창/spirit/yeti/joker 지팡이) 전부 애니 구동. 상세 [[asset-pipeline.md]].
 - **보스 스킬(10초 쿨다운)** `BOSS_SKILLS`/`bossSkillEffect`: `updateBossAI`의 새 `state="skill"`. 쿨 차면 시전 모션(사용자가 넣은 Meshy 애니 클립 — `EnemyTemplate.anims`에서 정규식 선택: spirit=Skill_02, cleopatra=Weapon_Combo, mummy=Thrust_Slash, yeti=_360_Power_Spin)을 `model.skill`로 1회 재생 + hit 타이밍에 `spawnShock`(점프로 회피) 효과. pattern=nova/radial/line(mummy는 플레이어 방향 3연), joker=Weapon_Combo(nova). 각성(phase2) 시 쿨 7초.
 
-## 인증 / 관리자 (`auth3d.ts` + `save3d.ts` + `page.tsx`)
-- **클라 인증**(localStorage): 회원가입/로그인/세션. `currentUser/login/register/logout`.
-- **관리자 `1234/1234`**: `isAdminCreds`. 로그인 시 `setActiveUser(username, isAdmin)`.
-- `save3d.ts`: 사용자별 저장키. 관리자면 `applyAdmin`(전 캐릭터 해금+레벨MAX+골드999M+전스테이지+뽑기권). page.tsx가 인증 게이트.
-- (서버 DB 인증 `lib/auth.ts`는 UI 미연결 레거시.)
+## 인증 / 관리자 / 서버 권한 (`lib/server/*` + `auth3d.ts` + `actions.ts` + `page.tsx`)
+- **서버 인증**: 세션 쿠키(`pd_session`, 30일) + DB 계정. 복구 코드로 아이디 찾기·비밀번호 재설정. 요청 횟수 제한은 [[overview.md]] "서버 권한 구조".
+- **관리자**: 환경변수 `ADMIN_USERNAME`/`ADMIN_PASSWORD_HASH`로 서버가 계정 보장(`is_admin=1`은 이 계정만). 관리자면 서버·클라 모두 `prepareSave`가 `applyAdmin`(전 캐릭터 해금+레벨MAX+골드999M+전스테이지+뽑기권), 판 결과 상한은 시간만 검사(보스 즉시 소환 테스트 때문).
+- **재화 변경 경로는 서버뿐**: 뽑기·강화·룬·출석·임무·티어 = `/api/action`, 판 보상·랭킹 = `/api/run`(start 시 보유 영웅·스테이지 해금 확인, 새 판 시작 시 이전 판은 `superseded`로 닫혀 그 시각까지만 인정 → 동시 진행으로 보상 불리기 불가). 판 결과 상한 `runs.ts`: 시간 ≤ 경과+5초, 처치 ≤ 25/초+30, 챕터 ≤ 보스 주기, 골드 ≤ 처치×15+챕터 상승×800+200, 레벨 ≤ 가능 경험치. 보정되면 서버 로그 `[run] 결과 보정`.
+- ⚠ 엔진이 브라우저에서 돌기 때문에 **상한 안에서의 조작**(예: 실제로 기다리며 처치 수 부풀리기)은 막을 수 없음 — 랭킹 이상치는 서버 로그로 확인.
 
 ## 진행 로그
 - rift 신규, duality 삭제. 원펀맨 진화/궁극/전설특성(6/10랩). 클라 인증+관리자. 군인 능력 수류탄.

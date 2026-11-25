@@ -2,6 +2,7 @@ import { q, num, dbErrorReason } from "@/lib/server/db";
 import { body, endAllSessions, fail, hashPassword, publicUser, startSession, validatePassword } from "@/lib/server/auth";
 import { findByRecoveryCode, issueRecoveryCode } from "@/lib/server/recovery";
 import { loadUserData } from "@/lib/server/userdata";
+import { clientIp, MIN, overLimit, tooMany } from "@/lib/server/ratelimit";
 
 // 비밀번호 재설정: 복구 코드 + 새 비밀번호 → 비밀번호 변경, 모든 기기 로그아웃, 새 복구 코드 발급 후 바로 로그인
 export async function POST(req: Request) {
@@ -9,6 +10,7 @@ export async function POST(req: Request) {
   if (!b?.code) return fail("복구 코드를 입력해 주세요.");
   const pe = validatePassword(b.password ?? ""); if (pe) return fail(pe);
   try {
+    if (await overLimit(`recovery:ip:${clientIp(req)}`, 10, 15 * MIN)) return tooMany(15); // 코드 대입 방지(아이디 찾기와 같은 카운터)
     const acc = await findByRecoveryCode(b.code);
     if (!acc) return fail("복구 코드가 올바르지 않습니다.", 404);
     await q(`UPDATE accounts SET pw_hash = $1 WHERE id = $2`, [await hashPassword(b.password!), acc.id]);

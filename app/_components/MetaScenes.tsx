@@ -6,10 +6,11 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { menuAudio } from "@/lib/game/menuAudio";
 import {
   RUNES, RUNE_MAX, RUNE_BY_ID, BOARDS, HERO_RUNES, HERO_RUNE_MAX, HERO_RUNE_BY_CHAR, HERO_STAT, SURV_TIERS,
-  runeCost, heroRuneCost, runeTotal, runeChance, upgradeRune, upgradeHeroRune, leaderboard, boardValue, loadRanking, fetchRanking, runePower, tierOf, claimTier,
+  runeCost, heroRuneCost, runeTotal, runeChance, leaderboard, boardValue, loadRanking, fetchRanking, runePower, tierOf,
   type Progress, type RuneId, type Board, type RankRecord,
 } from "@/lib/game/progress3d";
 import type { SaveData } from "@/lib/game/save3d";
+import { upgradeRune, claimTier } from "@/lib/game/actions";
 import { CHARACTERS, charEmblem, type Grade } from "@/lib/game/content3d";
 import {
   UI, TITLE_FONT, SceneBackdrop, SceneTitle, Panel, SubHead, Btn, BackBtn, Tabs, ResChip, Slot, UiStyles, EmblemArt,
@@ -52,9 +53,11 @@ export function RuneScene({ progress, save, onChange, onBack }: { progress: Prog
   const pick: Pick = tab === "common" ? { kind: "common", id: common } : { kind: "hero", id: hero };
   const pickColor = pick.kind === "common" ? RUNE_BY_ID[pick.id].color : HERO_RUNE_BY_CHAR[pick.id]?.color ?? UI.gold;
 
-  const doUpgrade = () => {
-    if (forge) return; // 연출 중 연타 방지
-    const out = pick.kind === "common" ? upgradeRune(pick.id) : upgradeHeroRune(pick.id);
+  const busy = useRef(false); // 서버 응답 대기 중 연타 방지
+  const doUpgrade = async () => {
+    if (forge || busy.current) return; // 연출 중 연타 방지
+    busy.current = true;
+    const out = await upgradeRune(pick.kind, pick.id).finally(() => { busy.current = false; });
     if (!out.ok) { setFx((f) => ({ ...f, err: out.reason, ek: f.ek + 1 })); return; }
     // 결과는 이미 정해졌지만(저장 완료), 화면 반영은 기운 모으기 연출 뒤에 — 결과를 미리 보여주지 않기 위해
     const n = fx.n + 1, color = pickColor;
@@ -664,7 +667,7 @@ export function SurvivalScene({ me, progress, heroId, heroName, onStart, onBack,
             {SURV_TIERS.map((t, i) => {
               const reached = progress.bestSurvival >= t.min, claimed = progress.tierClaimed.includes(t.id) || t.reward === 0, can = reached && !claimed;
               return (
-                <button key={t.id} disabled={!can} onClick={() => { const p = claimTier(t.id); if (p) onProgress(p); }}
+                <button key={t.id} disabled={!can} onClick={() => { void claimTier(t.id).then((p) => { if (p) onProgress(p); }); }}
                   className={`relative flex flex-col items-center rounded-[3px] border px-1 pb-1.5 pt-1.5 transition ${can ? "cursor-pointer hover:brightness-125" : "cursor-default"}`}
                   style={{ borderColor: can ? UI.gold : "#3a3022", background: can ? "linear-gradient(180deg,rgba(90,70,36,0.55),rgba(20,16,10,0.85))" : "rgba(10,9,8,0.7)" }}>
                   <TierCrest tier={i} className={`h-10 w-9 ${reached ? "" : "opacity-35 grayscale"}`} />

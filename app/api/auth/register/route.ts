@@ -1,6 +1,7 @@
 import { q, num, dbErrorReason } from "@/lib/server/db";
 import { issueRecoveryCode } from "@/lib/server/recovery";
 import { body, fail, hashPassword, isReserved, publicUser, startSession, validateNickname, validatePassword, validateUsername } from "@/lib/server/auth";
+import { clientIp, MIN, overLimit, tooMany } from "@/lib/server/ratelimit";
 
 // 회원가입 → 계정 생성 + 빈 세이브 + 로그인 세션
 export async function POST(req: Request) {
@@ -11,6 +12,7 @@ export async function POST(req: Request) {
   if (err) return fail(err);
   if (isReserved(username, nick)) return fail("사용할 수 없는 아이디 또는 유저이름입니다.");
   try {
+    if (await overLimit(`register:ip:${clientIp(req)}`, 5, 60 * MIN)) return tooMany(60); // 계정 대량 생성 방지
     const dup = await q<{ username_ci: string; display_ci: string }>(`SELECT username_ci, display_ci FROM accounts WHERE username_ci = $1 OR display_ci = $2`, [username.toLowerCase(), nick.toLowerCase()]);
     if (dup.some((d) => d.username_ci === username.toLowerCase())) return fail("이미 사용 중인 아이디입니다.", 409);
     if (dup.length) return fail("이미 사용 중인 유저이름입니다.", 409);

@@ -5,16 +5,21 @@
 - **프레임워크**: Next.js 16.3.5 (Turbopack, App Router)
 - **UI**: React 19.2 + Tailwind CSS 4
 - **3D**: Three.js ^0.186 (`three/examples/jsm`에서 Loader·PostProcessing 사용)
-- **DB(서버, 일부 미사용)**: node:sqlite (`lib/db.ts`), scrypt 인증(`lib/auth.ts`)
+- **DB(서버)**: Neon Postgres(배포, `DATABASE_URL`) / 로컬은 node:sqlite `data/game.db` (`lib/server/db.ts`), scrypt 인증(`lib/server/auth.ts`)
 
 ## 실행
 - `npm run dev` (dev 서버, 기본 포트 3000)
 - `npm run build` (프로덕션 빌드 검증용)
 - `npx tsc --noEmit` (타입 체크)
 
-## 두 개의 병렬 시스템 (중요)
-1. **실제 게임** = `content3d.ts`(캐릭터) + `save3d.ts`(localStorage) + `engine3d.ts`(엔진). **UI(page.tsx)가 이걸 씀.**
-2. **서버 DB 시스템** = `meta.ts`/`profile.ts`/`db.ts`/`api/*` + `auth.ts`. **UI에 거의 연결 안 됨**(레거시). 캐릭터 세트도 다름(rookie/gunner...). 건드릴 필요 거의 없음.
+## 서버 권한 구조 (중요 — 2026-11-25)
+게임 플레이(엔진)는 브라우저, **재화·캐릭터·룬·보상·랭킹은 전부 서버가 계산·저장**. 클라이언트는 세이브를 직접 쓰지 않는다.
+- **규칙(순수 함수, 서버·클라 공용)**: `save3d.ts`(op*: 뽑기·강화·선택…), `progress3d.ts`(op*: 룬 각인·티어·판 보상), `questActions.ts`(op*: 출석·임무), 진입점 `rules.ts`(`applyAction` — 신뢰할 수 없는 입력 검증 포함, `applyRunEvent`/`applyRunEnd`).
+- **서버**: `/api/action`(행동 1건 → `lib/server/game.ts mutate`: 읽기→규칙 실행→`saves.rev` 조건부 저장, 충돌 시 재시도) / `/api/run`(판 start·event·end — `lib/server/runs.ts clampRun`이 서버가 잰 경과 시간 기준으로 결과 상한 적용 후 점수·골드 계산, 랭킹 등록) / `/api/save`는 GET 전용(PUT 없음) / `/api/ranking`은 GET 전용.
+- **클라이언트**: `lib/game/actions.ts` — 요청 직렬화, 응답으로 캐시 갱신(`setSaveCache`/`setProgressCache`), 401→`onSessionExpired`, 연결 실패→`onActionError`(page.tsx 토스트/재로그인 모달), 판 결과 전송 실패 시 localStorage(`pd_pending_runs:<id>`) 보관 후 다음 로그인 때 `flushPendingRuns`. `setLocalMode(true)`(=/uidev)는 서버 없이 같은 규칙을 브라우저에서 실행.
+- **날짜**: 출석·임무 초기화는 **한국 시각(KST) 자정 고정**(`quest.ts`) — 서버(UTC)·브라우저 시간대와 무관.
+- **요청 제한**(`lib/server/ratelimit.ts`, DB 카운터): 로그인 IP당 30/10분 · (계정+IP) 실패 8/15분 · 계정 실패 50/15분, 가입 IP당 5/시간, 복구 코드 IP당 10/15분, 중복확인 120/10분.
+- **관리자 계정**: 환경변수 `ADMIN_USERNAME` + `ADMIN_PASSWORD_HASH`(`node tools/hash-password.mjs "<비밀번호>"`). 소스에 해시 없음. 없으면 DB의 기존 관리자 계정을 건드리지 않음.
 
 ## 주요 파일
 | 파일 | 역할 |
@@ -23,8 +28,9 @@
 | `lib/game/modelLoader.ts` | 캐릭터 GLB/FBX 로더 + 애니메이션 상태머신 + 루트모션 제거 + 적 템플릿 + 환경 모델 로더 + 소총 부착. |
 | `lib/game/content3d.ts` | 캐릭터 데이터(스탯/무기/능력/등급), 스테이지, 가챠, 강화. `buildEngineOptions`가 엔진 옵션 생성. |
 | `lib/game/charModel.ts` | 도형(primitive) 캐릭터 빌더 — 실제 GLB 없을 때 폴백. |
-| `lib/game/save3d.ts` | localStorage 저장. 사용자별 키(`setActiveUser`) + 관리자 풀해금(`applyAdmin`). |
-| `lib/game/auth3d.ts` | 클라이언트 인증(회원가입/로그인/세션). 관리자 `1234/1234`. |
+| `lib/game/save3d.ts` | 세이브 규칙(op* 순수 함수, 서버가 실행) + 클라 표시용 캐시(`setActiveUser`/`setSaveCache`/`loadSave`) + 관리자 풀해금(`prepareSave`). |
+| `lib/game/actions.ts` | 클라이언트 → 서버 게임 행동/판 기록(위 "서버 권한 구조"). |
+| `lib/game/auth3d.ts` | 클라이언트 인증 API 호출(회원가입/로그인/세션 복원/복구 코드). |
 | `lib/game/content.ts` | 적 정의(ENEMY_DEFS), 무기 스탯(서버계), 스테이지(서버계). |
 | `app/page.tsx` | 메인 UI: 인증게이트→메뉴→선택/스테이지/가챠→게임. 상단바는 `hudFrames` 프레임 이미지. 가챠=`<GachaScene>`(z-40)+`<SummonCinematic>`(z-70, 실시간 3D 소환 시네마틱 — `lib/game/summon/`: `engine.ts` 결정론적 타임라인 장면·카메라·후처리 / `textures.ts` 절차 텍스처(제단 소환진·석재·카드 앞뒷면) / `audio.ts` WebAudio 합성 사운드. 미리보기 `/uidev?s=summon1|summon1e|summon1c|summon10`, dev에선 `window.__summon.seek(t)`). 캐릭터 선택=`<CharacterSelectScene>`(z-40). |
 | `app/_components/CharacterSelectScene.tsx` | 캐릭터 선택 풀스크린 씬(70/71.png) — 던전 배경(gacha-bg) + 로고/상단바(hudFrames) + **타이틀 이미지**(`title-charselect.webp`, 75.png) + **엠블럼 그리드**(제공 PNG 에셋 `cemb-0~9.webp`=72.png 슬라이스, 미보유=그레이스케일+🔒). **선택 시** 해당 엠블럼 **뒤로** 불 프레임 이펙트(`emblem-fx.webp`, 74.png)를 엠블럼 위에 겹쳐(엠블럼 z-[1], 불 z-0 width≈166%로 불 프레임 구멍이 엠블럼을 감싸게) + `.emblemFx` 맥동 애니메이션. 엠블럼은 항상 위에 떠서 아이콘이 가려지지 않음 + **우측 상세 패널**(등급/Lv, `<CharacterPreview key={preview}>` 실시간 3D 프리뷰, 스탯바, 고유능력, **자본=gold 바**, 선택/강화 or 해금 버튼=`btn-select`/`btn-upgrade.webp`(73.png) 프레임 이미지 위 라벨 오버레이). props: save/user/preview/grade/onPreview/onSelect/onUpgrade/onClaim/onBack/onLogout. 프리뷰는 preview 변경 시 `key`로 리마운트돼 즉시 교체. |
