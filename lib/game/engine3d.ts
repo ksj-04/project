@@ -37,7 +37,7 @@ const REAPER_SKILLS = [
 import { SkillRuntime, type SkillHost } from "./skills";
 import { TRAIT_BY_ID, TRAIT_EVO, EVO_LV, TRAIT_TRANS, TRANS_LV, TRANS_COLOR, transEffectText, ACTIVE_TRAITS, traitsFor, skillTraitsFor, legendTraitsFor, palOf, evoEffectText, masteryText, type FxPalette, type TraitDef } from "./traits";
 import { loadCharacterModel, loadEnemyTemplate, loadEnvModel, loadTerrainModel, loadInstanceTemplate, loadMergedTemplate, type LoadedCharModel, type EnemyTemplate } from "./modelLoader";
-import { StageField, stageRawHeight, makeDetailNormal, applyGroundGlow, type StageCollider } from "./stageWorld";
+import { StageField, stageRawHeight, makeDetailNormal, applyGroundGlow, meadowPathD, type StageCollider } from "./stageWorld";
 import { buildStageWorld } from "./stageLandmarks";
 
 // 툰 외곽선(OutlineEffect)으로 씬을 렌더해 컴포저 버퍼에 쓰는 커스텀 패스.
@@ -176,6 +176,9 @@ interface Water { x: number; z: number; r: number; y: number; color: number; } /
 interface MapTheme { name: string; sky: number; fog: number; ground: number; accent: number; prop: "tree" | "cactus" | "ice" | "lavarock" | "mushroom" | "crystal" | "deadtree" | "rock"; propColor: number; tAmp: number; tFreq: number; feats: Feat[]; water: Water[]; }
 
 const UP = new THREE.Vector3(0, 1, 0);
+// 자동 충돌체 스캔용 임시 벡터/행렬(재사용 — 프레임 분할 스캔에서도 할당 없음)
+const _acA = new THREE.Vector3(), _acB = new THREE.Vector3(), _acC = new THREE.Vector3(), _acP = new THREE.Vector3(), _acAB = new THREE.Vector3(), _acAC = new THREE.Vector3();
+const _acMW = new THREE.Matrix4(), _acIM = new THREE.Matrix4();
 const ARENA_BASE = 145; // 기본 맵 반경(gen_maps.py ARENA와 동일) — 오래 생존하기는 this.arena 로 확장
 const REALM_ARENA = 220; // 오래 생존하기 전용 맵 반경(면적 ≈2.3배)
 // 「태초의 왕국」 랜드마크 배치(개울·흙길·초원 유적/제단과 겹치지 않는 좌표)
@@ -311,7 +314,8 @@ const LEVELABLE_TRAITS = new Set(["damage", "attack_speed", "jump"]);
 const REROLLS_PER_GAME = 3;         // 강화 선택 새로고침: 한 게임당 총 횟수(레벨업마다 충전되지 않음)
 
 const THEMES: MapTheme[] = [
-  { name: "초원", sky: 0x8fd0ff, fog: 0xcfe9f2, ground: 0xbcd9a0, accent: 0x7cf3a0, prop: "tree", propColor: 0x2f6b36, tAmp: 1.0, tFreq: 1.0,
+  // 초원 — 스테이지 1은 안개 낀 고대 숲 색(대형 맵은 REALM 색을 따로 씀)
+  { name: "초원", sky: 0x8fb4c6, fog: 0xb2c3b9, ground: 0xbcd9a0, accent: 0x7cf3a0, prop: "tree", propColor: 0x2f6b36, tAmp: 1.0, tFreq: 1.0,
     feats: [{ x: -30, z: 24, r: 16, h: 12 }, { x: 32, z: -16, r: 14, h: 13 }, { x: 20, z: 42, r: 16, h: 11 }, { x: -52, z: -44, r: 20, h: 14 }],
     water: [] },
   { name: "사막", sky: 0xdcc184, fog: 0xd0b478, ground: 0xa88f4e, accent: 0xffd36b, prop: "cactus", propColor: 0x4e7d3a, tAmp: 0.8, tFreq: 0.7,
@@ -573,9 +577,9 @@ export class Engine3D {
     this.scene.add(sun); this.scene.add(sun.target); this.sun = sun;
 
     this.envGroup = new THREE.Group(); this.scene.add(this.envGroup);
+    this.player = new THREE.Group(); // 환경 빌드 전에 생성 — 숲 수관 시선 뚫기가 플레이어 위치를 라이브 참조
     this.buildEnvironment();
 
-    this.player = new THREE.Group();
     this.charRoot = new THREE.Group();
     this.buildCharacter(this.charRoot);
     this.player.add(this.charRoot);
@@ -705,8 +709,9 @@ export class Engine3D {
   private terrainHeight(x: number, z: number): number {
     // 초원(테마0): Height Map 기반 — 시각 메시와 물리(이동/충돌/몬스터)가 동일 소스를 공유
     if (this.themeIndex === 0 && this.heightmap) return this.sampleHeightmap(x, z);
-    // 스테이지 2~8: 테마별 고유 거시 지형(사구/빙하/용암 강·화산/늪/동굴 벽/뿌리 능선/메사) — 맵 끝은 자연 경계로 솟음
-    if (this.themeIndex !== 0) {
+    // 스테이지 1~8: 테마별 고유 거시 지형(숲 초지/사구/빙하/용암 강·화산/늪/동굴 벽/뿌리 능선/메사) — 맵 끝은 자연 경계로 솟음
+    // (테마0 + 대형 맵(오래 생존하기)만 기존 Height Map 초원을 사용)
+    if (this.themeIndex !== 0 || !this.realm) {
       const f = this.stageField;
       return f && f.theme === this.themeIndex ? f.height(x, z) : stageRawHeight(this.themeIndex, this.arena, x, z);
     }
@@ -1113,19 +1118,23 @@ export class Engine3D {
     // 기존 환경 정리
     this.envGroup.traverse((o) => {
       const m = o as THREE.Mesh; if (!m.isMesh) return;
-      if (m.userData.sharedRes) { (m as THREE.InstancedMesh).dispose(); return; } // 인스턴스 프롭: 공유 템플릿 리소스는 유지(다음 방문 시 재업로드 방지)
+      if (m.userData.sharedRes) { if ((m as THREE.InstancedMesh).isInstancedMesh) (m as THREE.InstancedMesh).dispose(); return; } // 공유 리소스(인스턴스 프롭·그림자 대역)는 유지(다음 방문 시 재업로드 방지)
       m.geometry?.dispose(); const mm = m.material; if (Array.isArray(mm)) mm.forEach((x) => x.dispose()); else mm?.dispose();
     });
+    for (const im of this.tileKeep) { im.geometry.dispose(); const mm = im.material; if (Array.isArray(mm)) mm.forEach((x) => x.dispose()); else mm.dispose(); im.dispose(); } // 타일로 나눈 원본 인스턴스(지오메트리 소유자)
+    this.tileKeep = []; this.terrainTiles = [];
     this.envGroup.clear(); this.coverChunks = []; this.realmAnim = [];
     this.grWater = undefined; this.grWaterBase = undefined; this.grWaterUniforms = undefined; this.grWindUniforms = undefined; this.grSparkle = undefined; this.grMist = undefined; this.grMistSpeed = undefined; this.ambPts = undefined; this.ambVel = undefined; this.lavaUniforms = undefined; // 이전 개울/폭포/파티클/용암 참조 해제
-    // 초원(테마0): Height Map 선생성(지형 메시 버텍스가 이 높이를 사용) / 그 외 테마는 절차적 공식 유지
-    if (this.themeIndex === 0) { this.buildHeightmap(); this.stageField = null; }
+    // 대형 맵(오래 생존하기 · 테마0): Height Map 초원 / 스테이지 1~8: 테마별 StageField(1m 격자로 구운 고유 지형)
+    const legacyGrass = this.themeIndex === 0 && this.realm;
+    if (legacyGrass) { this.buildHeightmap(); this.stageField = null; }
     else { this.heightmap = null; this.stageField = new StageField(this.themeIndex, this.arena, this.arena * 2 + this.terrainMargin); }
     this.stageColliders = [];
+    this.resetAutoColliders(); // 새 지형 → 자동 충돌체 처음부터
     this.prevGroundH = NaN; // 챕터 이동(새 지형) 직후엔 높이 연속성 기준 초기화 → 순간 낙하/착지 오판 방지
     this.scene.background = new THREE.Color(this.theme.fog);
     // 테마별 안개(near/far) — 늪·용암은 짙게, 사막·초원은 멀리까지
-    const fogND: [number, number][] = [[112, 325], [155, 400], [95, 280], [60, 210], [50, 185], [75, 235], [85, 255], [120, 340]];
+    const fogND: [number, number][] = [[66, 262], [155, 400], [95, 280], [60, 210], [50, 185], [75, 235], [85, 255], [120, 340]];
     const [fn, ff] = this.realm ? [150, 640] : (fogND[this.themeIndex] ?? [110, 300]);
     this.scene.fog = new THREE.Fog(this.realm ? REALM_FOG : this.theme.fog, fn, ff); // 대형 맵: 옅은 대기 원근(먼 산맥이 푸르게 바래 보이게)
     if (this.realm) this.scene.background = new THREE.Color(REALM_FOG);
@@ -1134,7 +1143,7 @@ export class Engine3D {
     // 전역 조명이지만 매 빌드에서 현재 테마값으로 완전히 덮어써 교차 영향 없음.
     type LP = { sun: number; si: number; pos: [number, number, number]; hs: number; hg: number; hi: number; am: number; ai: number; sr: number };
     const LPS: LP[] = [
-      { sun: 0xffeccb, si: 2.2, pos: [72, 96, 52], hs: 0xbfe0ff, hg: 0x8f8a5f, hi: 1.10, am: 0xbccadf, ai: 0.42, sr: 3.5 }, // 초원: 따뜻한 한낮
+      { sun: 0xfff0d4, si: 2.05, pos: [62, 92, 38], hs: 0xd2e4e6, hg: 0x5a6a3e, hi: 1.02, am: 0xb6c6c0, ai: 0.36, sr: 3.6 }, // 초원(고대 숲): 안개 사이로 드는 부드러운 햇살
       { sun: 0xfff0d0, si: 2.3, pos: [84, 86, 36], hs: 0xe8d8a4, hg: 0xb49660, hi: 1.00, am: 0xd8c8a0, ai: 0.40, sr: 2.4 }, // 사막: 강한 햇빛·마른 그림자
       { sun: 0xf2f7ff, si: 2.1, pos: [58, 96, 56], hs: 0xdaeeff, hg: 0xbcc8d2, hi: 1.25, am: 0xcfe0ee, ai: 0.62, sr: 3.6 }, // 설원: 차갑고 밝은 눈 반사
       { sun: 0xff8a4a, si: 1.5, pos: [46, 78, 62], hs: 0x3a1e16, hg: 0x180c08, hi: 0.70, am: 0x5a1e0c, ai: 0.55, sr: 3.0 }, // 용암: 어둡고 붉은 키라이트
@@ -1168,7 +1177,7 @@ export class Engine3D {
       return (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz;
     };
     const colors = new Float32Array(pos.count * 3);
-    if (this.themeIndex === 0) {
+    if (legacyGrass) {
       // 초원: 밝고 화려한 높이대별 풀색 + 경사 노출암 + 흙길/개울 둑 (Low Poly, 경사는 노멀로 판정)
       const nrm = geo.attributes.normal;
       const deepGrass = new THREE.Color(0x4c8a55); // 계곡 깊은 초록(차분·서늘한 톤)
@@ -1243,7 +1252,7 @@ export class Engine3D {
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     let terrainMat: THREE.MeshStandardMaterial;
     if (this.themeIndex === 0) {
-      // 초원: 스무스 셰이딩(블록감 해소) + 알베도/노멀/러프니스 PBR 세트. Vertex Color=매크로 색, 텍스처=마이크로 디테일·미세 입체
+      // 초원(스테이지 1·대형 맵 공통): 스무스 셰이딩 + 알베도/노멀/러프니스 PBR 세트. Vertex Color=매크로 색, 텍스처=마이크로 디테일·미세 입체
       const set = this.makeGrasslandTextureSet();
       terrainMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, flatShading: false, metalness: 0, roughness: 1, map: set.map, normalMap: set.normal, roughnessMap: set.rough });
       terrainMat.normalScale.set(0.7, 0.7);
@@ -1266,27 +1275,11 @@ export class Engine3D {
       const disc = new THREE.Mesh(new THREE.CircleGeometry(w.r, 40), wmat);
       disc.rotation.x = -Math.PI / 2; disc.position.set(w.x, w.y, w.z); this.envGroup.add(disc);
     }
-    // 맵 끝 고정 벽 (아주 높은 돌벽) — 바닥 깊이 아래(-18)까지 내려 파인 곳도 모두 막음
-    // 대형 맵은 벽 없이 산자락이 경계(이동 제한은 코드로 처리) → 지평선 원경이 끊기지 않음
-    // 스테이지 2~8도 벽 없음 — 지형이 맵 끝에서 설산·절벽·동굴 벽 등 자연 경계로 솟아오름
-    if (!this.realm && this.themeIndex === 0) {
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x6b6256, roughness: 1, flatShading: true, side: THREE.DoubleSide });
-    const WALL_H = 56, WALL_Y = 10; // 상단 +38, 하단 -18
-    const wall = new THREE.Mesh(new THREE.CylinderGeometry(this.arena + 2, this.arena + 2, WALL_H, 128, 1, true), wallMat);
-    wall.position.y = WALL_Y; wall.receiveShadow = true; this.envGroup.add(wall);
-    // 안쪽 보조 벽(이중) — 틈/파인 지면 완전 차단
-    const wall2 = new THREE.Mesh(new THREE.CylinderGeometry(this.arena - 1, this.arena - 1, WALL_H, 128, 1, true), wallMat);
-    wall2.position.y = WALL_Y; this.envGroup.add(wall2);
-    // 벽 위 성가퀴(merlon)
-    const merlonMat = new THREE.MeshStandardMaterial({ color: this.theme.accent, emissive: this.theme.accent, emissiveIntensity: 0.35, flatShading: true });
-    const merlonGeo = new THREE.BoxGeometry(3.2, 3.4, 1.8);
-    const topY = WALL_Y + WALL_H / 2 - 1;
-    // 성가퀴는 섀도우 카메라 범위(±70) 밖(반경 this.arena+2)이라 그림자가 생기지 않음 → castShadow 생략(섀도우 draw 80회/프레임 절감, 시각 변화 없음)
-    for (let i = 0; i < 80; i++) { const a = (i / 80) * Math.PI * 2, x = Math.cos(a) * (this.arena + 2), z = Math.sin(a) * (this.arena + 2); const m = new THREE.Mesh(merlonGeo, merlonMat); m.position.set(x, topY, z); m.rotation.y = -a; this.envGroup.add(m); }
-    }
+    // 맵 끝 벽 없음 — 스테이지 1~8은 지형이 맵 끝에서 숲 언덕·설산·절벽·동굴 벽 등 자연 경계로 솟고,
+    // 대형 맵은 산자락이 경계(이동 제한은 코드로 처리) → 지평선 원경이 끊기지 않음
     // 프롭/장식 — 별도 그룹(propGroup)에 담아 CC0 3D 에셋 로드 시 교체
     this.propGroup = new THREE.Group(); this.envGroup.add(this.propGroup);
-    if (this.themeIndex === 0) {
+    if (legacyGrass) {
       // 초원: Height Map 지형(= 폴백 GLB 미사용) + 개울 메시 + InstancedMesh 프롭
       this.colliders = [];
       this.envStandardize(this.envGroup); // 지형/벽 리얼 PBR(먼저) — 물/다리/랜드마크는 이후에 만들어 광택·발광 유지
@@ -1306,6 +1299,7 @@ export class Engine3D {
         theme: this.themeIndex, arena: this.arena, size: this.arena * 2 + this.terrainMargin,
         group: this.envGroup, colliders: this.stageColliders, anim: this.realmAnim, field: this.stageField!,
         aniso: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+        focus: { player: this.player.position, camera: this.camera.position }, // 라이브 참조(수관 시선 뚫기)
       });
       this.colliders.push(...this.stageColliders);
       // GLB 프롭 로드(→ spawnProps(true)가 colliders 재구성) 완료 후 히어로 배치 → 충돌체 리셋 경쟁 방지
@@ -1315,6 +1309,9 @@ export class Engine3D {
       this.ensureGroundCover(); // 테마별 초밀도 지면 커버(InstancedMesh)
     }
     this.buildThemeParticles(); // 테마별 환경 파티클(초원 포함 전 테마)
+    this.tileEnvironment(this.envGroup); // 맵 전체 병합 메시·대량 인스턴스 → 칸별 컬링
+    this.autoCollidePass(8);    // 랜드마크 자동 충돌체 — 프레임당 8ms씩 이어서(포털 이동 순간 멈춤 최소화, 시작 지점은 항상 비어 있음). 늦게 붙는 GLB 프롭은 1초마다 추가 스캔
+    this.warmEnvironment();     // 환경 셰이더 예열(첫 등장 멈춤 방지)
   }
   // 초원 개울 — 중심선을 따라 리본 메시(수면은 지형 등고선을 따름). 물결 애니메이션 + 반짝임(물방울 빛) + 나무다리.
   private buildGrasslandStream() {
@@ -2060,19 +2057,38 @@ export class Engine3D {
     return merged;
   }
 
+  // 히어로 GLB 마무리 — 외곽선 제거 + 그림자. 고폴리(≈4만 삼각형) 바위는 그림자 패스에서 다시 그리면 비용이 두 배라
+  // 같은 크기의 저폴리 대역(화면엔 안 그림, colorWrite off)이 그림자를 대신 드리우고, 납작한 이끼는 그림자를 생략.
+  // (나무·건물처럼 모양이 복잡한 것은 대역 그림자가 어색하므로 원래대로)
+  private shadowProxyMat: THREE.MeshBasicMaterial | null = null; private shadowProxyGeo: THREE.BufferGeometry | null = null;
+  private finishHeroProp(g: THREE.Object3D, name: string) {
+    const heavy: THREE.Mesh[] = [], blob = /바위|rock|이끼|moss/i.test(name);
+    g.traverse((o) => {
+      const m = o as THREE.Mesh; if (!m.isMesh) return; m.castShadow = true; m.receiveShadow = true;
+      const mm = Array.isArray(m.material) ? m.material : [m.material]; for (const x of mm) if (x) x.userData.outlineParameters = { visible: false };
+      if (blob && (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3 > 8000) heavy.push(m);
+    });
+    for (const m of heavy) {
+      m.castShadow = false;
+      if (/이끼|moss/i.test(name)) continue;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      const bb = m.geometry.boundingBox!, c = bb.getCenter(new THREE.Vector3()), s = bb.getSize(new THREE.Vector3());
+      const mat = this.shadowProxyMat ??= new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+      mat.userData.outlineParameters = { visible: false };
+      const proxy = new THREE.Mesh(this.shadowProxyGeo ??= new THREE.IcosahedronGeometry(0.5, 2), mat);
+      proxy.position.copy(c); proxy.scale.set(s.x * 0.92, s.y * 0.96, s.z * 0.92); proxy.castShadow = true; proxy.receiveShadow = false; proxy.name = "shadowProxy";
+      proxy.userData.sharedRes = true; // 공유 지오메트리·재질 — 맵 교체 때 개별 dispose 금지
+      m.add(proxy);
+    }
+  }
   // 업로드한 고디테일 GLB로 1스테이지 구성 — 저폴리/절차 나무·유적은 제거하고 GLB 위주로 배치.
   // 텍스처 보존(loadEnvModel) + noOutline(검은 툰 아웃라인 제거 → 부드럽게) + 지면에 살짝 묻어 접지 + 결정론적 자연 배치.
   private async buildGrasslandHeroProps() {
     const rng = this.makeRng(0x4b1dc0de);
     const loaded = new Map<string, THREE.Group | null>();
     const get = async (name: string) => { if (!loaded.has(name)) loaded.set(name, await loadEnvModel(name)); return loaded.get(name) ?? null; };
-    // 클론에 toon 아웃라인 제거 + 그림자 설정(디테일 GLB가 거칠어 보이는 주원인 = 검은 아웃라인)
-    const finish = (g: THREE.Object3D) => g.traverse((o) => {
-      const m = o as THREE.Mesh; if (!m.isMesh) return;
-      m.castShadow = true; m.receiveShadow = true;
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
-      for (const mm of mats) if (mm) mm.userData.outlineParameters = { visible: false };
-    });
+    // 클론에 toon 아웃라인 제거 + 그림자 설정(디테일 GLB가 거칠어 보이는 주원인 = 검은 아웃라인) — 고폴리 바위·이끼는 그림자 대역
+    const finish = (g: THREE.Object3D, name: string) => this.finishHeroProp(g, name);
     // GLB 1개 배치 — 유닛 높이 → h, 지형에 살짝 묻어(sink) 자연 접지, 선택적 충돌체
     const place = async (name: string, x: number, z: number, h: number, o?: { r?: number; climb?: boolean; sink?: number }) => {
       const tpl = await get(name); if (!tpl || this.destroyed || this.themeIndex !== 0) return;
@@ -2081,7 +2097,7 @@ export class Engine3D {
       const gy = this.terrainHeight(x, z);
       g.position.set(x, gy - (o?.sink ?? 0.2), z); // 살짝 묻어 바닥과 자연스럽게 붙게
       g.rotation.y = rng() * Math.PI * 2;
-      finish(g); this.envGroup.add(g);
+      g.name = name; finish(g, name); this.envGroup.add(g);
       if (o?.r) { // 모델 실제 footprint(바운딩박스)로 충돌 반경 자동화 → 비주얼 안으로 못 들어감
         const box = new THREE.Box3().setFromObject(g);
         const rr = Math.max(o.r, Math.max(box.max.x - x, x - box.min.x, box.max.z - z, z - box.min.z) * 0.86); // 중심 기준 실측 반경
@@ -2130,6 +2146,10 @@ export class Engine3D {
     // 스테이지 2~8은 절차적 랜드마크(stageLandmarks)가 주인공 — 1스테이지용 유적·분수대·마차·캠핑장 GLB를 재사용하지 않고,
     // 각 테마 분위기에 맞는 바위/고사목/이끼만 랜드마크 부지·물을 피해 자연 산포.
     const CFG: Record<number, { landmarks: LM[]; scatter: SC[] }> = {
+      0: { landmarks: [], scatter: [ // 초원 — 이끼 덮인 바위·이끼 카펫
+        { a: "바위", count: 6, h: [2.4, 4.6], inner: 26, r: 2.2, climb: true },
+        { a: "이끼", count: 12, h: [0.4, 0.9], inner: 8, sink: 0.05 },
+      ] },
       1: { landmarks: [], scatter: [ // 사막 — 사암 바위·말라죽은 고목
         { a: "바위", count: 5, h: [2.4, 5.2], inner: 24, r: 2.2, climb: true },
         { a: "죽은 나무", count: 4, h: [5, 8], inner: 26, r: 1.3 },
@@ -2165,13 +2185,13 @@ export class Engine3D {
     const rng = this.makeRng(0x4b1d0000 + theme);
     const loaded = new Map<string, THREE.Group | null>();
     const get = async (n: string) => { if (!loaded.has(n)) loaded.set(n, await loadEnvModel(n)); return loaded.get(n) ?? null; };
-    const finish = (g: THREE.Object3D) => g.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.castShadow = true; m.receiveShadow = true; const mm = Array.isArray(m.material) ? m.material : [m.material]; for (const x of mm) if (x) x.userData.outlineParameters = { visible: false }; });
+    const finish = (g: THREE.Object3D, name: string) => this.finishHeroProp(g, name);
     const place = async (name: string, x: number, z: number, h: number, o?: { r?: number; climb?: boolean; sink?: number }) => {
       const tpl = await get(name); if (!tpl || this.destroyed || this.themeIndex !== theme) return;
-      const g = tpl.clone(true); g.scale.multiplyScalar(h);
+      const g = tpl.clone(true); g.scale.multiplyScalar(h); g.name = name; // "이끼" 등은 자동 충돌체 제외
       const gy = this.terrainHeight(x, z);
       g.position.set(x, gy - (o?.sink ?? 0.2), z); g.rotation.y = rng() * Math.PI * 2;
-      finish(g); this.envGroup.add(g);
+      finish(g, name); this.envGroup.add(g);
       if (o?.r) { // 모델 실제 footprint(바운딩박스)로 충돌 반경 자동화 → 비주얼 안으로 못 들어감
         const box = new THREE.Box3().setFromObject(g);
         const rr = Math.max(o.r, Math.max(box.max.x - x, x - box.min.x, box.max.z - z, z - box.min.z) * 0.86); // 중심 기준 실측 반경
@@ -2197,7 +2217,7 @@ export class Engine3D {
   // 테마별 환경 파티클 — 모래먼지/눈/불티/독포자/빛입자/낙엽. GPU Points, 플레이어 주변으로 wrap.
   private buildThemeParticles() {
     const C: Record<number, { n: number; color: number; size: number; mode: number; op: number }> = {
-      0: { n: 160, color: 0xffef9a, size: 0.5, mode: 2, op: 0.75 }, // 초원: 꽃가루/반딧불
+      0: { n: 180, color: 0xe8f8b8, size: 0.45, mode: 2, op: 0.7 }, // 초원: 숲 빛가루/반딧불
       1: { n: 300, color: 0xe8d6a0, size: 0.6, mode: 0, op: 0.45 }, // 사막: 모래먼지(드리프트)
       2: { n: 440, color: 0xffffff, size: 0.5, mode: 1, op: 0.85 }, // 설원: 눈송이(낙하)
       3: { n: 280, color: 0xff7a2a, size: 0.5, mode: 3, op: 0.9 },  // 용암: 불티(상승)
@@ -2592,7 +2612,7 @@ export class Engine3D {
   // 테마별 지면 커버(잔디/자갈/잉걸/결정). 각 항목 = InstancedMesh 1개(draw call 1). basic=발광(블룸).
   private groundCoverCfg(): { asset: string; count: number; tint: number; scale: [number, number]; basic?: boolean }[] {
     switch (this.themeIndex) {
-      case 0: return [{ asset: "bl_grassblade", count: 135000, tint: 0xffffff, scale: [0.9, 1.8] }];                                   // 초원: 울창한 잔디
+      case 0: return [{ asset: "bl_grassblade", count: 88000, tint: 0xa4b48c, scale: [0.8, 1.5] }];                                   // 초원(스테이지 1): 숲 그늘의 차분한 풀색(형광 녹색 X) · 거리 LOD 타일
       case 1: return [{ asset: "bl_grassblade", count: 13000, tint: 0xc3a85c, scale: [0.55, 1.0] }, { asset: "bl_pebble", count: 9000, tint: 0xd8c48a, scale: [0.7, 1.5] }]; // 사막: 마른풀+모래자갈
       case 2: return [{ asset: "bl_grassblade", count: 6000, tint: 0xb6bcae, scale: [0.5, 0.9] }, { asset: "bl_pebble", count: 5500, tint: 0xe6edf4, scale: [0.6, 1.2] }];    // 설원: 성긴 마른풀+눈알갱이
       case 3: return [{ asset: "bl_ember", count: 3500, tint: 0xffffff, scale: [0.5, 1.1], basic: true }, { asset: "bl_pebble", count: 7000, tint: 0x3a2a22, scale: [0.5, 1.0] }]; // 용암: 빛나는 잉걸+검은돌
@@ -2624,7 +2644,7 @@ export class Engine3D {
         const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * (this.arena - 4);
         const x = Math.cos(a) * r, z = Math.sin(a) * r;
         if (this.inWater(x, z)) continue;
-        if (this.themeIndex === 0 && this.grPathDist(x, z) < 3.0) continue; // 초원: 흙길엔 잔디 X
+        if (this.themeIndex === 0 && (this.realm ? this.grPathDist(x, z) < 3.0 : meadowPathD(x, z) < 3.3)) continue; // 초원: 흙길·참배로엔 잔디 X
         const s = c.scale[0] + Math.random() * (c.scale[1] - c.scale[0]);
         q.setFromAxisAngle(UP, Math.random() * Math.PI * 2);
         pos.set(x, this.terrainHeight(x, z) - 0.04, z);
@@ -2636,7 +2656,7 @@ export class Engine3D {
       inst.count = n;
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      this.addChunked(inst);
+      this.addChunked(inst, 24, true); // 24m 칸(LOD 판정 세밀하게) + 중거리 밀도 줄이기
     }
   }
   // 테마별 Blender 지형 GLB 로드 후 절차적 지형 평면을 교체(없으면 폴백 유지)
@@ -2665,7 +2685,7 @@ export class Engine3D {
   // 테마별 사용할 Blender 생성 프롭 (big=나무/큰것, deco=풀/꽃/돌 등). public/models/env/bl_*.glb
   private themeAssets(): { big: string[]; deco: string[] } {
     switch (this.themeIndex) {
-      case 0: return { big: ["bl_tree1", "bl_tree2", "bl_tree3", "bl_pine1", "bl_bush2", "bl_rockbig1"], deco: ["bl_grass1", "bl_grass2", "bl_grass_big", "bl_flowerpatch", "bl_flowerY", "bl_rock1", "bl_rock2", "bl_mushroom1"] };
+      case 0: return { big: [], deco: ["bl_grass_big", "bl_grass2", "bl_flowerpatch"] }; // 스테이지 1: 나무·바위는 절차적 고퀄 랜드마크가 담당(둥근 장난감 나무·원뿔 침엽수·회색 로우폴리 돌·빨간 버섯 제외)
       case 1: return { big: ["bl_dead1", "bl_rockbig2"], deco: ["bl_rock1", "bl_rock2", "bl_grass_dry"] };
       case 2: return { big: ["bl_dead2", "bl_rockbig1"], deco: ["bl_rock1", "bl_ice1"] };
       case 3: return { big: ["bl_deadbig1", "bl_dead2", "bl_rockbig2"], deco: ["bl_lava1", "bl_lavabig1", "bl_rock2"] };
@@ -2708,9 +2728,8 @@ export class Engine3D {
       arr.push(new THREE.Matrix4().compose(tmpP.set(x, y, z), tmpQ.setFromAxisAngle(UP, rotY), tmpS.setScalar(s)));
     };
     // 큰 프롭 (넓어진 맵에 맞춰 밀도↑)
-    for (let i = 0; i < (this.themeIndex === 0 ? (bigOk ? 230 : 220) : 80); i++) { // 스테이지 2~8은 랜드마크가 주인공 → 잡프롭 밀도↓
-      const a = rng() * Math.PI * 2, r = 8 + rng() * (this.arena - 12); const x = Math.cos(a) * r, z = Math.sin(a) * r; if (this.inWater(x, z) || this.stageField?.reserved(x, z, 2)) continue;
-      if (bigOk) {
+    for (let i = 0; i < (assets.big.length ? 80 : 0); i++) { // 랜드마크가 주인공 → 잡프롭 밀도↓(스테이지 1은 큰 GLB 프롭 없음)
+      const a = rng() * Math.PI * 2, r = 8 + rng() * (this.arena - 12); const x = Math.cos(a) * r, z = Math.sin(a) * r; if (this.inWater(x, z) || this.stageField?.reserved(x, z, 2)) continue;      if (bigOk) {
         const name = assets.big[Math.floor(rng() * assets.big.length)]; if (!this.envCache.has(name)) continue; const s = this.envScale(name); const gy = this.terrainHeight(x, z);
         this.registerCollider(name, x, z, gy, s); place(name, x, gy - 0.15, z, rng() * Math.PI * 2, s); // 살짝 묻어 지면 접지
       } else {
@@ -2719,7 +2738,7 @@ export class Engine3D {
       }
     }
     // 바닥 장식
-    for (let i = 0; i < (this.themeIndex === 0 ? (decoOk ? 380 : 400) : 200); i++) {
+    for (let i = 0; i < (this.themeIndex === 0 ? 240 : 200); i++) {
       const a = rng() * Math.PI * 2, r = 4 + rng() * (this.arena - 8); const x = Math.cos(a) * r, z = Math.sin(a) * r; if (this.inWater(x, z)) continue;
       if (decoOk) {
         const name = assets.deco[Math.floor(rng() * assets.deco.length)]; if (!this.envCache.has(name)) continue; const s = this.envScale(name); const gy = this.terrainHeight(x, z);
@@ -2737,10 +2756,10 @@ export class Engine3D {
       tpl.traverse((o) => {
         const m = o as THREE.Mesh; if (!m.isMesh) return;
         rel.multiplyMatrices(inv, m.matrixWorld);
-        const im = new THREE.InstancedMesh(m.geometry, m.material, mats.length);
+        const im = new THREE.InstancedMesh(m.geometry, m.material, mats.length); im.name = name; // 이름 → 풀/꽃 등은 자동 충돌체에서 제외
         for (let i = 0; i < mats.length; i++) im.setMatrixAt(i, tmpM.multiplyMatrices(mats[i], rel));
         im.instanceMatrix.needsUpdate = true;
-        im.castShadow = m.castShadow; im.receiveShadow = m.receiveShadow;
+        im.castShadow = m.castShadow && !/grass|flower/.test(name); im.receiveShadow = m.receiveShadow; // 풀·꽃 장식의 그림자는 보이지 않을 만큼 작아 생략(그림자 패스 절감)
         im.computeBoundingSphere(); im.userData.sharedRes = true; // 지오메트리/재질은 envCache 템플릿과 공유 — 개별 dispose 금지
         pg.add(im);
       });
@@ -2757,14 +2776,17 @@ export class Engine3D {
   private coverChunks: THREE.InstancedMesh[] = []; private coverT = 0;
   private updateCoverLod(dt: number) {
     if ((this.coverT -= dt) > 0) return; this.coverT = 0.25;
-    const p = this.camera.position, D = 70; // 카메라에서 타일의 가장 가까운 가장자리까지 70 이내만 그림
+    const p = this.camera.position, pl = this.player.position, D = 70; // 카메라에서 타일의 가장 가까운 가장자리까지 70 이내만 그림
     for (const c of this.coverChunks) {
       const bs = c.boundingSphere; if (!bs) continue;
-      const vis = Math.hypot(bs.center.x - p.x, bs.center.z - p.z) - bs.radius * 0.7 < D;
+      const d = Math.hypot(bs.center.x - p.x, bs.center.z - p.z) - bs.radius * 0.7, vis = d < D;
       if (c.visible !== vis) c.visible = vis;
+      // 지면 커버 LOD — 플레이어 주변 칸은 전부, 그 밖은 같은 잎을 35%만 그림(칸 안 순서가 무작위라 고르게 성겨짐 · 가짜 대역 없음)
+      const full = c.userData.fullCount as number | undefined;
+      if (vis && full) { const dp = Math.hypot(bs.center.x - pl.x, bs.center.z - pl.z) - bs.radius * 0.7, n = dp < 10 ? full : Math.max(1, Math.round(full * 0.35)); if (c.count !== n) c.count = n; }
     }
   }
-  private addChunked(inst: THREE.InstancedMesh, tile = 64) {
+  private addChunked(inst: THREE.InstancedMesh, tile = 64, thinLod = false) {
     const n = inst.count;
     if (n < 300) { this.envGroup.add(inst); return; }
     const buckets = new Map<number, number[]>();
@@ -2785,9 +2807,96 @@ export class Engine3D {
       c.computeBoundingSphere(); c.frustumCulled = true;
       if (c.boundingSphere) c.boundingSphere.radius += 2; // 바람 셰이더 흔들림 여유
       this.envGroup.add(c);
+      if (thinLod) { c.userData.fullCount = idx.length; c.count = Math.max(1, Math.round(idx.length * 0.35)); } // 처음엔 성기게 → 0.25초 안에 주변 칸만 전부
       if (!c.castShadow) this.coverChunks.push(c); // 지면 장식(풀·조약돌 등) — 거리 컷 대상
     }
     inst.dispose(); // 원본(분할 전) 인스턴스 버퍼는 GPU에 올라가지 않음
+  }
+  // ── 공간 타일링(시야·그림자 절두체 컬링) ─────────────────────────────────────
+  // 재질별로 맵 전체를 한 메시로 합친 숲·유적·지형은 바운딩 구가 맵 전체라 화면/그림자 밖이어도 매 프레임 통째로 그려졌다
+  // (어디서 보든 삼각형 ≈86만). 큰 병합 메시는 삼각형 중심 기준 TILE m 칸으로 인덱스만 나눠(정점 버퍼는 공유 → 메모리 거의 그대로)
+  // 칸마다 컬링되게 하고, 맵 전체에 흩어진 대량 인스턴스(잎·들꽃·고사리·판석)는 칸별 InstancedMesh로 나눈다.
+  private tileEnvironment(root: THREE.Object3D) {
+    const TILE = 56, meshes: THREE.Mesh[] = [], insts: THREE.InstancedMesh[] = [];
+    root.traverse((o) => {
+      const m = o as THREE.Mesh; if (!m.isMesh || !m.frustumCulled || m.userData.sharedRes || m.userData.noTile) return;
+      if ((m as THREE.InstancedMesh).isInstancedMesh) { if ((m as THREE.InstancedMesh).count >= 150) insts.push(m as THREE.InstancedMesh); return; }
+      const g = m.geometry, pos = g.attributes.position; if (!pos) return;
+      const tris = (g.index ? g.index.count : pos.count) / 3; if (tris < 3000) return;
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      const sc = m.getWorldScale(new THREE.Vector3()), R = (g.boundingSphere?.radius ?? 0) * Math.max(sc.x, sc.y, sc.z);
+      if (R >= 60) meshes.push(m);
+    });
+    const v = new THREE.Vector3(), wpos = new THREE.Vector3();
+    for (const m of meshes) {
+      const g = m.geometry, pos = g.attributes.position, idx = g.index, n = idx ? idx.count : pos.count;
+      m.updateWorldMatrix(true, false);
+      const buckets = new Map<number, number[]>();
+      for (let t = 0; t < n; t += 3) {
+        const i0 = idx ? idx.getX(t) : t, i1 = idx ? idx.getX(t + 1) : t + 1, i2 = idx ? idx.getX(t + 2) : t + 2;
+        wpos.set(0, 0, 0); for (const i of [i0, i1, i2]) wpos.add(v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld)); wpos.multiplyScalar(1 / 3);
+        const k = (Math.floor(wpos.x / TILE) + 64) * 256 + (Math.floor(wpos.z / TILE) + 64);
+        let b = buckets.get(k); if (!b) { b = []; buckets.set(k, b); } b.push(i0, i1, i2);
+      }
+      if (buckets.size < 2) continue;
+      const parent = m.parent; if (!parent) continue;
+      for (const list of buckets.values()) {
+        const tg = new THREE.BufferGeometry();
+        for (const name of Object.keys(g.attributes)) tg.setAttribute(name, g.attributes[name]); // 정점 버퍼 공유
+        const maxI = list.reduce((a, b) => (b > a ? b : a), 0);
+        tg.setIndex(new THREE.BufferAttribute(maxI > 65535 ? new Uint32Array(list) : new Uint16Array(list), 1));
+        const bb = new THREE.Box3(); for (const i of list) bb.expandByPoint(v.fromBufferAttribute(pos, i));
+        tg.boundingBox = bb; tg.boundingSphere = bb.getBoundingSphere(new THREE.Sphere());
+        const tm = new THREE.Mesh(tg, m.material);
+        tm.position.copy(m.position); tm.quaternion.copy(m.quaternion); tm.scale.copy(m.scale);
+        tm.castShadow = m.castShadow; tm.receiveShadow = m.receiveShadow; tm.renderOrder = m.renderOrder; tm.name = m.name;
+        tm.customDepthMaterial = m.customDepthMaterial; tm.userData = { ...m.userData, tileOf: true };
+        parent.add(tm);
+        if (m === this.terrainMesh) this.terrainTiles.push(tm);
+      }
+      parent.remove(m); // 원본 메시는 화면에서 제거(정점 버퍼는 타일들이 공유하므로 dispose하지 않음)
+      if (m === this.terrainMesh) this.terrainMesh = this.terrainTiles[0];
+    }
+    const mm = new THREE.Matrix4(), col = new THREE.Color();
+    for (const im of insts) {
+      const parent = im.parent; if (!parent) continue;
+      im.updateWorldMatrix(true, false);
+      const buckets = new Map<number, number[]>();
+      for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, mm); v.setFromMatrixPosition(mm).applyMatrix4(im.matrixWorld); const k = (Math.floor(v.x / TILE) + 64) * 256 + (Math.floor(v.z / TILE) + 64); let b = buckets.get(k); if (!b) { b = []; buckets.set(k, b); } b.push(i); }
+      if (buckets.size < 2) continue;
+      for (const list of buckets.values()) {
+        const c = new THREE.InstancedMesh(im.geometry, im.material, list.length);
+        list.forEach((src, k) => { im.getMatrixAt(src, mm); c.setMatrixAt(k, mm); if (im.instanceColor) { im.getColorAt(src, col); c.setColorAt(k, col); } });
+        c.instanceMatrix.needsUpdate = true; if (c.instanceColor) c.instanceColor.needsUpdate = true;
+        c.position.copy(im.position); c.quaternion.copy(im.quaternion); c.scale.copy(im.scale);
+        c.castShadow = im.castShadow; c.receiveShadow = im.receiveShadow; c.renderOrder = im.renderOrder; c.name = im.name; c.customDepthMaterial = im.customDepthMaterial;
+        c.userData = { ...im.userData, sharedRes: true }; // 지오메트리·재질은 원본과 공유 — 개별 dispose 금지
+        c.computeBoundingSphere(); parent.add(c);
+        if (!c.castShadow) this.coverChunks.push(c); // 그림자 없는 잔장식(들꽃·고사리·판석·갈대)은 거리 컷 대상
+      }
+      parent.remove(im); this.tileKeep.push(im); // 원본 인스턴스는 보관(지오메트리 소유자 — 맵 교체 때 함께 해제)
+    }
+  }
+  private terrainTiles: THREE.Mesh[] = [];
+  private tileKeep: THREE.InstancedMesh[] = [];
+  // 환경 셰이더 예열 — 맵을 만든 직후(그리고 늦게 붙은 프롭이 생기면) 모든 환경 재질을 백그라운드 컴파일 후
+  // 4×4 오프스크린에 한 번 그려(그림자·외곽선 패스 포함) 링크. 랜드마크가 처음 화면에 들어오는 순간의 멈춤 방지.
+  private envWarmBusy = false;
+  private warmEnvironment() {
+    if (this.destroyed || this.envWarmBusy) return;
+    this.envWarmBusy = true;
+    const draw = () => {
+      this.envWarmBusy = false; if (this.destroyed) return;
+      const off: THREE.Object3D[] = [];
+      this.envGroup.traverse((o) => { if (o.frustumCulled && ((o as THREE.Mesh).isMesh || (o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite)) { o.frustumCulled = false; off.push(o); } });
+      const prev = this.renderer.getRenderTarget();
+      this.renderer.setRenderTarget(this.warmRT ??= new THREE.WebGLRenderTarget(4, 4));
+      try { this.outline.render(this.scene, this.camera); } catch { /* 예열 실패는 무시(실제 등장 시 컴파일) */ }
+      finally { this.renderer.setRenderTarget(prev); for (const o of off) o.frustumCulled = true; }
+    };
+    let pr: Promise<unknown>;
+    try { pr = this.renderer.compileAsync(this.envGroup, this.camera, this.scene); } catch { pr = Promise.resolve(); }
+    pr.then(draw, draw);
   }
   // 프롭 그룹 비우기 — 도형 폴백(개체마다 고유 지오메트리·재질)은 GPU 메모리에서 해제, 공유 GLB 리소스는 유지
   private clearPropGroup(pg: THREE.Group) {
@@ -3043,10 +3152,25 @@ export class Engine3D {
     let next = this.prCur;
     if (avg > 1 / 45 && this.prCur > this.prMin) next = Math.max(this.prMin, this.prCur - 0.125);
     else if (avg < 1 / 58 && this.prCur < this.prMax && this.qCool <= 0) next = Math.min(this.prMax, this.prCur + 0.125);
-    if (next === this.prCur) return;
+    if (next === this.prCur) {
+      // 해상도를 최저까지 내렸는데도 계속 느리면(저사양 GPU) 무거운 기능을 단계적으로 끔 — 한 번 내리면 그 판 동안 유지
+      if (avg > 1 / 45 && this.prCur <= this.prMin && this.qCool <= 0) this.lowerQualityTier();
+      return;
+    }
     if (next < this.prCur) this.qCool = 6; // 낮춘 직후 곧바로 다시 올려 출렁이지 않게
     this.prCur = next;
     this.renderer.setPixelRatio(next); this.composer.setPixelRatio(next); this.resize();
+  }
+  // 1단계: MSAA 4x 끄기(HalfFloat 렌더타겟의 가장 큰 채움 비용) / 2단계: 그림자 맵 2048 → 1024
+  private qTier = 0;
+  private lowerQualityTier() {
+    if (this.qTier >= 2) return;
+    this.qTier++; this.qCool = 6;
+    if (this.qTier === 1) {
+      for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) { rt.samples = 0; rt.dispose(); } // 다음 사용 때 MSAA 없이 재생성
+    } else {
+      this.sun.shadow.mapSize.set(1024, 1024); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; // 다음 프레임에 새 크기로 재생성
+    }
   }
   // 개발용 성능 계측 오버레이(F3) — FPS/draw call/삼각형. 그래픽 요소가 아닌 측정 도구.
   private toggleStats() {
@@ -3078,6 +3202,8 @@ export class Engine3D {
     if (this.grWater) this.updateGrasslandWater(dt);               // 개울 물결/반짝임
     for (const f of this.realmAnim) f(this.time, dt);              // 대형 맵 애니메이션(수정·불꽃·섬·수면)
     if (this.ambPts) this.updateThemeParticles(dt);               // 테마별 환경 파티클
+    if (this.autoJob) this.autoCollidePass(4);                   // 진행 중 스캔을 프레임당 4ms씩(끊김 방지)
+    else if ((this.autoColT -= dt) <= 0) { this.autoColT = 1; this.autoCollidePass(4); } // 늦게 로드된 프롭 → 자동 충돌체(새 메시만)
     if (this.lavaUniforms) this.lavaUniforms.uTime.value = this.time; // 용암 흐름
     if (this.hp <= 0 && !this.demo) this.endGame();
   }
@@ -3120,7 +3246,12 @@ export class Engine3D {
         if (slope > MAX_CLIMB) step = 0;
         else if (slope > 0) step *= 1 - this.smoothstep(0, MAX_CLIMB, slope) * 0.65; // 최저 35% 속도
       }
-      this.player.position.x += move.x * step; this.player.position.z += move.z * step;
+      // 0.35m 이하로 나눠 이동하며 매 단계 충돌 해결 — 빠른 프레임/질주에도 얇은 벽을 건너뛰지 않음
+      const nSub = Math.max(1, Math.ceil(step / 0.35));
+      for (let k = 0; k < nSub; k++) {
+        this.player.position.x += move.x * step / nSub; this.player.position.z += move.z * step / nSub;
+        if (k < nSub - 1) this.resolveCollision(this.player.position.y);
+      }
       this.moveSpeedNow = dt > 0 ? step / dt : 0;
       const maxR = this.arena - 2; const r = Math.hypot(this.player.position.x, this.player.position.z);
       if (r > maxR) { this.player.position.x *= maxR / r; this.player.position.z *= maxR / r; }
@@ -6676,15 +6807,124 @@ export class Engine3D {
     else if (/stump/.test(name)) this.colliders.push({ x, z, r: s * 0.52, top: baseY + s * 0.55, climb: true });     // 그루터기(올라서기)
     else if (/crystalbig|crystaltall/.test(name)) this.colliders.push({ x, z, r: s * 0.4, top: baseY + s * 2, climb: false });
   }
+  // ── 자동 충돌체(지오메트리 실측) ──────────────────────────────────────────
+  // 손으로 둔 원형 충돌체는 석상·갈비뼈·고사목 가지·아치처럼 넓게 퍼진 모양을 다 덮지 못해 '몸이 뚫고 지나가는' 틈이 생겼다.
+  // 환경의 단단한 메시 표면을 샘플링해 몸 높이(지면 +0.75~3.2m)에 실제로 걸리는 1m 칸마다 작은 충돌체를 만든다.
+  //  · 칸 윗면 = 그 칸에서 가장 높은 표면 → 낮은 바위·쓰러진 석판은 점프로 올라섬, 기둥·줄기는 벽
+  //  · 아치 아래·높은 가지 아래(몸 높이에 표면 없음)는 그대로 지나감
+  //  · 장식(그림자 없는 것: 룬·이끼 가닥·판석·풀) · 반투명/알파 컷(잎·꽃·고사리) · 셰이더(물·용암·안개·빛줄기) · 풀/꽃/이끼 이름은 제외
+  // 비동기로 늦게 붙는 GLB 프롭도 1초마다 '새로 붙은 메시'만 스캔(이미 본 메시는 WeakSet으로 건너뜀).
+  private autoCols: { x: number; z: number; r: number; top: number; climb: boolean; src: THREE.Object3D }[] = [];
+  private autoSeen = new WeakSet<THREE.Object3D>();
+  private autoColT = 0;
+  private autoSeenOnce = false;
+  private resetAutoColliders() { this.autoCols = []; this.autoSeen = new WeakSet(); this.autoColT = 0; this.autoJob = null; this.autoSeenOnce = false; this.colGridArr = null; }
+  private static readonly NON_SOLID = /grass|flower|mushroom|fern|reed|lily|leaf|풀|꽃|cloud|sky|water/i; // 이끼 둔덕은 단단함(높으면 점프로 올라섬)
+  private solidForCollision(m: THREE.Mesh): boolean {
+    if (!m.visible || !m.castShadow || m === this.terrainMesh) return false;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (const x of mats) {
+      if (!x || x.transparent || x.alphaTest > 0 || (x as THREE.ShaderMaterial).isShaderMaterial || (x as THREE.MeshBasicMaterial).isMeshBasicMaterial || (x as THREE.PointsMaterial).isPointsMaterial) return false;
+    }
+    for (let p: THREE.Object3D | null = m; p && p !== this.envGroup; p = p.parent) if (p.name && Engine3D.NON_SOLID.test(p.name)) return false;
+    return true;
+  }
+  private attachedToEnv(o: THREE.Object3D): boolean { for (let p = o.parent; p; p = p.parent) if (p === this.envGroup) return true; return false; }
+  // 진행 중인 스캔 작업 — 게임 중 늦게 붙은 프롭은 프레임당 몇 ms씩 나눠 처리(끊김 없이), 맵 로딩 때는 한 번에.
+  private autoJob: { meshes: THREE.Mesh[]; mi: number; s: number; t: number; cells: Map<number, { top: number; body: boolean; src: THREE.Object3D }>; high: number[] } | null = null;
+  private autoCollidePass(budgetMs = Infinity) {
+    if (!this.autoJob) {
+      // 떼어낸(교체된) 오브젝트의 충돌체 정리
+      if (this.autoCols.length && !this.autoCols.every((c) => this.attachedToEnv(c.src))) { this.autoCols = this.autoCols.filter((c) => this.attachedToEnv(c.src)); this.colGridArr = null; }
+      const todo: THREE.Mesh[] = []; let fresh = 0;
+      this.envGroup.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh || this.autoSeen.has(m)) return; this.autoSeen.add(m); fresh++; if (this.solidForCollision(m)) todo.push(m); });
+      if (fresh && this.autoSeenOnce) this.warmEnvironment(); // 늦게 붙은 프롭(GLB) 셰이더도 미리 컴파일(맵 생성 직후 첫 스캔은 buildEnvironment가 예열)
+      this.autoSeenOnce = true;
+      if (!todo.length) return;
+      this.envGroup.updateMatrixWorld(true);
+      this.autoJob = { meshes: todo, mi: 0, s: 0, t: 0, cells: new Map(), high: [] };
+    }
+    const job = this.autoJob, cells = job.cells, high = job.high, t0 = performance.now();
+    const LO = 0.75, HI = 3.6, OFF = 2048; // HI: 점프 중 몸통 높이까지(가드·낮은 가지에 머리가 박히지 않게)
+    const a = _acA, b = _acB, c = _acC, p = _acP, ab = _acAB, ac = _acAC, mw = _acMW, im = _acIM;
+    const mark = (x: number, y: number, z: number, src: THREE.Object3D) => {
+      const h = y - this.terrainHeight(x, z); if (h < LO) return;
+      const k = (Math.floor(x) + OFF) * 8192 + (Math.floor(z) + OFF);
+      let e = cells.get(k); if (!e) { e = { top: y, body: false, src }; cells.set(k, e); } else if (y > e.top) e.top = y;
+      if (h <= HI) e.body = true;
+    };
+    while (job.mi < job.meshes.length) {
+      const m = job.meshes[job.mi], geo = m.geometry, pos = geo.attributes.position as THREE.BufferAttribute | undefined;
+      if (!pos || !this.attachedToEnv(m)) { job.mi++; job.s = 0; job.t = 0; continue; }
+      const idx = geo.index, tris = idx ? idx.count / 3 : pos.count / 3;
+      const inst = (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh) : null, n = inst ? inst.count : 1;
+      for (; job.s < n; job.s++, job.t = 0) {
+        if (inst) { inst.getMatrixAt(job.s, im); mw.multiplyMatrices(m.matrixWorld, im); } else mw.copy(m.matrixWorld);
+        for (; job.t < tris; job.t++) {
+          if ((job.t & 255) === 0 && performance.now() - t0 > budgetMs) return; // 예산 초과 → 다음 프레임에 이어서
+          const t = job.t, i0 = idx ? idx.getX(t * 3) : t * 3, i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+          a.fromBufferAttribute(pos, i0).applyMatrix4(mw); b.fromBufferAttribute(pos, i1).applyMatrix4(mw); c.fromBufferAttribute(pos, i2).applyMatrix4(mw);
+          const maxY = Math.max(a.y, b.y, c.y), minY = Math.min(a.y, b.y, c.y), cx = (a.x + b.x + c.x) / 3, cz = (a.z + b.z + c.z) / 3, g = this.terrainHeight(cx, cz);
+          if (maxY < g + LO - 0.5) continue;                 // 지면 근처 삼각형(판석·뿌리 밑동 등)은 건너뜀
+          if (minY > g + HI + 1.5) { high.push(Math.min(a.x, b.x, c.x), Math.max(a.x, b.x, c.x), Math.min(a.z, b.z, c.z), Math.max(a.z, b.z, c.z), maxY); continue; } // 머리 위 — 샘플링 생략
+          ab.subVectors(b, a); ac.subVectors(c, a);
+          const e = Math.max(ab.length(), ac.length(), b.distanceTo(c));
+          if (e < 0.7) { mark(cx, (a.y + b.y + c.y) / 3, cz, m); continue; } // 작은 삼각형은 중심 1점(고폴리 메시 가속)
+          const q = Math.min(24, Math.ceil(e / 0.6));
+          for (let i = 0; i <= q; i++) for (let j = 0; j <= q - i; j++) { p.copy(a).addScaledVector(ab, i / q).addScaledVector(ac, j / q); mark(p.x, p.y, p.z, m); }
+        }
+      }
+      job.mi++; job.s = 0; job.t = 0;
+    }
+    // 2차: 머리 위 삼각형은 '막힌 칸'의 윗면만 올림(나무 줄기 위로 올라서는 일 방지) — 빈 칸엔 충돌체를 만들지 않음
+    for (let i = 0; i < high.length; i += 5) {
+      for (let gx = Math.floor(high[i]); gx <= Math.floor(high[i + 1]); gx++) for (let gz = Math.floor(high[i + 2]); gz <= Math.floor(high[i + 3]); gz++) {
+        const e = cells.get((gx + OFF) * 8192 + (gz + OFF)); if (e && e.body && high[i + 4] > e.top) e.top = high[i + 4];
+      }
+    }
+    this.ensureColGrid(); // 손으로 둔 충돌체와의 중복 검사는 공간 해시로(칸 수 × 전체 충돌체 순회 X)
+    for (const [k, e] of cells) {
+      if (!e.body) continue;
+      const x = Math.floor(k / 8192) - OFF + 0.5, z = (k % 8192) - OFF + 0.5;
+      if (Math.hypot(x, z) < 3) continue; // 시작 지점은 항상 비움(갇힘 방지)
+      let dup = false; // 손으로 둔 충돌체가 이미 그 칸을 덮으면(같거나 더 높은 윗면) 생략
+      const near = this.colBucket(x, z);
+      if (near) for (const cc of near) { const dx = x - cc.x, dz = z - cc.z, rr = cc.r - 0.5; if (rr > 0 && dx * dx + dz * dz < rr * rr && cc.top >= e.top - 0.3) { dup = true; break; } }
+      if (!dup) this.autoCols.push({ x, z, r: 0.78, top: e.top, climb: true, src: e.src });
+    }
+    this.autoJob = null; this.colGridArr = null;
+  }
+  // 충돌체 공간 해시(6m 칸) — 수천 개여도 플레이어 주변 칸만 검사
+  private colGrid = new Map<number, { x: number; z: number; r: number; top: number }[]>();
+  private colGridArr: unknown[] | null = null; private colGridLen = -1; private colGridAuto = -1;
+  private colBucket(x: number, z: number) { return this.colGrid.get((Math.floor(x / 6) + 512) * 2048 + (Math.floor(z / 6) + 512)); }
+  private ensureColGrid() {
+    if (this.colGridArr === this.colliders && this.colGridLen === this.colliders.length && this.colGridAuto === this.autoCols.length) return;
+    this.colGrid.clear();
+    const add = (c: { x: number; z: number; r: number; top: number }) => {
+      for (let gx = Math.floor((c.x - c.r) / 6); gx <= Math.floor((c.x + c.r) / 6); gx++) for (let gz = Math.floor((c.z - c.r) / 6); gz <= Math.floor((c.z + c.r) / 6); gz++) {
+        const k = (gx + 512) * 2048 + (gz + 512); let l = this.colGrid.get(k); if (!l) { l = []; this.colGrid.set(k, l); } l.push(c);
+      }
+    };
+    for (const c of this.colliders) add(c); for (const c of this.autoCols) add(c);
+    this.colGridArr = this.colliders; this.colGridLen = this.colliders.length; this.colGridAuto = this.autoCols.length;
+  }
   // 플레이어 충돌 해결: 수평 차단 + 올라선 지형물의 상단 높이 반환(그 위를 지면으로)
+  // 겹친 칸 충돌체에서 밀려나 옆 칸에 들어가는 경우까지 3회 반복해 안정화.
   private resolveCollision(footY: number): number {
+    this.ensureColGrid();
     let support = -Infinity; // 지형이 음수(계곡)여도 떠지 않게
-    for (const c of this.colliders) {
-      const dx = this.player.position.x - c.x, dz = this.player.position.z - c.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 >= c.r * c.r) continue;
-      if (footY >= c.top - 0.35) { if (c.top > support) support = c.top; } // 윗면보다 높으면(점프 등) 어떤 지형물이든 위에 올라섬
-      else { const d = Math.sqrt(d2) || 0.0001; this.player.position.x = c.x + (dx / d) * c.r; this.player.position.z = c.z + (dz / d) * c.r; } // 차단
+    for (let it = 0; it < 3; it++) {
+      const list = this.colBucket(this.player.position.x, this.player.position.z); if (!list) break;
+      let pushed = false;
+      for (const c of list) {
+        const dx = this.player.position.x - c.x, dz = this.player.position.z - c.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= c.r * c.r) continue;
+        if (footY >= c.top - 0.35) { if (c.top > support) support = c.top; } // 윗면보다 높으면(점프 등) 어떤 지형물이든 위에 올라섬
+        else { const d = Math.sqrt(d2) || 0.0001; this.player.position.x = c.x + (dx / d) * c.r; this.player.position.z = c.z + (dz / d) * c.r; pushed = true; } // 차단
+      }
+      if (!pushed) break;
     }
     return support;
   }

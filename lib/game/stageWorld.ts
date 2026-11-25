@@ -46,6 +46,8 @@ export function mulberry(seed: number): () => number {
 
 // ── 테마별 랜드마크 부지(지형 평탄화 · 큰 프롭 배치 금지 · 랜드마크 배치 좌표 공유) ─────────
 export const SITES: Record<number, Record<string, Site>> = {
+  // 초원 평원(고대 수호자의 숲) — 북쪽 성소(참배로 끝) · 참배로 양옆 거대 기사 석상 · 동쪽 룬 환상열석 · 서쪽 가시덩굴 룬 관문 · 쓰러진 거상 · 숲속 연못
+  0: { sanctum: { x: 0, z: -98, r: 24 }, guardL: { x: -15, z: -62, r: 8 }, guardR: { x: 15, z: -62, r: 8 }, circle: { x: 66, z: -30, r: 17 }, gate: { x: -86, z: -16, r: 14 }, fallen: { x: 70, z: 58, r: 17 }, pond: { x: -50, z: 68, r: 14 } },
   1: { pyramid: { x: -6, z: -86, r: 28 }, bones: { x: 64, z: 26, r: 22 }, ruins: { x: -70, z: 30, r: 24 }, cactusA: { x: 92, z: -64, r: 8 }, cactusB: { x: -104, z: -40, r: 8 } },
   2: { citadel: { x: 0, z: -96, r: 38 }, lake: { x: 50, z: 34, r: 24 }, pillars: { x: -62, z: 18, r: 24 } },
   3: { volcano: { x: 6, z: -112, r: 58 }, lake: { x: -78, z: 42, r: 24 }, castle: { x: 74, z: -18, r: 22 }, fall: { x: 58, z: 56, r: 10 } },
@@ -57,6 +59,13 @@ export const SITES: Record<number, Record<string, Site>> = {
 export const LAVA_Y = -3.0;     // 용암 수면(전역 평면)
 export const SWAMP_Y = -0.55;   // 독 늪 수면(전역 평면)
 export const ICE_Y = -2.15;     // 얼어붙은 호수 빙판
+export const POND_Y = -0.9;     // 초원 숲속 연못 수면(얕게 — 걸어서 건널 수 있음)
+
+/** 초원 참배로(시작 지점 → 북쪽 성소) 중심선까지 거리. 길 구간 밖이면 큰 값 */
+export function meadowPathD(x: number, z: number): number {
+  if (z > -10 || z < -86) return 99 + Math.min(Math.abs(z + 10), Math.abs(z + 86));
+  return Math.abs(x - 2.4 * Math.sin(z * 0.07));
+}
 
 // 용암 강 중심선 — 화산 기슭 → 서쪽 용암 호수 / 동쪽 강(폭포 쪽)
 export function lavaRiverW(z: number): number { return -34 + 20 * Math.sin(z * 0.024 + 0.4) + 7 * Math.sin(z * 0.07); }
@@ -80,6 +89,23 @@ export function stageRawHeight(t: number, A: number, x: number, z: number): numb
   const S = SITES[t] ?? {};
   let h = 0;
   switch (t) {
+    case 0: { // 초원 평원 — 완만한 초지(중앙) + 숲 언덕(바깥) + 이끼 노두 + 참배로·성소 평탄화 + 얕은 연못
+      h = (fbm(x * 0.013 + 4, z * 0.013 - 9, 4) - 0.5) * 10 * (0.3 + 0.7 * core);
+      h += (fbm(x * 0.05 + 2, z * 0.05 + 5, 3) - 0.5) * 1.5;
+      h += ss(58, 112, r) * fbm(x * 0.02 - 6, z * 0.02 + 3, 3) * 8;               // 숲 언덕
+      h += Math.pow(ridge(x * 0.03 + 8, z * 0.03 - 2, 2), 4) * 2.0 * ss(30, 60, r); // 낮은 이끼 노두
+      h *= 1 - 0.75 * ss(9, 2.5, meadowPathD(x, z));                               // 참배로(살짝 다져진 길)
+      h = flat(h, x, z, S.sanctum, 18, 0.9);
+      h = flat(h, x, z, S.guardL, 9, 0.5);
+      h = flat(h, x, z, S.guardR, 9, 0.5);
+      h = flat(h, x, z, S.circle, 16, 2.0);                                        // 낮은 언덕 위 환상열석
+      h = flat(h, x, z, S.gate, 10, h * 0.5 + 0.4);
+      h = flat(h, x, z, S.fallen, 10, h * 0.6);
+      const P = S.pond, dp = Math.hypot(x - P.x, z - P.z);
+      h += (POND_Y - 0.65 - h) * ss(P.r + 11, P.r - 2, dp);                        // 연못(완만한 물가 — 갇히지 않음)
+      h += edge * edge * (26 + fbm(x * 0.03, z * 0.03, 3) * 24);
+      break;
+    }
     case 1: { // 황금 사막 — 바람 방향으로 늘어선 초승달 사구(완만한 바람받이 + 가파른 미끄럼면)
       const ca = Math.cos(0.55), sa = Math.sin(0.55);
       const u = x * ca + z * sa + (fbm(x * 0.008 + 3, z * 0.008 - 1, 3) - 0.5) * 70, v = -x * sa + z * ca;
@@ -181,6 +207,7 @@ export class StageField {
   }
   /** 물/용암 위(스캐터·지면커버 배치 금지) */
   water(x: number, z: number): boolean {
+    if (this.theme === 0) { const P = SITES[0].pond; return Math.hypot(x - P.x, z - P.z) < P.r + 1.5; }
     if (this.theme === 3) return this.height(x, z) < LAVA_Y + 0.15;
     if (this.theme === 4) return this.height(x, z) < SWAMP_Y - 0.05;
     if (this.theme === 2) { const L = SITES[2].lake; return Math.hypot(x - L.x, z - L.z) < L.r + 2; }
@@ -190,6 +217,7 @@ export class StageField {
   reserved(x: number, z: number, pad = 0): boolean {
     const S = SITES[this.theme]; if (!S) return false;
     for (const k in S) { const s = S[k]; if (Math.hypot(x - s.x, z - s.z) < s.r + pad) return true; }
+    if (this.theme === 0 && meadowPathD(x, z) < 4 + pad) return true; // 참배로 위엔 큰 프롭 금지
     if (this.theme === 3) { if (Math.abs(x - lavaRiverW(z)) < 9 && z > -75) return true; if (Math.abs(z - lavaRiverE(x)) < 9 && x > 5) return true; }
     return false;
   }
@@ -199,6 +227,23 @@ export class StageField {
     const c = out, t = this.theme;
     const mix = (hex: number, k: number) => { if (k <= 0) return; _t.setHex(hex); c.lerp(_t, Math.min(1, k)); };
     switch (t) {
+      case 0: { // 초원: 짙은 초지 + 서늘한/마른 패치 + 라벤더 들판 기운 + 숲 바닥(낙엽·이끼) + 참배로 흙 + 연못가 진흙
+        const r = Math.hypot(x, z);
+        c.setHex(0x52803c);
+        mix(0x3b6632, ss(0.55, 0.3, fbm(x * 0.03, z * 0.03, 3)) * 0.7);
+        mix(0x86984a, ss(0.6, 0.82, fbm(x * 0.025 + 7, z * 0.025 - 3, 3)) * 0.45);
+        mix(0x56657a, ss(0.6, 0.76, fbm(x * 0.04 - 11, z * 0.04 + 6, 2)) * 0.22 * (1 - ss(60, 90, r)));
+        const f = ss(66, 104, r);
+        mix(0x3e3826, f * 0.7);                                                     // 숲 바닥 낙엽
+        mix(0x2f4526, f * ss(0.45, 0.7, fbm(x * 0.08, z * 0.08, 2)) * 0.65);       // 숲 바닥 이끼
+        mix(0x666a5c, ss(0.35, 0.7, slope));                                        // 노두 바위
+        mix(0x7e6e52, ss(4.2, 1.2, meadowPathD(x, z)) * 0.85);                      // 참배로 흙
+        const P = SITES[0].pond, dp = Math.hypot(x - P.x, z - P.z);
+        mix(0x3f3a2a, ss(P.r + 6, P.r, dp) * 0.8);                                  // 연못가 진흙
+        const Sa = SITES[0].sanctum; mix(0x6f6e60, ss(Sa.r + 2, Sa.r - 6, Math.hypot(x - Sa.x, z - Sa.z)) * 0.45);
+        c.multiplyScalar(0.93 + vn(x * 0.6, z * 0.6) * 0.12);
+        break;
+      }
       case 1: { // 사막: 사구 마루 밝게 / 미끄럼면 그늘 / 경사 사암 노출 / 바람 무늬
         const ca = Math.cos(0.55), sa = Math.sin(0.55);
         const u = x * ca + z * sa + (fbm(x * 0.008 + 3, z * 0.008 - 1, 3) - 0.5) * 70, v = -x * sa + z * ca;
@@ -301,6 +346,7 @@ export function makeDetailNormal(theme: number, repeat: number, aniso: number): 
     for (let i = 0; i < n; i++) { let x = rnd() * S, y = rnd() * S; ctx.beginPath(); ctx.moveTo(x, y); for (let s = 0; s < 6; s++) { x += (rnd() - 0.5) * 46; y += (rnd() - 0.5) * 46; ctx.lineTo(x, y); } ctx.stroke(); }
   };
   switch (theme) {
+    case 0: blob(110, 5, 20, 0.35); ctx.lineCap = "round"; for (let i = 0; i < 420; i++) { const x = rnd() * S, y = rnd() * S, a = -Math.PI / 2 + (rnd() - 0.5) * 1.1, l = 5 + rnd() * 9, v = rnd() < 0.5 ? 205 : 60; ctx.strokeStyle = `rgba(${v},${v},${v},0.45)`; ctx.lineWidth = 1.2 + rnd(); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke(); } break;
     case 1: blob(30, 20, 60, 0.25); ctx.lineWidth = 2.2; for (let y = 0; y < S; y += 9) { ctx.strokeStyle = "rgba(200,200,200,0.55)"; ctx.beginPath(); for (let x = 0; x <= S; x += 4) { const yy = y + Math.sin(x * 0.07 + y * 0.3) * 3; if (x === 0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy); } ctx.stroke(); } break;
     case 2: blob(70, 10, 40, 0.3); ctx.lineWidth = 1.5; for (let i = 0; i < 160; i++) { const x = rnd() * S, y = rnd() * S; ctx.strokeStyle = "rgba(220,220,220,0.4)"; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 18 + rnd() * 20, y + (rnd() - 0.5) * 4); ctx.stroke(); } break;
     case 3: blob(50, 12, 36, 0.35); cracks(26, 3, 30); cracks(30, 1.2, 60); break;
