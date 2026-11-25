@@ -100,7 +100,16 @@ function crystalGeo(r: number, h: number, sides = 6): THREE.BufferGeometry {
 
 // ── 절차 텍스처(색 + 노멀) ────────────────────────────────────────────────────
 type TexKind = "stone" | "brick" | "bark" | "bone" | "cap";
+// 픽셀 생성은 시드 고정 → 같은 조합의 캔버스는 페이지 세션 동안 재사용(다시 하기·다음 판 맵 생성이 빨라짐). 텍스처 객체는 매번 새로.
+const texCanvasCache = new Map<string, { a: HTMLCanvasElement; h: HTMLCanvasElement }>();
 function makeTex(kind: TexKind, base: string, dark: string, light: string, seed: number, aniso: number, rep = 1): { map: THREE.Texture; normal: THREE.Texture } {
+  const key = `${kind}|${base}|${dark}|${light}|${seed}`;
+  let cv = texCanvasCache.get(key);
+  if (!cv) { cv = paintTex(kind, base, dark, light, seed); texCanvasCache.set(key, cv); }
+  const mk = (c: HTMLCanvasElement, srgb: boolean) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); t.anisotropy = aniso; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t; };
+  return { map: mk(cv.a, true), normal: mk(cv.h, false) };
+}
+function paintTex(kind: TexKind, base: string, dark: string, light: string, seed: number): { a: HTMLCanvasElement; h: HTMLCanvasElement } {
   const S = 256, rnd = mulberry(seed);
   const a = document.createElement("canvas"); a.width = a.height = S; const ac = a.getContext("2d")!;
   const h = document.createElement("canvas"); h.width = h.height = S; const hc = h.getContext("2d")!;
@@ -137,8 +146,7 @@ function makeTex(kind: TexKind, base: string, dark: string, light: string, seed:
     o[i] = (-dx * il * 0.5 + 0.5) * 255; o[i + 1] = (-dy * il * 0.5 + 0.5) * 255; o[i + 2] = il * 255; o[i + 3] = 255;
   }
   hc.putImageData(out, 0, 0);
-  const mk = (cv: HTMLCanvasElement, srgb: boolean) => { const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); t.anisotropy = aniso; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t; };
-  return { map: mk(a, true), normal: mk(h, false) };
+  return { a, h };
 }
 function texMat(kind: TexKind, cols: [string, string, string], seed: number, aniso: number, o: THREE.MeshStandardMaterialParameters = {}, rep = 1) {
   const t = makeTex(kind, cols[0], cols[1], cols[2], seed, aniso, rep);

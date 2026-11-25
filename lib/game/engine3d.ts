@@ -1,11 +1,14 @@
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { OutlineEffect } from "three/examples/jsm/effects/OutlineEffect.js";
+import { OutlineEffect } from "./outlineEffect"; // three 예제 OutlineEffect 의 성능 개선판(렌더 결과 동일)
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+
+/** 초원 지면 텍스처 원본 캔버스(고정 시드 절차 생성) — 페이지 세션 동안 재사용 */
+let GRASS_CANVAS: { albedo: HTMLCanvasElement; normal: HTMLCanvasElement; rough: HTMLCanvasElement } | null = null;
 
 // 시네마틱 컬러 그레이딩(대형 맵 전용) — 톤매핑 이후(표시 공간) LUT처럼 적용:
 // 채도·대비 소폭 상승 + 스플릿 토닝(그늘은 푸르게, 하이라이트는 따뜻하게) + 비네트. 풀스크린 1패스, 텍스처 샘플 1회.
@@ -94,6 +97,7 @@ export interface Engine3DCallbacks {
   onPause: (paused: boolean) => void;
   onMiniKill?: () => void;
   onNotice?: (text: string, kind?: "legend" | "evolve" | "transcend") => void; // 전설 전환/진화/초월 알림
+  onReady?: () => void; // 첫 화면 준비 완료(셰이더 예열 끝) — 그 전까진 로딩 화면
 }
 
 type Mode = "playing" | "levelup" | "paused" | "gameover";
@@ -569,6 +573,8 @@ export class Engine3D {
     this.renderer.setSize(host.clientWidth, host.clientHeight);
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap; // three r18x에서 PCFSoft는 제거되어 PCF로 대체됨(경고만 출력) — 동일 동작을 명시. 부드러움은 shadow.radius로 조절
     this.renderer.info.autoReset = false; // 프레임당 draw call 집계(멀티패스 합산) — 개발용 계측 오버레이에서 사용
+    // 셰이더 오류 로그 조회는 개발 중에만 — 배포판에선 프로그램마다 로그를 읽어오는 비용을 없앤다
+    this.renderer.debug.checkShaderErrors = process.env.NODE_ENV !== "production";
     // 색 관리: sRGB 출력 + Neutral 톤매핑(하이라이트만 압축, 색상/채도 왜곡 최소). 최종 합성은 OutputPass가 적용(이중 적용 없음)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
@@ -921,6 +927,16 @@ export class Engine3D {
   // 초원 전용 PBR 지면 텍스처 세트 — 알베도(잔디/이끼/흙/자갈 혼합) + 노멀(미세 입체) + 러프니스(젖은 이끼↔마른 자갈).
   // Vertex Color가 매크로 색(존/바이옴)을 담당하므로 알베도는 밝기·미세 색만 변조(존 색을 덮지 않음). 고정 시드 → 새로고침해도 동일.
   private makeGrasslandTextureSet(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.Texture } {
+    // 픽셀 생성(수백 ms)은 시드가 고정이라 페이지 세션 동안 캔버스를 재사용 — 다시 하기·다음 판은 즉시. 텍스처 객체는 판마다 새로.
+    const cv = GRASS_CANVAS ??= this.paintGrasslandCanvases();
+    const aniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const mk = (c: HTMLCanvasElement, srgb: boolean) => {
+      const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(this.arena / 7, this.arena / 7); t.anisotropy = aniso;
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t;
+    };
+    return { map: mk(cv.albedo, true), normal: mk(cv.normal, false), rough: mk(cv.rough, false) };
+  }
+  private paintGrasslandCanvases(): { albedo: HTMLCanvasElement; normal: HTMLCanvasElement; rough: HTMLCanvasElement } {
     const S = 512;
     const rnd = this.makeRng(0x7e44a1c3);
     // --- 높이 필드(노멀/러프니스의 원천) ---
@@ -974,13 +990,7 @@ export class Engine3D {
       rdt[o] = v; rdt[o + 1] = v; rdt[o + 2] = v; rdt[o + 3] = 255;
     }
     rx.putImageData(rimg, 0, 0);
-    // --- 래핑/반복 + 이방성 ---
-    const aniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
-    const mk = (cv: HTMLCanvasElement, srgb: boolean) => {
-      const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(this.arena / 7, this.arena / 7); t.anisotropy = aniso;
-      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t;
-    };
-    return { map: mk(acv, true), normal: mk(ncv, false), rough: mk(rcv, false) };
+    return { albedo: acv, normal: ncv, rough: rcv };
   }
   // 잔디 바람 애니메이션 — GPU 버텍스에서 끝단만 월드 방향으로 흔들림(밑동 고정). CPU 비용 없음(유니폼 1개).
   // position.y(유닛 높이 0~1) 제곱을 마스크로 써 꼭대기일수록 더 휘고, 월드 좌표 위상으로 '이동하는 돌풍' 표현.
@@ -1306,9 +1316,9 @@ export class Engine3D {
       this.buildGrasslandStream();        // 개울(물결·반짝임) + 나무다리
       this.buildGrasslandLandmarks();     // 유적·정령석·폭포·제단·빛나는 식물
       if (this.realm) this.buildRealm();  // 오래 생존하기 대형 맵: 왕국 광장·고성·호수·수정 성소·산맥·떠 있는 섬
-      void this.buildGrasslandScatter();  // 나무/바위/꽃/풀/버섯 InstancedMesh(비동기 로드)
-      void this.buildGrasslandGroundCover(); // 고급 잔디 + 물가 식생 + 들꽃(클럼프 밀도·LOD·색/크기 변화)
-      void this.buildGrasslandHeroProps(); // 업로드한 고디테일 GLB 랜드마크(유적/분수대/마차/큰나무 등, 텍스처 보존)
+      this.envJob(this.buildGrasslandScatter());  // 나무/바위/꽃/풀/버섯 InstancedMesh(비동기 로드)
+      this.envJob(this.buildGrasslandGroundCover()); // 고급 잔디 + 물가 식생 + 들꽃(클럼프 밀도·LOD·색/크기 변화)
+      this.envJob(this.buildGrasslandHeroProps()); // 업로드한 고디테일 GLB 랜드마크(유적/분수대/마차/큰나무 등, 텍스처 보존)
     } else {
       // 도형 폴백 프롭(600여 개 × 고유 지오메트리/재질)을 먼저 만들었다가 곧바로 GLB로 갈아끼우던 낭비 제거 —
       // GLB 에셋(작고 캐시됨)이 준비되면 바로 배치하고, 로드에 실패했을 때만 폴백(ensureEnvModels).
@@ -1324,9 +1334,9 @@ export class Engine3D {
       this.colliders.push(...this.stageColliders);
       // GLB 프롭 로드(→ spawnProps(true)가 colliders 재구성) 완료 후 히어로 배치 → 충돌체 리셋 경쟁 방지
       const th = this.themeIndex;
-      void this.ensureEnvModels().then(() => { if (this.destroyed || this.themeIndex !== th) return; this.buildThemeHeroProps(); });
+      this.envJob(this.ensureEnvModels().then(() => { if (this.destroyed || this.themeIndex !== th) return; return this.buildThemeHeroProps(); }));
       // 지형 GLB는 모두 같은 메시의 색만 바뀐 것(모양 동일)이라 미사용 → 테마별 고유 절차적 지형 유지
-      this.ensureGroundCover(); // 테마별 초밀도 지면 커버(InstancedMesh)
+      this.envJob(this.ensureGroundCover()); // 테마별 초밀도 지면 커버(InstancedMesh)
     }
     this.buildThemeParticles(); // 테마별 환경 파티클(초원 포함 전 테마)
     this.tileEnvironment(this.envGroup); // 맵 전체 병합 메시·대량 인스턴스 → 칸별 컬링
@@ -2109,6 +2119,9 @@ export class Engine3D {
     const get = async (name: string) => { if (!loaded.has(name)) loaded.set(name, await loadEnvModel(name)); return loaded.get(name) ?? null; };
     // 클론에 toon 아웃라인 제거 + 그림자 설정(디테일 GLB가 거칠어 보이는 주원인 = 검은 아웃라인) — 고폴리 바위·이끼는 그림자 대역
     const finish = (g: THREE.Object3D, name: string) => this.finishHeroProp(g, name);
+    // 쓸 모델을 먼저 한꺼번에 병렬로 받아 둔다(아래 배치 코드는 순서대로 기다리므로 예전엔 모델을 하나씩 차례로 받았다). 배치 순서·난수는 그대로
+    await Promise.all(["유적", ...(this.realm ? [] : ["분수대"]), "낡은 마차", "버려진 캠핑장", "비석", "바위", "이끼", "큰나무", "긴 나무", "죽은 나무"].map(get));
+    if (this.destroyed || this.themeIndex !== 0) return;
     // GLB 1개 배치 — 유닛 높이 → h, 지형에 살짝 묻어(sink) 자연 접지, 선택적 충돌체
     const place = async (name: string, x: number, z: number, h: number, o?: { r?: number; climb?: boolean; sink?: number }) => {
       const tpl = await get(name); if (!tpl || this.destroyed || this.themeIndex !== 0) return;
@@ -2205,6 +2218,9 @@ export class Engine3D {
     const rng = this.makeRng(0x4b1d0000 + theme);
     const loaded = new Map<string, THREE.Group | null>();
     const get = async (n: string) => { if (!loaded.has(n)) loaded.set(n, await loadEnvModel(n)); return loaded.get(n) ?? null; };
+    // 이 테마가 쓰는 모델을 먼저 병렬로 받아 둔다(배치 순서·난수는 그대로)
+    await Promise.all([...new Set([...cfg.landmarks, ...cfg.scatter].map((s) => (s as { a: string }).a))].map(get));
+    if (this.destroyed || this.themeIndex !== theme) return;
     const finish = (g: THREE.Object3D, name: string) => this.finishHeroProp(g, name);
     const place = async (name: string, x: number, z: number, h: number, o?: { r?: number; climb?: boolean; sink?: number }) => {
       const tpl = await get(name); if (!tpl || this.destroyed || this.themeIndex !== theme) return;
@@ -2354,6 +2370,8 @@ export class Engine3D {
     const isCollider = (k: Kind) => k === "tree" || k === "stump" || k === "rock" || k === "rockbig";
     const isBig = (k: Kind) => k !== "deco"; // 나무/바위/관목 = 큰 오브젝트(유적·중앙개방·경로 규칙 적용)
     const geoCache = new Map<string, THREE.BufferGeometry | null>();
+    // 쓸 에셋을 먼저 병렬로 받아 둔다(아래 루프는 종류마다 순서대로 기다리므로 예전엔 하나씩 차례로 받았다). 배치 순서·난수는 그대로
+    await Promise.all([...new Set(specs.filter((s) => s.kind !== "tree" && !s.asset.startsWith("proc:")).map((s) => s.asset))].map((a) => loadMergedTemplate(a).catch(() => null)));
 
     for (const sp of specs) {
       if (sp.kind === "tree") continue; // 나무는 업로드한 GLB(큰나무/긴나무/죽은나무)로 대체 — 저폴리/절차 나무 미사용
@@ -2474,6 +2492,8 @@ export class Engine3D {
     const token = ++this.grassToken;
     const rng = this.makeRng(0x6a55e3d1); // 고정 시드 → 새로고침해도 동일 배치
     this.grWindUniforms = { uTime: { value: 0 } }; // 전 잔디 레이어가 공유할 바람 시간 유니폼
+    // 아래 레이어들이 차례로 기다리는 에셋을 먼저 병렬로 받아 둔다(결과는 로더 캐시에 남아 아래에서 즉시 반환)
+    await Promise.all([loadInstanceTemplate("bl_grassblade"), ...["grass_3", "plant_2", "flower_2", "flower_1", "grass_2", "grass_1", "grass_4", "plant_3"].map((n) => loadMergedTemplate(n))].map((p) => p.catch(() => null)));
     // ---------- Layer A: 메인 잔디 블레이드 ----------
     const bladeTpl = await loadInstanceTemplate("bl_grassblade");
     if (this.destroyed || token !== this.grassToken || this.themeIndex !== 0) return;
@@ -2914,9 +2934,8 @@ export class Engine3D {
       try { this.outline.render(this.scene, this.camera); } catch { /* 예열 실패는 무시(실제 등장 시 컴파일) */ }
       finally { this.renderer.setRenderTarget(prev); for (const o of off) o.frustumCulled = true; }
     };
-    let pr: Promise<unknown>;
-    try { pr = this.renderer.compileAsync(this.envGroup, this.camera, this.scene); } catch { pr = Promise.resolve(); }
-    pr.then(draw, draw);
+    // 텍스처를 한 프레임에 하나씩 미리 올린 뒤 그린다 — 화면 밖 프롭 텍스처 수십 장이 이 한 번의 그리기에 몰려 수백 ms 멈추던 문제
+    void Promise.all([this.compileFor(this.envGroup), this.preuploadTextures(this.envGroup)]).then(() => { if (!this.destroyed) this.touchPrograms(); }).then(draw, draw);
   }
   // 프롭 그룹 비우기 — 도형 폴백(개체마다 고유 지오메트리·재질)은 GPU 메모리에서 해제, 공유 GLB 리소스는 유지
   private clearPropGroup(pg: THREE.Group) {
@@ -2953,6 +2972,155 @@ export class Engine3D {
       this.camPitch = 0.72; this.camDist = 30; // 데모: 전경을 넓게
     }
     this.lastT = performance.now(); this.pushHud(); this.loop(this.lastT);
+    void this.prepareFirstFrame();
+  }
+
+  // ----- 셰이더 예열 -----
+  // 셰이더는 처음 그릴 때 컴파일되는데, 윈도 크롬(D3D 변환)에선 프로그램 하나에 수십~수백 ms라 첫 화면에서 백여 개가
+  // 한꺼번에 동기 컴파일되며 수 초간 멈췄다. → 첫 렌더 전에 compileAsync(KHR_parallel_shader_compile: 여러 스레드 병렬,
+  // 메인 스레드 비차단)로 전부 컴파일해 두고, 그동안은 로딩 화면을 보여 준다.
+  private ready = false;
+  private async prepareFirstFrame() {
+    const mark = (n: string) => { if (this.perfRec) performance.mark(`eng:${n}`); };
+    let catalog: THREE.Group | null = null;
+    try {
+      mark("pre0");
+      this.scene.updateMatrixWorld(true);
+      catalog = this.warmCatalog();
+      if (this.fxWarm) catalog.add(this.fxWarm.obj); // 전투 이펙트 재질 전종
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const all = Promise.all([
+        this.compileFor(this.scene), this.compileFor(catalog), this.compilePostFx(),
+        // 플레이어 실모델·맵 프롭(내려받기·컴파일)까지 기다려 시작 직후 모델 교체·컴파일 멈춤을 없앤다 — 늦으면 그대로 시작
+        Promise.race([this.charModelP, wait(6000)]),
+        Promise.race([Promise.all(this.envJobs), wait(7000)]),
+      ]);
+      mark("pre1"); // 여기까지 = 컴파일 요청(동기)
+      await Promise.race([all, wait(20000)]);
+      if (this.destroyed) return;
+      // 기다리는 동안 붙은 것(프롭·모델)까지 한 번 더 — 이미 컴파일된 재질은 즉시 통과
+      this.scene.updateMatrixWorld(true);
+      await Promise.race([this.compileFor(this.scene), wait(5000)]);
+      mark("pre2"); // 병렬 컴파일 완료 대기
+      this.envJobs = [];
+    } catch { /* 예열 실패 — 그냥 첫 렌더에서 컴파일 */ }
+    if (this.destroyed) return;
+    // 남은 소수의 변형(그림자 깊이·후처리 패스)은 로딩 화면 뒤에서 한 번 실제로 그려 마무리
+    // — 플레이 중 처음 나오는 것들(카탈로그)도 이때 플레이어 곁에 잠깐 세워 그림자 깊이 변형까지 만든다
+    try {
+      this.updateCamera(0);
+      if (catalog) {
+        const p = this.player.position; catalog.position.set(p.x, p.y, p.z);
+        catalog.traverse((o) => { o.frustumCulled = false; });
+        this.scene.add(catalog);
+      }
+      this.composer.render();
+    } catch { /* 무시 */ }
+    finally {
+      if (catalog) { if (this.fxWarm) catalog.remove(this.fxWarm.obj); this.scene.remove(catalog); } // 재질은 해제하지 않음(프로그램 유지 — 마지막 사용 재질이 dispose되면 셰이더가 지워진다)
+      if (this.fxWarm) { this.warmKeep.push(this.fxWarm.obj); this.fxWarm.release(); this.fxWarm = null; }
+    }
+    this.touchPrograms(); // 화면 밖이라 아직 한 번도 안 쓰인 프로그램의 '첫 사용' 동기 확인까지 로딩 화면 뒤에서
+    // 실제 해상도로 몇 프레임 더 그려 둔다 — 첫 실제 프레임들에서 그래픽 드라이버가 늦게 만드는 상태(렌더 타깃·셰이더 변형)
+    // 비용이 게임 화면이 아니라 로딩 화면 뒤에서 치러지게(배포판 측정: 시작 직후 수백 ms 프레임)
+    for (let i = 0; i < 3 && !this.destroyed; i++) {
+      await new Promise((r) => requestAnimationFrame(r));
+      try { this.updateCamera(0.016); this.composer.render(); } catch { /* 무시 */ }
+    }
+    if (this.destroyed) return;
+    this.touchPrograms();
+    mark("pre3");
+    this.ready = true; this.lastT = performance.now();
+    this.cb.onReady?.();
+  }
+  /**
+   * 컴파일된 프로그램의 '첫 사용'(유니폼·속성 위치 조회 — GPU 프로세스와 동기 왕복)을 미리 해 둔다.
+   * 컴파일이 끝났어도 처음 그리는 순간 이 왕복이 GPU 작업이 밀려 있으면 수십~수백 ms 걸려,
+   * 시작 직후 화면에 처음 들어오는 프롭마다 끊겼다. 이미 한 번 쓴 프로그램은 즉시 통과.
+   */
+  private touchedPrograms = new WeakSet<object>();
+  private touchPrograms() {
+    for (const p of (this.renderer.info.programs ?? []) as unknown as { getUniforms(): unknown; getAttributes(): unknown }[]) {
+      if (this.touchedPrograms.has(p)) continue;
+      this.touchedPrograms.add(p);
+      try { p.getUniforms(); p.getAttributes(); } catch { /* 무시 */ }
+    }
+  }
+  /** obj 의 텍스처를 한 프레임에 하나씩 GPU 로 미리 올린다(큰 텍스처 업로드가 한 프레임에 몰려 끊기지 않게) */
+  private async preuploadTextures(obj: THREE.Object3D) {
+    const set = new Set<THREE.Texture>();
+    obj.traverse((o) => {
+      const m = (o as THREE.Mesh).material; if (!m) return;
+      for (const mm of Array.isArray(m) ? m : [m]) for (const v of Object.values(mm)) if ((v as THREE.Texture)?.isTexture) set.add(v as THREE.Texture);
+    });
+    for (const t of set) {
+      if (this.destroyed) return;
+      const tp = this.renderer.properties.get(t) as { __version?: number };
+      if (t.version === 0 || tp.__version === t.version || !t.image) continue; // 이미 GPU 에 있음(또는 아직 올릴 이미지 없음) — 프레임 낭비 없이 통과
+      try { this.renderer.initTexture(t); } catch { /* 무시 — 실제 사용 때 업로드 */ }
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+  }
+  /**
+   * 플레이 중에 처음 등장하는 것들의 견본 — 첫 화면 장면엔 없어서 시작 예열에 안 잡히고, 등장 순간 셰이더 컴파일로 끊겼다.
+   * 실제 생성 코드와 같은 그림자 설정으로 만든다(receive/castShadow 가 셰이더 변형을 가른다).
+   */
+  private warmCatalog(): THREE.Group {
+    const g = new THREE.Group(); g.name = "warmCatalog";
+    const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material, cast = false) => { const m = new THREE.Mesh(geo, mat); m.castShadow = cast; g.add(m); };
+    // 투사체(fire: 그림자 없음) · 회전 오브
+    mesh(this.boltGeo, this.boltMat); mesh(this.arrowGeo, this.arrowMat); mesh(this.spreadGeo, this.spreadMat);
+    mesh(this.boltGeo, this.laserMat); mesh(this.spreadGeo, this.flameMat); mesh(this.orbGeo, this.orbMat);
+    // 픽업(dropPickup: 그림자 드리움)
+    mesh(this.xpGeo, this.xpMat, true); mesh(this.goldGeo, this.goldMat, true); mesh(this.healGeo, this.healMat, true); mesh(this.magnetGeo, this.magnetMat, true);
+    // 일반 몬스터(절차 템플릿 — spawnEnemy 와 같이 그림자 드리움. 드롭인 GLB 몬스터는 로드 시 prewarm)
+    for (const k of Object.keys(this.templates)) { const t = this.templates[k].clone(true); t.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; }); g.add(t); }
+    // 상자(spawnChest)
+    for (const k of ["silver", "gold"] as const) { const c = this.buildChest(k); c.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; }); g.add(c); }
+    return g;
+  }
+  /**
+   * 후처리 패스(블룸·출력·그레이딩) 재질 — 장면 그래프 밖이라 compileFor(장면)에 안 잡힌다.
+   * 각 패스 재질을 전체화면 사각형에 붙인 임시 장면으로, 그 패스가 실제로 그리는 대상(마지막 패스=화면, 나머지=버퍼) 기준 컴파일.
+   */
+  private compilePostFx(): Promise<unknown> {
+    const r = this.renderer, jobs: Promise<unknown>[] = [], prev = r.getRenderTarget();
+    // 실제 후처리가 쓰는 전체화면 삼각형과 같은 속성 구성(position + uv, 노멀 없음) — 노멀이 있으면 프로그램 키가 달라져 헛컴파일된다
+    const quad = new THREE.BufferGeometry(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    quad.setAttribute("position", new THREE.Float32BufferAttribute([-1, 3, 0, -1, -1, 0, 3, -1, 0], 3));
+    quad.setAttribute("uv", new THREE.Float32BufferAttribute([0, 2, 0, 0, 2, 0], 2));
+    const passes = this.composer.passes.filter((p) => p.enabled);
+    try {
+      passes.forEach((p, i) => {
+        const mats = new Set<THREE.Material>();
+        for (const v of Object.values(p) as unknown[]) {
+          if ((v as THREE.Material)?.isMaterial) mats.add(v as THREE.Material);
+          else if (Array.isArray(v)) for (const x of v) if ((x as THREE.Material)?.isMaterial) mats.add(x as THREE.Material);
+        }
+        if (!mats.size) return;
+        const s = new THREE.Scene(); for (const m of mats) s.add(new THREE.Mesh(quad, m));
+        r.setRenderTarget(i === passes.length - 1 ? null : this.composer.readBuffer);
+        jobs.push(r.compileAsync(s, cam));
+      });
+    } catch { /* 무시 — 첫 렌더에서 컴파일 */ }
+    finally { r.setRenderTarget(prev); }
+    return Promise.all(jobs).catch(() => {}).finally(() => quad.dispose());
+  }
+  /**
+   * obj(장면 전체 또는 새로 붙일 객체)의 셰이더를 실제 렌더와 같은 조건으로 비동기 병렬 컴파일.
+   * - 렌더타겟: 합성기 버퍼(선형·톤매핑 없음) — 화면 대상으로 컴파일하면 프로그램 키가 달라 실제 렌더 때 다시 컴파일된다
+   * - 외곽선 패스 변형까지 포함
+   */
+  private compileFor(obj: THREE.Object3D): Promise<unknown> {
+    const r = this.renderer, target = obj === this.scene ? null : this.scene;
+    const prev = r.getRenderTarget(), jobs: Promise<unknown>[] = [];
+    r.setRenderTarget(this.composer.readBuffer);
+    try {
+      jobs.push(r.compileAsync(obj, this.camera, target));
+      jobs.push(this.outline.compile(obj, this.camera, target));
+    } catch { /* 예열 실패는 무시(실제 등장 시 컴파일) */ }
+    finally { r.setRenderTarget(prev); }
+    return Promise.all(jobs).catch(() => {});
   }
   destroy() {
     this.destroyed = true;
@@ -3003,6 +3171,7 @@ export class Engine3D {
 
   // ----- 입력 -----
   private onKey(e: KeyboardEvent, down: boolean) {
+    if (!this.ready) return; // 로딩(셰이더 예열) 중엔 입력 무시 — ESC 로 일시정지된 채 시작하지 않게
     this.sfx.ensure();
     if (e.code === "Escape") { if (down) this.togglePause(); return; }
     if (e.code === "F3") { e.preventDefault(); if (down) this.toggleStats(); return; } // 개발용 FPS·draw call 계측 토글
@@ -3156,13 +3325,25 @@ export class Engine3D {
   // ----- 루프 -----
   private loop = (t: number) => {
     this.raf = requestAnimationFrame(this.loop);
+    if (!this.ready) { this.lastT = t; return; } // 셰이더 예열 중(로딩 화면) — 게임 시간도 흐르지 않음
     const rawDt = (t - this.lastT) / 1000;
     let dt = rawDt; this.lastT = t; if (dt > 0.05) dt = 0.05; else if (dt < 0) dt = 0; // 첫 프레임 rAF 시각이 start() 시각보다 이를 수 있음(음수 dt → 게임 시간 역행 방지)
+    const pr = this.perfRec, p0 = pr ? performance.now() : 0;
     if (this.mode === "playing") { this.update(dt); this.hudAccum += dt; if (this.hudAccum >= 0.1) { this.hudAccum = 0; this.pushHud(); } this.adaptQuality(rawDt); this.warmStep(); }
-    if (this.statsEl) this.renderer.info.reset(); // 프레임 시작 시 리셋 → 모든 패스 draw call 합산
+    const p1 = pr ? performance.now() : 0;
+    if (this.statsEl || pr) this.renderer.info.reset(); // 프레임 시작 시 리셋 → 모든 패스 draw call 합산
     this.updateCamera(dt); this.composer.render();
+    if (pr) { const p2 = performance.now(), r = this.renderer.info.render; pr.push({ t: this.time, upd: p1 - p0, ren: p2 - p1, gap: rawDt * 1000, calls: r.calls, tri: r.triangles, en: this.enemies.length, pr: this.prCur }); }
     if (this.statsEl) this.updateStats(dt);
   };
+  /** DEV 계측: 프레임마다 갱신·렌더 시간(ms)·draw call 기록 */
+  private perfRec: { t: number; upd: number; ren: number; gap: number; calls: number; tri: number; en: number; pr: number }[] | null = null;
+  private autopilot = false;
+  /** DEV 전용 — 자동 조종(배회) + 프레임 계측 시작. 실제 모델·스폰은 그대로(데모 모드와 다름). gap = 직전 프레임과의 실제 간격(ms) */
+  devPerf(): { t: number; upd: number; ren: number; gap: number; calls: number; tri: number; en: number; pr: number }[] {
+    this.autopilot = true; this.setGodMode(true); this.perfRec = [];
+    return this.perfRec;
+  }
   // 적응형 해상도 — 1.5초 평균 프레임시간이 길면(≈45fps 미만) pixelRatio를 0.125씩 낮추고, 충분히 빠르면(≈58fps 이상) 되돌림.
   private adaptQuality(rawDt: number) {
     if (rawDt <= 0 || rawDt > 0.25) return; // 탭 전환·일시정지 복귀 등 비정상 프레임 제외
@@ -3212,7 +3393,7 @@ export class Engine3D {
       this.hp = Math.min(this.maxHp, this.hp + this.regen * this.mod.heal * dt);
       if ((this.regenHudT -= dt) <= 0) { this.regenHudT = 0.5; this.pushHud(); }
     }
-    if (this.demo) this.demoPilot(dt);
+    if (this.demo || this.autopilot) this.demoPilot(dt);
     this.updatePlayer(dt); this.updateCoverLod(dt); this.updateSpawns(dt); this.updateWeapons(dt);
     this.updateProjectiles(dt); this.updateEnemies(dt); this.updateShocks(dt); this.updateBossFx(dt); this.updatePickups(dt);
     this.updatePortal(dt); this.updateChests(dt); this.updateParticles(dt); this.updateRings(dt); this.updateSlashes(dt); this.updateHitTexts(dt);
@@ -3507,7 +3688,8 @@ export class Engine3D {
     let tpl: EnemyTemplate | null = null;
     try { tpl = await loadEnemyTemplate("goblin"); } catch (e) { console.warn("[enemy-model] goblin 로드 오류:", e); }
     if (this.destroyed || !tpl) return;
-    this.goblinTpl = tpl; this.prewarm(tpl);
+    await this.prewarm(tpl); // 예열이 끝난 뒤에야 등장(그 전엔 소환 안 함) — 첫 등장 순간 컴파일 멈춤 방지
+    if (!this.destroyed) this.goblinTpl = tpl;
   }
   // 전 일반 몬스터 드롭인 로드 — public/models/enemies/<id>/ 에 GLB가 있으면 enemyTpls에 등록.
   // 실사 모델용으로 외곽선 OFF(outline=false). 없으면 절차적 폴백.
@@ -3516,7 +3698,8 @@ export class Engine3D {
     const queue = [...this.enemyTypes].sort((a, b) => a.minTime - b.minTime);
     const worker = async () => {
       for (let t = queue.shift(); t && !this.destroyed; t = queue.shift()) {
-        try { const tpl = await loadEnemyTemplate(t.id, false); if (!this.destroyed && tpl) { this.enemyTpls[t.id] = tpl; this.prewarm(tpl); } }
+        // 예열이 끝난 뒤에 등록 — 그 전까지는 절차적 몬스터로 스폰(로드 전과 같음). 로더는 기다리지 않고 다음 모델로
+        try { const tpl = await loadEnemyTemplate(t.id, false); const id = t.id; if (!this.destroyed && tpl) void this.prewarm(tpl).then(() => { if (!this.destroyed) this.enemyTpls[id] = tpl; }); }
         catch (e) { console.warn(`[enemy-model] ${t.id} 로드 오류:`, e); }
       }
     };
@@ -3527,17 +3710,21 @@ export class Engine3D {
   // → 예열 큐에 넣어 플레이 중 실제 장면 상태로 (1) 비동기 컴파일 후 (2) 4×4 오프스크린에 한 번 그려 모든 패스를 링크한다.
   // 예열 복제본의 재질은 해제하지 않고 보관 — 마지막 사용 재질이 dispose되면 three가 셰이더 프로그램을 지우므로,
   // 중간보스처럼 죽고(재질 해제) 40초 뒤 다시 나오는 적이 매번 재컴파일되던 끊김도 이것으로 사라진다.
-  private prewarm(tpl: EnemyTemplate) {
-    if (this.destroyed) return;
+  /** 예열 큐에 넣고, 예열(컴파일·첫 사용·한 번 그리기)이 끝나면 resolve */
+  private prewarm(tpl: EnemyTemplate): Promise<void> {
+    if (this.destroyed) return Promise.resolve();
     const o = skeletonClone(tpl.root);
     o.traverse((c) => { if ((c as THREE.Mesh).isMesh) c.castShadow = true; });
-    this.warmQ.push(o);
+    return this.warmObject(o);
   }
-  private warmQ: THREE.Object3D[] = []; private warmBusy = false; private warmRT: THREE.WebGLRenderTarget | null = null;
+  private warmObject(o: THREE.Object3D): Promise<void> {
+    return new Promise((done) => { this.warmQ.push({ o, done }); });
+  }
+  private warmQ: { o: THREE.Object3D; done: () => void }[] = []; private warmBusy = false; private warmRT: THREE.WebGLRenderTarget | null = null;
   private warmKeep: THREE.Object3D[] = [];
   private warmStep() {
     if (this.warmBusy || this.warmQ.length === 0 || this.time < 0.3 || this.destroyed) return;
-    const o = this.warmQ.shift()!; this.warmBusy = true;
+    const { o, done } = this.warmQ.shift()!; this.warmBusy = true;
     o.traverse((c) => { c.frustumCulled = false; });
     const p = this.player.position; o.position.set(p.x, p.y, p.z);
     const draw = () => {
@@ -3547,21 +3734,20 @@ export class Engine3D {
       this.renderer.setRenderTarget(this.warmRT ??= new THREE.WebGLRenderTarget(4, 4));
       try { this.outline.render(this.scene, this.camera); }
       catch { /* 예열 실패는 무시(실제 등장 시 컴파일) */ }
-      finally { this.renderer.setRenderTarget(prev); this.scene.remove(o); this.warmKeep.push(o); this.warmBusy = false; }
+      finally { this.renderer.setRenderTarget(prev); this.scene.remove(o); this.warmKeep.push(o); this.warmBusy = false; done(); }
     };
-    let pr: Promise<unknown>;
-    try { pr = this.renderer.compileAsync(o, this.camera, this.scene); } catch { pr = Promise.resolve(); }
-    pr.then(draw, draw);
+    // 텍스처를 한 프레임에 하나씩 올리고 → 병렬 컴파일 → 첫 사용 확인 → 한 번 그려 남은 변형(그림자 깊이) 링크
+    void Promise.all([this.compileFor(o), this.preuploadTextures(o)]).then(() => { if (!this.destroyed) this.touchPrograms(); }).then(draw, draw);
   }
   /** 이펙트 재질 전종 + 피격 텍스트 스프라이트 예열(첫 스킬 순간의 컴파일 끊김 방지) */
   private queueFxWarm() {
     const w = this.vfx.warmGroup();
     this.hitSpriteKeep.map = this.makeTextTexture("!", "#ffffff");
     const sp = new THREE.Sprite(this.hitSpriteKeep); sp.scale.setScalar(0.001); w.obj.add(sp);
-    this.warmQ.push(w.obj);
-    // 그룹은 warmKeep에 남지만 이펙트 재질은 풀로 돌려 재사용
-    const t = setInterval(() => { if (this.destroyed || this.warmKeep.includes(w.obj)) { clearInterval(t); w.release(); } }, 250);
+    // 시작 예열(prepareFirstFrame)에서 카탈로그와 함께 컴파일·한 번 그린 뒤 이펙트 재질을 풀로 돌려 재사용
+    this.fxWarm = w;
   }
+  private fxWarm: { obj: THREE.Object3D; release: () => void } | null = null;
   // 피격 텍스트 스프라이트 셰이더 유지용(절대 dispose하지 않음 — 모든 텍스트가 사라질 때마다 프로그램이 지워지던 문제)
   private hitSpriteKeep = new THREE.SpriteMaterial({ map: null, transparent: true, depthWrite: false, depthTest: false });
   // 사신(중간보스) 리깅 템플릿 로드 — 버텍스컬러라 외곽선 유지
@@ -3569,11 +3755,11 @@ export class Engine3D {
     let tpl: EnemyTemplate | null = null;
     try { tpl = await loadEnemyTemplate("reaper", false); } catch (e) { console.warn("[enemy-model] reaper 로드 오류:", e); }
     if (this.destroyed || !tpl) return;
-    this.reaperTpl = tpl; this.prewarm(tpl);
     // 실제 중간보스와 같은 경로(재질 복제 + 믹서)로 만든 인스턴스도 예열 — 낫 피벗 등 템플릿 외 부착물 포함
     const a = this.makeAnimatedClone(tpl, REAPER_SKILLS.map((s) => tpl.anims.find((c) => s.clip.test(c.name)) ?? null));
     a.obj.scale.setScalar(2.7 * REAPER_MODEL_HEIGHT); a.obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
-    this.warmQ.push(a.obj);
+    await Promise.all([this.prewarm(tpl), this.warmObject(a.obj)]); // 예열이 끝난 뒤 등록(그 전 소환은 절차적 사신)
+    if (!this.destroyed) this.reaperTpl = tpl;
   }
   // 스테이지 최종보스 모델 로드(있는 것만; 없으면 절차적 buildBoss 폴백).
   // 현재 스테이지 보스만 로드 — 예전엔 시작하자마자 8종 보스(~50MB)를 전부 받아 맵/몬스터 로딩과 대역폭을 다퉜다.
@@ -3635,7 +3821,8 @@ export class Engine3D {
     if (this.demo || this.destroyed || this.bossTpls[kind] || this.bossLoading.has(kind)) return Promise.resolve();
     this.bossLoading.add(kind);
     return loadEnemyTemplate(`boss_${kind}`, false)
-      .then((t) => { if (t && !this.destroyed) { this.bossTpls[kind] = t; this.prewarm(t); if (kind === "final1") this.warmPlanet(); } })
+      // 예열이 끝난 뒤 등록 → 이 Promise 를 기다려 소환하는 웨이브 보스는 이미 컴파일된 상태로 등장
+      .then((t) => (t && !this.destroyed ? this.prewarm(t).then(() => { if (this.destroyed) return; this.bossTpls[kind] = t; if (kind === "final1") this.warmPlanet(); }) : undefined))
       .catch((e) => console.warn(`[enemy-model] boss_${kind} 로드 오류:`, e))
       .finally(() => this.bossLoading.delete(kind));
   }
@@ -5318,7 +5505,7 @@ export class Engine3D {
     for (const [geo, mat] of [[K.geo, K.crust], [K.geo, K.atmo], [K.ringGeo, K.ring], [K.debGeo, K.debMat], [K.geo, K.warn], [K.beamGeo, K.beam]] as [THREE.BufferGeometry, THREE.Material][]) {
       const m = new THREE.Mesh(geo, mat); m.scale.setScalar(0.001); g.add(m);
     }
-    this.warmQ.push(g);
+    void this.warmObject(g);
   }
   /** 비상 → 체공 → 착지 (매 프레임) */
   private planetFlight(e: Enemy, sk: BossSkill, el: number) {
@@ -6783,8 +6970,13 @@ export class Engine3D {
     this.proceduralGroup = m.group;
     root.add(m.group);
     this.toonify(root);
-    this.loadRealModel(root);
+    this.charModelP = this.loadRealModel(root).catch(() => {});
   }
+  /** 플레이어 실모델 로드·부착 완료(없거나 실패해도 끝나면 resolve) — 시작 예열이 기다린다 */
+  private charModelP: Promise<unknown> = Promise.resolve();
+  /** 맵 비동기 구성(GLB 프롭·지면 커버·랜드마크) — 시작 예열이 (상한 시간까지) 기다린 뒤 한 번 더 컴파일 */
+  private envJobs: Promise<unknown>[] = [];
+  private envJob(p: Promise<unknown>) { this.envJobs.push(p.catch(() => {})); }
   // 실제 3D 모델(Mixamo FBX)이 public/models/<id>/ 에 있으면 도형을 대체
   private async loadRealModel(root: THREE.Group) {
     if (this.demo) return; // 메뉴 배경 데모는 도형 유지
@@ -6792,6 +6984,9 @@ export class Engine3D {
     try { model = await loadCharacterModel(this.charId); } catch (e) { console.warn(`[char-model] "${this.charId}" 로드 중 오류:`, e); model = null; }
     if (this.destroyed) { model?.dispose(); return; }
     if (!model) return; // 파일 없음 → 도형 폴백 유지
+    // 붙이기 전에 셰이더를 병렬 컴파일 — 모델이 나타나는 순간 1~2초 멈추던 원인(그동안은 도형 모델이 대신 보임)
+    await this.compileFor(model.group);
+    if (this.destroyed) { model.dispose(); return; }
     if (this.proceduralGroup) this.proceduralGroup.visible = false; // 도형 숨김
     root.position.y = 0; root.rotation.z = 0;
     root.add(model.group);

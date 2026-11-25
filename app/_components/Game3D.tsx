@@ -94,25 +94,37 @@ export default function Game3D({ opts, challenge, rankLabel, onExit, onEarnedSil
     setBuild(engineRef.current?.getBuildInfo() ?? null);
   }, [phase]);
 
+  // 로딩 화면 — 엔진이 셰이더 예열·맵 구성을 끝내면(onReady) 걷힌다
+  const [ready, setReady] = useState(false);
+  const [veilGone, setVeilGone] = useState(false);
+  useEffect(() => { if (!ready) return; const id = window.setTimeout(() => setVeilGone(true), 420); return () => window.clearTimeout(id); }, [ready]);
+
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    setHud(null); setPhase("playing"); setResult(null); setReward(null); setShopOpen(false); awarded.current = false; stageClearedRef.current = false;
+    setHud(null); setPhase("playing"); setResult(null); setReward(null); setShopOpen(false); awarded.current = false; stageClearedRef.current = false; setReady(false); setVeilGone(false);
 
-    const engine = new Engine3D(host, {
-      onHud: (h) => setHud(h),
-      onLevelUp: (c) => { setChoices(c); setRerolls(engine.getRerollsLeft()); setRollSeq((n) => n + 1); rollShownAt.current = performance.now(); setPhase("levelup"); },
-      onGameOver: (r) => { setResult(r); setPhase("over"); },
-      onPause: (paused) => setPhase(paused ? "paused" : "playing"),
-      onMiniKill: () => onMiniKill?.(),
-      onNotice: (text, kind) => setNotice({ text, kind: kind ?? "legend" }),
-    }, opts);
-    engineRef.current = engine;
-    if (process.env.NODE_ENV !== "production") (window as unknown as { __eng?: unknown }).__eng = engine; // dev: 헤드리스 검증용
-    engine.start();
-    onStart?.(); // 서버에 판 시작 기록(시작 시각 기준으로 결과를 검증)
-    if (godRef.current) engine.setGodMode(true);
-    return () => { engine.destroy(); engineRef.current = null; };
+    // 엔진 생성(맵 구성 1~2초 동기 작업)은 로딩 화면이 한 번 그려진 뒤에 — 클릭으로 시작하면 React 가 화면을 그리기 전에
+    // 이펙트를 실행해, 메뉴가 멈춘 채로 보였다. 두 프레임 뒤면 로딩 화면이 이미 그려져 있다(애니메이션은 합성 스레드라 계속 움직임).
+    let engine: Engine3D | null = null, cancelled = false, raf2 = 0;
+    const raf1 = requestAnimationFrame(() => { raf2 = requestAnimationFrame(() => {
+      if (cancelled) return;
+      const eng: Engine3D = new Engine3D(host, {
+        onHud: (h) => setHud(h),
+        onLevelUp: (c) => { setChoices(c); setRerolls(eng.getRerollsLeft()); setRollSeq((n) => n + 1); rollShownAt.current = performance.now(); setPhase("levelup"); },
+        onGameOver: (r) => { setResult(r); setPhase("over"); },
+        onPause: (paused) => setPhase(paused ? "paused" : "playing"),
+        onMiniKill: () => onMiniKill?.(),
+        onNotice: (text, kind) => setNotice({ text, kind: kind ?? "legend" }),
+        onReady: () => setReady(true),
+      }, opts);
+      engine = eng; engineRef.current = eng;
+      if (process.env.NODE_ENV !== "production") (window as unknown as { __eng?: unknown }).__eng = eng; // dev: 헤드리스 검증용
+      eng.start();
+      onStart?.(); // 서버에 판 시작 기록(시작 시각 기준으로 결과를 검증)
+      if (godRef.current) eng.setGodMode(true);
+    }); });
+    return () => { cancelled = true; cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); engine?.destroy(); engineRef.current = null; };
     // opts는 생성 시에만 사용 — 중간에 바뀌어도 엔진을 재생성하지 않음
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId]);
@@ -534,6 +546,7 @@ export default function Game3D({ opts, challenge, rankLabel, onExit, onEarnedSil
 
       {/* 게임 오버 */}
       {phase === "over" && result && <GameOverPanel result={result} gold={countSilver} reward={reward} rankLabel={rankLabel} trial={challenge?.title} onRestart={restart} onExit={() => onExit?.()} />}
+      {!veilGone && <LoadingVeil done={ready} tip={LOAD_TIPS[runId % LOAD_TIPS.length]} trial={challenge?.title} />}
     </div>
   );
 }
@@ -776,6 +789,54 @@ function FinalBossBar({ name, hp, max }: { name: string; hp: number; max: number
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ===== 전장 입장 로딩 화면 — 셰이더 예열·맵 구성 동안(첫 방문 수 초, 다음부턴 브라우저 셰이더 캐시로 짧아짐) =====
+const LOAD_TIPS = [
+  "Space를 두 번 누르면 공중에서 한 번 더 뛸 수 있는 특성이 있습니다.",
+  "중간보스를 처치하면 열쇠가 나옵니다 — 상자는 열쇠로 엽니다.",
+  "황금 상자는 강력한 전설 스킬을 주지만, 필드의 적도 함께 강해집니다.",
+  "보스의 충격파는 점프로 피할 수 있습니다.",
+  "자석을 주우면 필드에 흩어진 경험치와 골드를 한 번에 끌어옵니다.",
+  "강화 선택지는 1·2·3 키로 고르고, R 로 새로고침할 수 있습니다(판당 3회).",
+  "ESC 메뉴에서 보유 버프와 현재 능력치를 확인할 수 있습니다.",
+];
+/** 로딩 막 — 동작은 transform/opacity 만(메인 스레드가 맵을 만드는 동안에도 합성 스레드에서 부드럽게 움직임) */
+function LoadingVeil({ done, tip, trial }: { done: boolean; tip: string; trial?: string }) {
+  return (
+    <div aria-live="polite" aria-busy={!done}
+      className="absolute inset-0 z-[60] flex flex-col items-center justify-center transition-opacity duration-[400ms]"
+      style={{ opacity: done ? 0 : 1, pointerEvents: done ? "none" : "auto", background: "radial-gradient(120% 90% at 50% 45%, #15110c 0%, #090706 55%, #030202 100%)" }}>
+      <style>{`
+        @keyframes lvSweep { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
+        @keyframes lvTurn { to { transform: rotate(360deg); } }
+        @keyframes lvBreath { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
+        @media (prefers-reduced-motion: reduce) { .lv-anim { animation: none !important; } }
+      `}</style>
+      {/* 룬 문양 — 아주 느리게 도는 청동 고리 */}
+      <svg viewBox="0 0 120 120" className="lv-anim h-24 w-24" style={{ animation: "lvTurn 14s linear infinite", filter: "drop-shadow(0 3px 6px rgba(0,0,0,0.9))" }} aria-hidden>
+        <defs><linearGradient id="lvB" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#f0d79c" /><stop offset="0.5" stopColor="#9c7840" /><stop offset="1" stopColor="#4a3416" /></linearGradient></defs>
+        <circle cx="60" cy="60" r="52" fill="none" stroke="url(#lvB)" strokeWidth="2.5" />
+        <circle cx="60" cy="60" r="44" fill="none" stroke="#6a5230" strokeWidth="1" strokeDasharray="2 5" />
+        {Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * Math.PI * 2; return <path key={i} d={`M${(60 + Math.cos(a) * 52).toFixed(2)} ${(60 + Math.sin(a) * 52).toFixed(2)} L${(60 + Math.cos(a) * 40).toFixed(2)} ${(60 + Math.sin(a) * 40).toFixed(2)}`} stroke="url(#lvB)" strokeWidth="2" />; })}
+        <path d="M60 30 L84 60 L60 90 L36 60 Z" fill="#140e08" stroke="url(#lvB)" strokeWidth="2" />
+        <path d="M60 42 L72 60 L60 78 L48 60 Z" fill="#5a120c" stroke="#e0b878" strokeWidth="0.8" />
+      </svg>
+      <div className="lv-anim mt-5 text-[22px] tracking-[0.3em]" style={{ fontFamily: "var(--font-title), 'Nanum Myeongjo', serif", fontWeight: 800, color: "#e7cf9c", textShadow: "0 -1px 0 #000, 0 2px 6px rgba(0,0,0,0.9)", animation: "lvBreath 2.4s ease-in-out infinite" }}>
+        {trial ? "시련의 문을 여는 중" : "전장으로 향하는 중"}
+      </div>
+      {trial && <div className="mt-1 text-[13px] font-bold" style={{ color: "#c9a45c" }}>{trial}</div>}
+      {/* 진행 홈 — 청동 테 안에서 빛줄기가 흐른다(진행률을 알 수 없는 작업이라 무한 표시) */}
+      <div className="mt-5 overflow-hidden rounded-[2px] p-px" style={{ width: "min(72vw, 320px)", height: 10, background: "linear-gradient(180deg,#a8854c,#3e2c14 60%,#8a6a3a)" }}>
+        <div className="relative h-full w-full overflow-hidden rounded-[1px]" style={{ background: "linear-gradient(180deg,#050403,#16130f)", boxShadow: "inset 0 1px 2px rgba(0,0,0,0.95)" }}>
+          <div className="lv-anim absolute inset-y-0 left-0 w-2/5" style={{ background: "linear-gradient(90deg,transparent,#d9a948 45%,#fff0c8 50%,#d9a948 55%,transparent)", animation: "lvSweep 1.5s cubic-bezier(.45,.05,.55,.95) infinite", willChange: "transform" }} />
+        </div>
+      </div>
+      <p className="mt-6 text-center text-[13px] leading-5" style={{ color: UI.dim, maxWidth: "min(86vw, 460px)" }}>
+        <span className="font-bold" style={{ color: "#b89a66", marginRight: 8 }}>TIP</span>{tip}
+      </p>
     </div>
   );
 }

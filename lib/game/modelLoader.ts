@@ -80,12 +80,25 @@ function cutClip(clip: THREE.AnimationClip | null, cut?: ClipCut): THREE.Animati
   return clip && cut ? resampleClip(clip, cut.from, cut.to) : clip;
 }
 
-// 파일 존재 확인(HEAD) — 결과를 세션 동안 캐시해 재시작·챕터 이동 때 같은 404/200 왕복을 반복하지 않는다.
+// 파일 존재 확인 — 결과를 세션 동안 캐시해 재시작·챕터 이동 때 같은 확인을 반복하지 않는다.
+// 배포판: 빌드 때 만든 목록(public/models/manifest.json, tools/gen-model-manifest.mjs)으로 판정 → 파일마다 HEAD 왕복(대형 맵 100여 회) 없음.
+// 개발 서버·목록 없음/실패: 예전처럼 HEAD 요청(개발 중 모델을 넣고 빼도 바로 반영).
 const existsCache = new Map<string, Promise<boolean>>();
+let manifestP: Promise<Set<string> | null> | null = null;
+function modelManifest(): Promise<Set<string> | null> {
+  if (process.env.NODE_ENV !== "production") return Promise.resolve(null);
+  return (manifestP ??= fetch("/models/manifest.json")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j: { files?: string[] } | null) => (Array.isArray(j?.files) ? new Set(j.files.map((f) => `/models/${f}`)) : null))
+    .catch(() => null));
+}
 function exists(url: string): Promise<boolean> {
   let p = existsCache.get(url);
   if (!p) {
-    p = fetch(url, { method: "HEAD" }).then((r) => r.ok, () => false);
+    p = modelManifest().then((m) => {
+      if (m) { try { return m.has(decodeURIComponent(url)); } catch { /* 디코드 실패 → HEAD */ } }
+      return fetch(url, { method: "HEAD" }).then((r) => r.ok, () => false);
+    });
     existsCache.set(url, p);
   }
   return p;
@@ -629,6 +642,33 @@ function flattenRootMotion(clip: THREE.AnimationClip): THREE.AnimationClip {
   return clip;
 }
 
+/**
+ * 큰 텍스처를 maxSize 로 줄인다(원본 파일은 그대로, 로드 시점에만).
+ * 고디테일 프롭 GLB 들이 2048² 텍스처 3장씩(색·노멀·러프니스)을 가져 대형 맵에서 GPU 메모리 ~600MB · 업로드/밉맵 생성이
+ * 시작 직후 수백 ms 끊김을 만들었다. 게임 카메라 거리에선 1024 와 구분되지 않는다.
+ * createImageBitmap 리사이즈는 메인 스레드 밖에서 처리된다.
+ */
+async function capTextures(root: THREE.Object3D, maxSize = 1024): Promise<void> {
+  if (typeof createImageBitmap !== "function") return;
+  const seen = new Set<THREE.Texture>();
+  root.traverse((o) => {
+    const m = (o as THREE.Mesh).material; if (!m) return;
+    for (const mm of Array.isArray(m) ? m : [m]) for (const v of Object.values(mm)) if ((v as THREE.Texture)?.isTexture) seen.add(v as THREE.Texture);
+  });
+  await Promise.all([...seen].map(async (t) => {
+    const img = t.image as ImageBitmap | HTMLImageElement | undefined;
+    const w = img?.width ?? 0, h = img?.height ?? 0;
+    if (!img || Math.max(w, h) <= maxSize) return;
+    const k = maxSize / Math.max(w, h);
+    try {
+      // GLTFLoader 와 같은 옵션(색공간 변환·프리멀티플라이 없음) — 색이 달라지지 않게
+      const small = await createImageBitmap(img, { resizeWidth: Math.round(w * k), resizeHeight: Math.round(h * k), resizeQuality: "high", premultiplyAlpha: "none", colorSpaceConversion: "none" });
+      if ("close" in img && typeof img.close === "function") img.close();
+      t.image = small; t.needsUpdate = true;
+    } catch { /* 실패하면 원본 크기 유지 */ }
+  }));
+}
+
 // 환경 프롭(나무/바위/풀 등) GLB 로드 — 유닛 키(1.0)로 정규화한 템플릿 반환(복제해서 배치)
 // 템플릿은 세션 동안 캐시(호출부는 항상 clone 해서 쓰므로 공유 안전).
 const envModelCache = new Map<string, Promise<THREE.Group | null>>();
@@ -643,6 +683,7 @@ async function loadEnvModelImpl(name: string): Promise<THREE.Group | null> {
   const gltf = await new Promise<GLTF>((res, rej) => gltfL.load(url, res, undefined, rej)).catch(() => null);
   if (!gltf) return null;
   const root = gltf.scene;
+  await capTextures(root, 1024); // 2048² 프롭 텍스처 → 1024(GPU 메모리·업로드 1/4)
   let box = new THREE.Box3().setFromObject(root);
   const size = new THREE.Vector3(); box.getSize(size);
   const s = size.y > 0.0001 ? 1 / size.y : 1;
