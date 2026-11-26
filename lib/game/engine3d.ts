@@ -42,6 +42,7 @@ import { TRAIT_BY_ID, TRAIT_EVO, EVO_LV, TRAIT_TRANS, TRANS_LV, TRANS_COLOR, tra
 import { loadCharacterModel, loadEnemyTemplate, loadEnvModel, loadTerrainModel, loadInstanceTemplate, loadMergedTemplate, type LoadedCharModel, type EnemyTemplate } from "./modelLoader";
 import { StageField, stageRawHeight, makeDetailNormal, applyGroundGlow, meadowPathD, type StageCollider } from "./stageWorld";
 import { buildStageWorld } from "./stageLandmarks";
+import { buildTrialWorld, trialHeight, TRIAL_ARENA, TRIAL_NAME, TRIAL_PRESET, TRIAL_SUN_DIR } from "./trialWorld";
 
 // 툰 외곽선(OutlineEffect)으로 씬을 렌더해 컴포저 버퍼에 쓰는 커스텀 패스.
 // 이후 UnrealBloomPass가 발광을 합성한다.
@@ -98,6 +99,7 @@ export interface Engine3DCallbacks {
   onMiniKill?: () => void;
   onNotice?: (text: string, kind?: "legend" | "evolve" | "transcend") => void; // 전설 전환/진화/초월 알림
   onReady?: () => void; // 첫 화면 준비 완료(셰이더 예열 끝) — 그 전까진 로딩 화면
+  onLoadProgress?: (p: number, label: string) => void; // 로딩 진행(0~1)과 지금 하는 일 — 로딩 화면 진행 막대
 }
 
 type Mode = "playing" | "levelup" | "paused" | "gameover";
@@ -128,6 +130,7 @@ export interface EngineOptions {
   eliteMult?: number;        // 정예 몬스터 출현 확률 배율
   healMult?: number;         // 모든 회복(회복 아이템·웨이브 회복·재생) 배율. 0이면 회복 아이템이 나오지 않음
   survivalBossEvery?: number; // 오래 생존하기 보스 강림 주기(초, 기본 150)
+  trial?: boolean;            // 주간 도전 전용 맵 「시련의 원형투기장」(survival 과 함께) — lib/game/trialWorld.ts
 }
 
 interface Parts { legL?: THREE.Object3D; legR?: THREE.Object3D; armL?: THREE.Object3D; armR?: THREE.Object3D; }
@@ -509,6 +512,7 @@ export class Engine3D {
   // 초원(테마0) 전용: Height Map 기반 지형 + 흙길/개울 커브. heightmap이 있으면 terrainHeight가 이를 샘플.
   private arena = ARENA_BASE; // 맵 반경(모드별)
   private realm = false;      // 오래 생존하기 전용 대형 맵(왕국 랜드마크·시네마틱 그레이딩)
+  private trial = false;      // 주간 도전 전용 맵(시련의 원형투기장 — 절차 지형·건축·일식 하늘)
   /** 식생 밀도 배수 — 대형 맵에서 면적이 늘어난 만큼(멀리 있는 타일은 거리 컷으로 숨기므로 비용은 제한적) */
   private get densK() { return this.realm ? 1.7 : 1; }
   /** 지형 판의 아레나 바깥 여유 폭(양쪽 합) — 대형 맵은 산자락이 원경 산맥 발치까지 이어지도록 넓게 */
@@ -563,7 +567,10 @@ export class Engine3D {
     this.themeIndex = opts.startTheme != null ? ((opts.startTheme % THEMES.length) + THEMES.length) % THEMES.length : Math.floor(Math.random() * THEMES.length);
     // 오래 생존하기: 전용 대형 맵 「태초의 왕국」 — 초원(높이맵) 파이프라인 위에 반경 220의 광역 월드 + 왕국 랜드마크
     if (this.survival) { this.themeIndex = 0; this.realm = true; this.arena = REALM_ARENA; this.hmN = 400; }
+    // 주간 도전: 같은 생존 규칙 + 전용 맵(원형 투기장). 테마 번호는 환경 외 용도(몬스터 등)만 쓰이므로 용암(붉은 톤)으로 둔다
+    if (this.survival && opts.trial) { this.trial = true; this.realm = false; this.arena = TRIAL_ARENA; this.themeIndex = 3; }
     this.theme = THEMES[this.themeIndex];
+    if (this.trial) this.theme = { ...this.theme, name: TRIAL_NAME, fog: TRIAL_PRESET.fog, water: [] };
 
     // antialias 끔: 실제 렌더는 컴포저의 MSAA 렌더타겟에서 이뤄지고 캔버스엔 최종 합성만 그려 기본 프레임버퍼 MSAA는 낭비였다.
     // 고DPI(레티나·4K) 화면에서 픽셀 수가 4배가 되지 않도록 pixelRatio 상한 1.5 + 적응형 해상도.
@@ -733,6 +740,7 @@ export class Engine3D {
 
   // ----- 지형/환경 -----
   private terrainHeight(x: number, z: number): number {
+    if (this.trial) return trialHeight(x, z); // 주간 도전 투기장(해석식 — 시각 메시와 같은 함수)
     // 초원(테마0): Height Map 기반 — 시각 메시와 물리(이동/충돌/몬스터)가 동일 소스를 공유
     if (this.themeIndex === 0 && this.heightmap) return this.sampleHeightmap(x, z);
     // 스테이지 1~8: 테마별 고유 거시 지형(숲 초지/사구/빙하/용암 강·화산/늪/동굴 벽/뿌리 능선/메사) — 맵 끝은 자연 경계로 솟음
@@ -766,6 +774,7 @@ export class Engine3D {
     }
   }
   private inWater(x: number, z: number): boolean {
+    if (this.trial) return false;
     if (this.themeIndex === 0 && this.heightmap) return this.grStreamDist(x, z) < 4.2 || (this.realm && Math.hypot(x - RL_LAKE.x, z - RL_LAKE.z) < RL_LAKE.r + 1.5); // 초원: 개울(+대형 맵 호수)
     if (this.stageField && this.stageField.theme === this.themeIndex) return this.stageField.water(x, z); // 용암 강/독 늪/빙판 호수
     for (const w of this.theme.water) { const dx = x - w.x, dz = z - w.z; if (dx * dx + dz * dz < w.r * w.r) return true; }
@@ -1155,6 +1164,7 @@ export class Engine3D {
     this.tileKeep = []; this.terrainTiles = [];
     this.envGroup.clear(); this.coverChunks = []; this.realmAnim = [];
     this.grWater = undefined; this.grWaterBase = undefined; this.grWaterUniforms = undefined; this.grWindUniforms = undefined; this.grSparkle = undefined; this.grMist = undefined; this.grMistSpeed = undefined; this.ambPts = undefined; this.ambVel = undefined; this.lavaUniforms = undefined; // 이전 개울/폭포/파티클/용암 참조 해제
+    if (this.trial) { this.buildTrialEnvironment(); return; }
     // 대형 맵(오래 생존하기 · 테마0): Height Map 초원 / 스테이지 1~8: 테마별 StageField(1m 격자로 구운 고유 지형)
     const legacyGrass = this.themeIndex === 0 && this.realm;
     if (legacyGrass) { this.buildHeightmap(); this.stageField = null; }
@@ -1342,6 +1352,34 @@ export class Engine3D {
     this.tileEnvironment(this.envGroup); // 맵 전체 병합 메시·대량 인스턴스 → 칸별 컬링
     this.autoCollidePass(8);    // 랜드마크 자동 충돌체 — 프레임당 8ms씩 이어서(포털 이동 순간 멈춤 최소화, 시작 지점은 항상 비어 있음). 늦게 붙는 GLB 프롭은 1초마다 추가 스캔
     this.warmEnvironment();     // 환경 셰이더 예열(첫 등장 멈춤 방지)
+  }
+  // 주간 도전 「시련의 원형투기장」 — 지형·건축·하늘·조명·IBL 을 trialWorld 가 만들고, 여기선 전역 조명/안개/그림자 범위와
+  // 엔진 공용 후처리(칸별 컬링 · 자동 충돌체 · 셰이더 예열)만 맡는다
+  private buildTrialEnvironment() {
+    this.heightmap = null; this.stageField = null;
+    this.stageColliders = []; this.resetAutoColliders(); this.prevGroundH = NaN;
+    const P = TRIAL_PRESET;
+    this.scene.fog = new THREE.Fog(P.fog, P.fogNear, P.fogFar); this.scene.background = new THREE.Color(P.fog);
+    this.sun.color.setHex(P.sun); this.sun.intensity = P.si; this.sun.shadow.radius = P.sr;
+    // 낮은 석양빛 → 긴 그림자. 해를 멀리(170m) 두고 그림자 깊이를 넉넉히 — 해 쪽 관중석·석상의 그림자도 잘리지 않게
+    const sc = this.sun.shadow.camera; sc.left = -78; sc.right = 78; sc.top = 78; sc.bottom = -78; sc.near = 1; sc.far = 430; sc.updateProjectionMatrix();
+    this.sun.position.copy(TRIAL_SUN_DIR).multiplyScalar(170); this.sun.target.position.set(0, 0, 0); this.sun.target.updateMatrixWorld();
+    this.hemi.color.setHex(P.hs); this.hemi.groundColor.setHex(P.hg); this.hemi.intensity = P.hi;
+    this.ambient.color.setHex(P.am); this.ambient.intensity = P.ai;
+    this.colliders = [];
+    const built = buildTrialWorld({
+      group: this.envGroup, colliders: this.stageColliders, anim: this.realmAnim, renderer: this.renderer,
+      aniso: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+      focus: { player: this.player.position, camera: this.camera.position },
+    });
+    this.colliders.push(...this.stageColliders);
+    this.terrainMesh = built.ground;
+    this.disposeEnvMap();
+    if (built.envRT) { this.envRT = built.envRT; this.scene.environment = built.envRT.texture; this.scene.environmentIntensity = P.envI; }
+    this.propGroup = new THREE.Group(); this.envGroup.add(this.propGroup);
+    this.tileEnvironment(this.envGroup);
+    this.autoCollidePass(8);
+    this.warmEnvironment();
   }
   // 초원 개울 — 중심선을 따라 리본 메시(수면은 지형 등고선을 따름). 물결 애니메이션 + 반짝임(물방울 빛) + 나무다리.
   private buildGrasslandStream() {
@@ -2982,26 +3020,42 @@ export class Engine3D {
   private ready = false;
   private async prepareFirstFrame() {
     const mark = (n: string) => { if (this.perfRec) performance.mark(`eng:${n}`); };
+    const prog = (p: number, label: string) => { if (!this.destroyed) this.cb.onLoadProgress?.(Math.max(0, Math.min(1, p)), label); };
     let catalog: THREE.Group | null = null;
     try {
       mark("pre0");
+      prog(0.3, "셰이더를 벼리는 중"); // 여기까지(맵·지형 생성) 약 30%
       this.scene.updateMatrixWorld(true);
       catalog = this.warmCatalog();
       if (this.fxWarm) catalog.add(this.fxWarm.obj); // 전투 이펙트 재질 전종
       const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      // 진행 추적 — 셰이더(3) 30% · 영웅 10% · 맵 구성 10% · 몬스터 10%. 라벨은 아직 남은 일 중 앞선 것
+      const envN = Math.max(1, this.envJobs.length);
+      let sh = 0, hero = 0, env = this.envJobs.length ? 0 : envN, mob = 0; // 비동기 맵 작업이 없는 맵(투기장)은 처음부터 완료
+      const step = () => prog(0.3 + (sh / 3) * 0.3 + hero * 0.1 + (env / envN) * 0.1 + mob * 0.1,
+        sh < 3 ? "셰이더를 벼리는 중" : !hero ? "영웅을 깨우는 중" : env < envN ? "전장을 세우는 중" : !mob ? "몬스터를 깨우는 중" : "빛과 그림자를 맞추는 중");
+      const track = (pr: Promise<unknown>, on: () => void) => pr.then(() => { on(); step(); });
+      // 로딩 중에도 몬스터 예열 큐를 돌린다(평소엔 플레이 중에만 돎) — 한 번에 하나, 프레임 간격으로
+      let pumping = !this.demo;
+      void (async () => { while (pumping && !this.destroyed) { this.warmStep(true); await wait(16); } })();
       const all = Promise.all([
-        this.compileFor(this.scene), this.compileFor(catalog), this.compilePostFx(),
+        track(this.compileFor(this.scene), () => sh++), track(this.compileFor(catalog), () => sh++), track(this.compilePostFx(), () => sh++),
         // 플레이어 실모델·맵 프롭(내려받기·컴파일)까지 기다려 시작 직후 모델 교체·컴파일 멈춤을 없앤다 — 늦으면 그대로 시작
-        Promise.race([this.charModelP, wait(6000)]),
-        Promise.race([Promise.all(this.envJobs), wait(7000)]),
+        track(Promise.race([this.charModelP, wait(6000)]), () => { hero = 1; }),
+        Promise.race([Promise.all(this.envJobs.map((j) => track(j, () => env++))), wait(7000)]),
+        // 초반 몬스터 모델(로드+텍스처 업로드+셰이더) — 네트워크가 느리면 6초에서 끊고 시작(그 전 스폰은 절차적 몬스터)
+        track(Promise.race([this.enemyEarlyP ?? Promise.resolve(), wait(6000)]), () => { mob = 1; }),
       ]);
       mark("pre1"); // 여기까지 = 컴파일 요청(동기)
       await Promise.race([all, wait(20000)]);
+      pumping = false;
       if (this.destroyed) return;
+      prog(0.9, "빛과 그림자를 맞추는 중");
       // 기다리는 동안 붙은 것(프롭·모델)까지 한 번 더 — 이미 컴파일된 재질은 즉시 통과
       this.scene.updateMatrixWorld(true);
       await Promise.race([this.compileFor(this.scene), wait(5000)]);
       mark("pre2"); // 병렬 컴파일 완료 대기
+      prog(0.94, "전장의 문을 여는 중");
       this.envJobs = [];
     } catch { /* 예열 실패 — 그냥 첫 렌더에서 컴파일 */ }
     if (this.destroyed) return;
@@ -3030,6 +3084,7 @@ export class Engine3D {
     if (this.destroyed) return;
     this.touchPrograms();
     mark("pre3");
+    prog(1, "전장의 문을 여는 중");
     this.ready = true; this.lastT = performance.now();
     this.cb.onReady?.();
   }
@@ -3167,6 +3222,12 @@ export class Engine3D {
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     if (this.realm) this.composer.addPass(new ShaderPass(GradeShader)); // 대형 맵: 시네마틱 그레이딩
+    else if (this.trial) { // 투기장: 그늘은 보랏빛·청록, 하이라이트는 노을빛 + 조금 짙은 비네트
+      const gp = new ShaderPass(GradeShader); const u = gp.uniforms;
+      u.uSat.value = 1.08; u.uCon.value = 1.08; u.uVig.value = 0.42;
+      u.uShadow.value = new THREE.Vector3(0.9, 0.93, 1.1); u.uHigh.value = new THREE.Vector3(1.07, 0.99, 0.9);
+      this.composer.addPass(gp);
+    }
   }
 
   // ----- 입력 -----
@@ -3565,7 +3626,8 @@ export class Engine3D {
     if (cw > 0) this.camera.lookAt(this.camTarget.x, this.camTarget.y + 12 * cw, this.camTarget.z);
     else this.camera.lookAt(this.camTarget);
     // 태양(그림자)이 플레이어를 따라오도록
-    if (this.realm) this.sun.position.set(this.player.position.x + 38, this.player.position.y + 34, this.player.position.z + 17); // 낮은 해 → 길고 극적인 그림자
+    if (this.trial) this.sun.position.copy(this.player.position).addScaledVector(TRIAL_SUN_DIR, 170); // 일식 방향의 낮은 해(그림자 범위는 buildTrialEnvironment)
+    else if (this.realm) this.sun.position.set(this.player.position.x + 38, this.player.position.y + 34, this.player.position.z + 17); // 낮은 해 → 길고 극적인 그림자
     else this.sun.position.set(this.player.position.x + 24, this.player.position.y + 42, this.player.position.z + 18);
     this.sun.target.position.copy(this.player.position); this.sun.target.updateMatrixWorld();
   }
@@ -3614,9 +3676,25 @@ export class Engine3D {
     });
     return { obj, mats, parts: { legL: obj.getObjectByName("legL"), legR: obj.getObjectByName("legR"), armL: obj.getObjectByName("armL"), armR: obj.getObjectByName("armR") } };
   }
+  // 리깅 모델 복제 — 스킨 메시의 경계 구/상자는 템플릿에서 한 번만 계산해 복제본에 복사한다.
+  // (three 는 스킨 메시가 처음 컬링·상자 계산될 때 정점마다 뼈 변환을 적용해 구하는데, 적이 새로 나올 때마다 이게 돌아
+  //  플레이 초반 수백 ms 끊김의 큰 몫이었다. 자세 변화 여유로 반경을 30% 키움)
+  private rigClone(root: THREE.Object3D): THREE.Object3D {
+    const c = skeletonClone(root);
+    const src: THREE.SkinnedMesh[] = [], dst: THREE.SkinnedMesh[] = [];
+    root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) src.push(o as THREE.SkinnedMesh); });
+    c.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) dst.push(o as THREE.SkinnedMesh); });
+    if (src.length === dst.length) for (let i = 0; i < src.length; i++) {
+      const s = src[i];
+      if (!s.userData.bvReady) { s.computeBoundingBox(); s.computeBoundingSphere(); if (s.boundingSphere) s.boundingSphere.radius *= 1.3; if (s.boundingBox) s.boundingBox.expandByScalar(s.boundingSphere ? s.boundingSphere.radius * 0.15 : 0); s.userData.bvReady = true; }
+      if (s.boundingSphere) dst[i].boundingSphere = s.boundingSphere.clone();
+      if (s.boundingBox) dst[i].boundingBox = s.boundingBox.clone();
+    }
+    return c;
+  }
   // EnemyTemplate(유닛 키 리깅 모델)로 스켈레탈 애니 인스턴스 생성 — 걷기(run) 루프 + 접촉 시 attack 1회.
   private makeAnimatedClone(tpl: EnemyTemplate, skillClips: (THREE.AnimationClip | null)[] = [], extra: { run?: THREE.AnimationClip | null; slam?: THREE.AnimationClip | null } = {}): { obj: THREE.Group; mats: THREE.MeshStandardMaterial[]; model: NonNullable<Enemy["model"]> } {
-    const obj = skeletonClone(tpl.root) as THREE.Group;
+    const obj = this.rigClone(tpl.root) as THREE.Group;
     const mats: THREE.MeshStandardMaterial[] = [];
     obj.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -3694,13 +3772,23 @@ export class Engine3D {
   // 전 일반 몬스터 드롭인 로드 — public/models/enemies/<id>/ 에 GLB가 있으면 enemyTpls에 등록.
   // 실사 모델용으로 외곽선 OFF(outline=false). 없으면 절차적 폴백.
   // 등장 시간(minTime) 순으로 3개씩 병렬 로드(예전엔 1개씩 직렬이라 늦게 나오는 몬스터는 한참 뒤에야 모델이 붙었다).
+  // 초반(24초 안)에 나오는 몬스터 모델의 로드+예열 완료 — 로딩 화면이 이것까지(상한 있음) 기다려,
+  // 시작 직후 모델 텍스처 업로드·셰이더 링크가 게임 화면에서 끊김으로 나타나지 않게 한다
+  private enemyEarlyP: Promise<void> | null = null;
   private async loadAllEnemyTemplates() {
     const queue = [...this.enemyTypes].sort((a, b) => a.minTime - b.minTime);
+    const settle = new Map<string, () => void>(), early: Promise<void>[] = [];
+    for (const t of queue) if (t.minTime <= 24) early.push(new Promise<void>((r) => settle.set(t.id, r)));
+    this.enemyEarlyP = Promise.all(early).then(() => {});
     const worker = async () => {
       for (let t = queue.shift(); t && !this.destroyed; t = queue.shift()) {
         // 예열이 끝난 뒤에 등록 — 그 전까지는 절차적 몬스터로 스폰(로드 전과 같음). 로더는 기다리지 않고 다음 모델로
-        try { const tpl = await loadEnemyTemplate(t.id, false); const id = t.id; if (!this.destroyed && tpl) void this.prewarm(tpl).then(() => { if (!this.destroyed) this.enemyTpls[id] = tpl; }); }
-        catch (e) { console.warn(`[enemy-model] ${t.id} 로드 오류:`, e); }
+        const id = t.id;
+        try {
+          const tpl = await loadEnemyTemplate(id, false);
+          if (!this.destroyed && tpl) void this.prewarm(tpl).then(() => { if (!this.destroyed) this.enemyTpls[id] = tpl; settle.get(id)?.(); });
+          else settle.get(id)?.();
+        } catch (e) { console.warn(`[enemy-model] ${id} 로드 오류:`, e); settle.get(id)?.(); }
       }
     };
     await Promise.all([worker(), worker(), worker()]);
@@ -3713,7 +3801,7 @@ export class Engine3D {
   /** 예열 큐에 넣고, 예열(컴파일·첫 사용·한 번 그리기)이 끝나면 resolve */
   private prewarm(tpl: EnemyTemplate): Promise<void> {
     if (this.destroyed) return Promise.resolve();
-    const o = skeletonClone(tpl.root);
+    const o = this.rigClone(tpl.root);
     o.traverse((c) => { if ((c as THREE.Mesh).isMesh) c.castShadow = true; });
     return this.warmObject(o);
   }
@@ -3722,8 +3810,8 @@ export class Engine3D {
   }
   private warmQ: { o: THREE.Object3D; done: () => void }[] = []; private warmBusy = false; private warmRT: THREE.WebGLRenderTarget | null = null;
   private warmKeep: THREE.Object3D[] = [];
-  private warmStep() {
-    if (this.warmBusy || this.warmQ.length === 0 || this.time < 0.3 || this.destroyed) return;
+  private warmStep(loading = false) {
+    if (this.warmBusy || this.warmQ.length === 0 || (!loading && this.time < 0.3) || this.destroyed) return;
     const { o, done } = this.warmQ.shift()!; this.warmBusy = true;
     o.traverse((c) => { c.frustumCulled = false; });
     const p = this.player.position; o.position.set(p.x, p.y, p.z);
@@ -3834,7 +3922,7 @@ export class Engine3D {
   }
   // 정적 보스 템플릿 복제(믹서 없음 — 기존 isBoss bob/AI가 애니). 재질 복제로 플래시/각성 색 적용.
   private cloneBossTemplate(tpl: EnemyTemplate): { group: THREE.Group; mats: THREE.MeshStandardMaterial[] } {
-    const group = skeletonClone(tpl.root) as THREE.Group;
+    const group = this.rigClone(tpl.root) as THREE.Group;
     const mats: THREE.MeshStandardMaterial[] = [];
     group.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -3850,7 +3938,7 @@ export class Engine3D {
   private spawnGoblinElite() {
     const tpl = this.goblinTpl; if (!tpl) return;
     const p = this.spawnPos();
-    const clone = skeletonClone(tpl.root) as THREE.Group;
+    const clone = this.rigClone(tpl.root) as THREE.Group;
     const height = 2.7;
     clone.scale.setScalar(height);
     clone.position.set(p.x, this.terrainHeight(p.x, p.z), p.z);
@@ -7038,7 +7126,7 @@ export class Engine3D {
   private autoColT = 0;
   private autoSeenOnce = false;
   private resetAutoColliders() { this.autoCols = []; this.autoSeen = new WeakSet(); this.autoColT = 0; this.autoJob = null; this.autoSeenOnce = false; this.colGridArr = null; }
-  private static readonly NON_SOLID = /grass|flower|mushroom|fern|reed|lily|leaf|풀|꽃|cloud|sky|water/i; // 이끼 둔덕은 단단함(높으면 점프로 올라섬)
+  private static readonly NON_SOLID = /grass|flower|mushroom|fern|reed|lily|leaf|풀|꽃|cloud|sky|water|nocol/i; // nocol: 손이 닿지 않는 원경 구조물(투기장 관중석 등) — 스캔 생략 // 이끼 둔덕은 단단함(높으면 점프로 올라섬)
   private solidForCollision(m: THREE.Mesh): boolean {
     if (!m.visible || !m.castShadow || m === this.terrainMesh) return false;
     const mats = Array.isArray(m.material) ? m.material : [m.material];

@@ -59,7 +59,7 @@ export default function PerfDev() {
       const eng: Engine3D = new Engine3D(
         host,
         { onHud() {}, onLevelUp(c) { setTimeout(() => eng.chooseUpgrade(c[0].id), 0); }, onGameOver() {}, onPause() {}, onReady() { perf.readyMs = performance.now() - t0; } },
-        { ...buildEngineOptions(char, 1), startTheme: Number(q.get("t") ?? "0") || 0, survival: q.get("s") === "1" },
+        { ...buildEngineOptions(char, 1), startTheme: Number(q.get("t") ?? "0") || 0, survival: q.get("s") === "1" || q.get("trial") === "1", trial: q.get("trial") === "1" }, // trial=1: 주간 도전 투기장
       );
       engine = eng;
       perf.ctorMs = performance.now() - t0;

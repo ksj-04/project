@@ -24,6 +24,7 @@ import {
 import { challengeFor, applyChallenge, CHALLENGE_LEVEL, type WeeklyChallenge, type WeeklyStatus } from "@/lib/game/weekly";
 import { weekKey } from "@/lib/game/quest";
 import { WeeklySettlement } from "./_components/WeeklyScenes";
+import { preloadLoadArt } from "./_components/LoadingScreen";
 import { RuneScene, RankingScene, SurvivalScene } from "./_components/MetaScenes";
 import GuideScene from "./_components/GuideScene";
 import { AttendanceScene, MissionScene, QuickMenu } from "./_components/QuestScenes";
@@ -150,6 +151,8 @@ export default function Home() {
     setRunKey((n) => n + 1); setScreen("game");
   };
   useEffect(() => { if (screen === "select") setPreview(save.selected); }, [screen, save.selected]);
+  // 로딩 화면 아트(문·배경) 미리 받기 — 고른 스테이지 + 오래 생존하기(초원)·주간 도전(투기장 실제 렌더). 시작 순간 그림이 이미 있게
+  useEffect(() => { if (user) for (const id of new Set([stage.id, "plain", "trial"])) preloadLoadArt(id); }, [user, stage.id]);
 
   const handleAuth = (u: SessionUser, serverSave: unknown, serverProgress: unknown, rc?: { code: string; reason: "signup" | "reset" }) => {
     enter(rc ? { ...u, needsRecovery: false } : u, serverSave, serverProgress);
@@ -192,6 +195,11 @@ export default function Home() {
         <Game3D
           key={runKey}
           opts={opts}
+          loadInfo={ch
+            ? { mode: "challenge", artId: "trial", kicker: `주간 시련 · 제 ${ch.no}회`, title: ch.title, desc: ch.mods[0].lore, danger: 0, heroId: char.id, heroLevel: CHALLENGE_LEVEL, trial: ch }
+            : survivalRun
+              ? { mode: "survival", artId: "plain", kicker: "오래 생존하기", title: "태초의 왕국", desc: "포탈 없는 무한의 전장 — 150초마다 보스가 강림하고, 버틸수록 적이 강해집니다.", danger: 0, heroId: char.id, heroLevel: save.charLevel[char.id] ?? 1 }
+              : { mode: "stage", artId: stage.id, kicker: `제 ${STAGES.findIndex((s) => s.id === stage.id) + 1} 전장`, title: stage.name, desc: stage.desc, danger: stage.difficulty, heroId: char.id, heroLevel: save.charLevel[char.id] ?? 1 }}
           challenge={ch}
           rankLabel={ch ? "주간 도전 순위" : undefined}
           sensitivity={save.sensitivity}

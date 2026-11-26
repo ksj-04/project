@@ -42,9 +42,9 @@ function merge(geos: THREE.BufferGeometry[]): THREE.BufferGeometry { return merg
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], shadow = true): THREE.Mesh {
   const m = new THREE.Mesh(geo, mat); m.castShadow = shadow; m.receiveShadow = true; return m;
 }
-type XF = { x?: number; y?: number; z?: number; rx?: number; ry?: number; rz?: number; s?: number; sx?: number; sy?: number; sz?: number };
+export type XF = { x?: number; y?: number; z?: number; rx?: number; ry?: number; rz?: number; s?: number; sx?: number; sy?: number; sz?: number };
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
-function xf<G extends THREE.BufferGeometry>(g: G, o: XF): G {
+export function xf<G extends THREE.BufferGeometry>(g: G, o: XF): G {
   _e.set(o.rx ?? 0, o.ry ?? 0, o.rz ?? 0, "YXZ"); _q.setFromEuler(_e);
   const s = o.s ?? 1; _s.set((o.sx ?? 1) * s, (o.sy ?? 1) * s, (o.sz ?? 1) * s);
   g.applyMatrix4(_m.compose(_p.set(o.x ?? 0, o.y ?? 0, o.z ?? 0), _q, _s)); return g;
@@ -52,7 +52,7 @@ function xf<G extends THREE.BufferGeometry>(g: G, o: XF): G {
 /** 3D 값 노이즈(암석 변위용) */
 function n3(x: number, y: number, z: number): number { return (vn(x + z * 1.71, y - z * 0.93) + vn(y * 1.31 - x * 0.41 + 7.7, z + x * 0.63 - 3.1)) * 0.5; }
 /** 유기적 암석화 — 정점 용접 후 법선 방향 노이즈 변위(갈라짐 없는 울퉁불퉁한 표면) + 평면 UV */
-function rockify(src: THREE.BufferGeometry, amp: number, freq: number, seed = 0): THREE.BufferGeometry {
+export function rockify(src: THREE.BufferGeometry, amp: number, freq: number, seed = 0): THREE.BufferGeometry {
   let g = src.index ? src.toNonIndexed() : src.clone();
   g.deleteAttribute("normal"); g.deleteAttribute("uv");
   g = mergeVertices(g, 1e-3); g.computeVertexNormals();
@@ -69,7 +69,7 @@ function rockify(src: THREE.BufferGeometry, amp: number, freq: number, seed = 0)
   return g;
 }
 /** 경로를 따라 굵기가 변하는 튜브(나무 줄기·뿌리·가지·뼈·촉수·선인장 팔) */
-function sweep(pts: THREE.Vector3[], radius: (t: number, a: number) => number, radial = 10, segs = 0): THREE.BufferGeometry {
+export function sweep(pts: THREE.Vector3[], radius: (t: number, a: number) => number, radial = 10, segs = 0): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
   const N = segs || Math.max(8, pts.length * 7);
   const fr = curve.computeFrenetFrames(N, false);
@@ -466,13 +466,13 @@ function fernTex(seed: number): THREE.CanvasTexture {
   for (let k = 0; k < 26; k++) { const t = k / 26, y = H - 10 - t * (H - 22), len = (1 - t) * 26 + 4; for (const s of [-1, 1]) { c.fillStyle = `hsl(${88 + rnd() * 18},${40 + rnd() * 15}%,${22 + rnd() * 14}%)`; c.beginPath(); c.moveTo(W / 2, y); c.quadraticCurveTo(W / 2 + s * len * 0.6, y - 7, W / 2 + s * len, y - 3 - t * 4); c.quadraticCurveTo(W / 2 + s * len * 0.5, y + 2, W / 2, y + 3); c.fill(); } }
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-function lathe(pts: [number, number][], seg: number, fold?: (a: number, y: number) => number): THREE.BufferGeometry {
+export function lathe(pts: [number, number][], seg: number, fold?: (a: number, y: number) => number): THREE.BufferGeometry {
   const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
   if (fold) { const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), k = fold(Math.atan2(x, z), p.getY(i)); p.setX(i, x * k); p.setZ(i, z * k); } g.computeVertexNormals(); }
   return g;
 }
 /** 그레이트 헬름(원통형 투구) — 로컬 y=0이 목 아래, +z가 얼굴 */
-function greatHelm(stone: THREE.BufferGeometry[], dark: THREE.BufferGeometry[], o: XF) {
+export function greatHelm(stone: THREE.BufferGeometry[], dark: THREE.BufferGeometry[], o: XF) {
   const part = (g: THREE.BufferGeometry, list: THREE.BufferGeometry[]) => list.push(xf(g, o));
   part(new THREE.CylinderGeometry(1.05, 1.18, 0.6, 22).translate(0, 0.2, 0), stone);
   part(lathe([[1.22, 0.4], [1.31, 1.4], [1.31, 2.3], [1.12, 2.85], [0.62, 3.15], [0.02, 3.22]], 30).scale(1, 1, 1.06), stone);
@@ -482,7 +482,7 @@ function greatHelm(stone: THREE.BufferGeometry[], dark: THREE.BufferGeometry[], 
   for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) part(new THREE.BoxGeometry(0.13, 0.13, 0.4).translate(0.42 + i * 0.22, 0.95 + j * 0.27, 1.25), dark); // 숨구멍
 }
 /** 대검(칼끝 아래) — 로컬 y=0이 크로스가드, 칼날은 -len까지 */
-function greatSword(stone: THREE.BufferGeometry[], len: number, o: XF) {
+export function greatSword(stone: THREE.BufferGeometry[], len: number, o: XF) {
   stone.push(xf(new THREE.SphereGeometry(0.42, 12, 10).translate(0, 2.0, 0), o));
   stone.push(xf(new THREE.CylinderGeometry(0.2, 0.23, 1.9, 10).translate(0, 1.0, 0), o));
   stone.push(xf(new THREE.BoxGeometry(3.8, 0.36, 0.5), o));
@@ -490,7 +490,7 @@ function greatSword(stone: THREE.BufferGeometry[], len: number, o: XF) {
   stone.push(xf(new THREE.CylinderGeometry(0.64, 0.08, len, 4, 6).rotateY(Math.PI / 4).scale(1, 1, 0.26).translate(0, -len / 2 - 0.15, 0), o));
 }
 /** 거대 기사 석상 — 3단 받침대 위, 두 손을 대검 폼멜에 얹고 선 판금 기사. 로컬 y=0 받침대 바닥, +z 정면 */
-function knightStatue(variant: number): { stone: THREE.BufferGeometry[]; dark: THREE.BufferGeometry[]; mossAt: THREE.Vector3[]; top: number } {
+export function knightStatue(variant: number): { stone: THREE.BufferGeometry[]; dark: THREE.BufferGeometry[]; mossAt: THREE.Vector3[]; top: number } {
   const stone: THREE.BufferGeometry[] = [], dark: THREE.BufferGeometry[] = [], mossAt: THREE.Vector3[] = [];
   stone.push(rockify(new THREE.BoxGeometry(10, 1.6, 10, 5, 2, 5), 0.1, 0.7, 1 + variant).translate(0, 0.8, 0));
   stone.push(rockify(new THREE.BoxGeometry(8.6, 1.5, 8.6, 4, 2, 4), 0.08, 0.7, 2 + variant).translate(0, 2.35, 0));

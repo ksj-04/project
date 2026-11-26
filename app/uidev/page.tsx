@@ -28,7 +28,8 @@ function ShopDemo() {
 }
 import { FrameButton, PlateButton, PlateIcon, TopResources } from "../_components/hudFrames";
 import SoundToggle from "../_components/SoundToggle";
-import { CHARACTERS, PULL_COST_SINGLE, PULL_COST_TEN, PULL_TICKET_SINGLE, PULL_TICKET_TEN, PULL_MILESTONES, getCharacter, charEmblem } from "@/lib/game/content3d";
+import LoadingScreen from "../_components/LoadingScreen";
+import { STAGES, CHARACTERS, PULL_COST_SINGLE, PULL_COST_TEN, PULL_TICKET_SINGLE, PULL_TICKET_TEN, PULL_MILESTONES, getCharacter, charEmblem } from "@/lib/game/content3d";
 import SummonCinematic from "../_components/SummonCinematic";
 
 // 소환 시네마틱 미리보기 — summon1(신화 1회) / summon1e(에픽 1회) / summon10(레전드·에픽 섞인 10연)
@@ -108,6 +109,8 @@ function UiDevInner() {
   const progress: Progress = { shards: 340, runes: { might: 6, life: 4, swift: 2, fury: 0, ward: 3, regen: 1 }, heroRunes: { knight: 2, frost: 1 }, bestSurvival: 742, bestSurvivalWave: 6, survivalRuns: 17, tierClaimed: ["silver"], runePity: { might: 12 } };
   const save = { gold: 128400, tickets: 12, selectorTickets: 0, owned: ["knight", "skiskel", "archer", "frost"], selected: "knight", copies: {}, charLevel: {}, sensitivity: 1, clearedStages: [], pullTotal: 37, milestonesClaimed: [] } as unknown as SaveData;
   if (s === "game") return <Game3D opts={{ preview: "monsters", charId: "knight", ability: "knight", startTheme: 0, maxHp: 999999 }} />;
+  if (s === "load") return <LoadDemo />;
+  if (s === "game-load") return <Game3D loadInfo={{ mode: "stage", artId: "lava", kicker: "제 8 전장", title: "용암 지옥", desc: "작열하는 마그마의 최종 전장", danger: 4, heroId: "knight", heroLevel: 3 }} opts={{ charId: "knight", ability: "knight", startTheme: 3, startChapter: 8, maxHp: 999999 }} />;
   if (s === "game-trial") return <Game3D challenge={challengeFor(weekKey())} opts={{ preview: "monsters", charId: "knight", ability: "knight", startTheme: 0, maxHp: 999999 }} />;
   if (s === "gameover" || s === "gameover-s") { const sv = s === "gameover-s"; return <div className="fixed inset-0" style={{ background: "url(/ui/stage-select-bg.jpg) center/cover" }}><GameOverPanel result={{ kills: 1322, level: 17, time: 217, gold: 486, chapter: 3, survival: sv }} gold={486} reward={{ shards: 16, score: 17287, rank: 1, newBestSurvival: sv } as never} onRestart={() => {}} onExit={() => {}} /></div>; }
   if (s === "guide") return <GuideScene onBack={() => {}} />;
@@ -172,6 +175,24 @@ function GachaSandbox() {
   }, []);
   if (!st) return <div className="fixed inset-0 bg-black" />;
   return <GachaScene gold={st.gold} tickets={st.tickets} selectorTickets={st.selectorTickets} shards={340} pullTotal={st.pullTotal} costSingle={PULL_COST_SINGLE} costTen={PULL_COST_TEN} ticketCostSingle={PULL_TICKET_SINGLE} ticketCostTen={PULL_TICKET_TEN} milestones={PULL_MILESTONES} odds="" owned={st.owned} pity={st.pity} pullLog={st.pullLog} user={{ displayName: "테스트", isAdmin: false }} onPull={(n, p) => { void gachaPull(n === 10 ? 10 : 1, p).then((o) => { if (o.ok) setSt(o.save); }); }} onBack={() => {}} onLogout={() => {}} />;
+}
+// 로딩 화면 미리보기 — /uidev?s=load&a=<스테이지id>&m=stage|survival|challenge&p=0.62&done=1
+function LoadDemo() {
+  const q = useSearchParams();
+  const a = q.get("a") ?? "lava", m = (q.get("m") ?? "stage") as "stage" | "survival" | "challenge", p = Number(q.get("p") ?? "0.62");
+  const st = STAGES.find((x) => x.id === a) ?? STAGES[0], ch = challengeFor(weekKey());
+  const info = m === "challenge"
+    ? { mode: m, artId: "trial", kicker: `주간 시련 · 제 ${ch.no}회`, title: ch.title, desc: ch.mods[0].lore, danger: 0, heroId: ch.heroId, heroLevel: 5, trial: ch }
+    : m === "survival"
+      ? { mode: m, artId: "plain", kicker: "오래 생존하기", title: "태초의 왕국", desc: "포탈 없는 무한의 전장 — 150초마다 보스가 강림하고, 버틸수록 적이 강해집니다.", danger: 0, heroId: "knight", heroLevel: 7 }
+      : { mode: m, artId: st.id, kicker: `제 ${STAGES.indexOf(st) + 1} 전장`, title: st.name, desc: st.desc, danger: st.difficulty, heroId: "rift", heroLevel: 10 };
+  return <div className="fixed inset-0 bg-black"><LoadExit at={Number(q.get("exitAt") ?? "0")}>{(done) => <LoadingScreen info={info} progress={done ? 1 : p} label={p < 0.65 ? "셰이더를 벼리는 중" : p < 0.9 ? "전장을 세우는 중" : "빛과 그림자를 맞추는 중"} done={done || q.get("done") === "1"} />}</LoadExit></div>;
+}
+/** exitAt(ms) 뒤에 done 으로 바꿔 입장 연출을 재생 */
+function LoadExit({ at, children }: { at: number; children: (done: boolean) => React.ReactNode }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => { if (!at) return; const id = window.setTimeout(() => setDone(true), at); return () => window.clearTimeout(id); }, [at]);
+  return <>{children(done)}</>;
 }
 function MenuQuickDemo() {
   return <><MenuScene heroImg={charEmblem("knight")} heroName="수습 기사" stageIcon="🌿" stageName="초원" /><QuickMenu attend={1} mission={3} onAttend={() => {}} onMission={() => {}} /></>;

@@ -987,6 +987,8 @@ async function loadEnemyTemplateImpl(id: string, outline: boolean): Promise<Enem
   }
 
   const inner = m.obj as THREE.Group;
+  // 몬스터·보스 텍스처도 1024 로(화면 속 크기에선 구분 안 됨) — 2048² 업로드·밉맵 생성이 등장 직후 끊김의 주범이었다
+  await capTextures(inner, 1024);
   let box = new THREE.Box3().setFromObject(inner);
   const size = new THREE.Vector3(); box.getSize(size);
   const s = size.y > 0.0001 ? 1 / size.y : 1;

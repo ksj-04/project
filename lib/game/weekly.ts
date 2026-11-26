@@ -76,7 +76,7 @@ export function challengeFor(week: string): WeeklyChallenge {
 
 /** 엔진 옵션에 시련 효과 적용(개인 룬은 호출하는 쪽에서 적용하지 않는다) */
 export function applyChallenge(o: EngineOptions, ch: WeeklyChallenge): EngineOptions {
-  return ch.mods.reduce<EngineOptions>((acc, m) => m.apply(acc), { ...o, survival: true });
+  return ch.mods.reduce<EngineOptions>((acc, m) => m.apply(acc), { ...o, survival: true, trial: true }); // 전용 맵 「시련의 원형투기장」
 }
 
 // ───────── 순위 보상 ─────────

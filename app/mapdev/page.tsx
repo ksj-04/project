@@ -16,7 +16,7 @@ export default function MapDev() {
     const engine = new Engine3D(
       host,
       { onHud() {}, onLevelUp() {}, onGameOver() {}, onPause() {} },
-      { demo: true, startTheme: t, startWeapon: "flame", ability: "pyro", color: 0xff7a2a, maxHp: 999999, moveSpeed: 6, survival: q.get("s") === "1" } // s=1: 오래 생존하기 대형 맵
+      { demo: true, startTheme: t, startWeapon: "flame", ability: "pyro", color: 0xff7a2a, maxHp: 999999, moveSpeed: 6, survival: q.get("s") === "1" || q.get("trial") === "1", trial: q.get("trial") === "1" } // s=1: 오래 생존하기 대형 맵 · trial=1: 주간 도전 투기장
     );
     engine.start();
     (window as unknown as { __eng: unknown }).__eng = engine; // dev 디버그용

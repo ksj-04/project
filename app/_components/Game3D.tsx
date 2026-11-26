@@ -5,6 +5,7 @@ import { Engine3D, type BuffInfo, type BuildInfo, type EngineOptions, type GameR
 import { isAdminActive } from "@/lib/game/save3d";
 import type { WeeklyChallenge } from "@/lib/game/weekly";
 import { TrialHud } from "./WeeklyScenes";
+import LoadingScreen, { waitLoadArt, type LoadInfo } from "./LoadingScreen";
 import { UI, SceneTitle, Panel, SubHead, Btn, Slot, UiStyles, ShardIcon } from "./mmoUi";
 import type { RunReward } from "@/lib/game/progress3d";
 import { UpgradeCard, RerollButton } from "./UpgradeCards";
@@ -21,7 +22,7 @@ function fmtTime(s: number) {
 
 const REROLL_MAX = 3; // 강화 선택 새로고침: 한 게임당 총 횟수(엔진 REROLLS_PER_GAME 과 동일)
 
-export default function Game3D({ opts, challenge, rankLabel, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStart, onStageClear, onMiniKill, onResult, onAbandon }: { opts?: EngineOptions; challenge?: WeeklyChallenge | null; rankLabel?: string; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStart?: () => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => Promise<RunReward | null> | RunReward | null; onAbandon?: (s: { kills: number; time: number; survival: boolean }) => void }) {
+export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStart, onStageClear, onMiniKill, onResult, onAbandon }: { opts?: EngineOptions; challenge?: WeeklyChallenge | null; rankLabel?: string; loadInfo?: LoadInfo; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStart?: () => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => Promise<RunReward | null> | RunReward | null; onAbandon?: (s: { kills: number; time: number; survival: boolean }) => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine3D | null>(null);
   const miniRef = useRef<HTMLCanvasElement>(null);
@@ -97,17 +98,21 @@ export default function Game3D({ opts, challenge, rankLabel, onExit, onEarnedSil
   // 로딩 화면 — 엔진이 셰이더 예열·맵 구성을 끝내면(onReady) 걷힌다
   const [ready, setReady] = useState(false);
   const [veilGone, setVeilGone] = useState(false);
-  useEffect(() => { if (!ready) return; const id = window.setTimeout(() => setVeilGone(true), 420); return () => window.clearTimeout(id); }, [ready]);
+  const [load, setLoad] = useState({ p: 0.03, label: "전장 지도를 펼치는 중" });
+  // 걷히는 연출(문 안으로 들어가기) 길이만큼 기다렸다가 내린다
+  useEffect(() => { if (!ready) return; const id = window.setTimeout(() => setVeilGone(true), loadInfo ? 1250 : 420); return () => window.clearTimeout(id); }, [ready, loadInfo]);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     setHud(null); setPhase("playing"); setResult(null); setReward(null); setShopOpen(false); awarded.current = false; stageClearedRef.current = false; setReady(false); setVeilGone(false);
+    setLoad({ p: 0.03, label: "전장 지도를 펼치는 중" });
 
-    // 엔진 생성(맵 구성 1~2초 동기 작업)은 로딩 화면이 한 번 그려진 뒤에 — 클릭으로 시작하면 React 가 화면을 그리기 전에
-    // 이펙트를 실행해, 메뉴가 멈춘 채로 보였다. 두 프레임 뒤면 로딩 화면이 이미 그려져 있다(애니메이션은 합성 스레드라 계속 움직임).
-    let engine: Engine3D | null = null, cancelled = false, raf2 = 0;
-    const raf1 = requestAnimationFrame(() => { raf2 = requestAnimationFrame(() => {
+    // 엔진 생성(맵 구성 1~2초 동기 작업)은 로딩 화면이 그려진 뒤에 — 클릭으로 시작하면 React 가 화면을 그리기 전에
+    // 이펙트를 실행해, 메뉴가 멈춘 채로 보였다. 문 그림 디코드(최대 0.9초) → 두 프레임 뒤면 로딩 화면이 그림까지 다 그려져 있다
+    // (이후 애니메이션은 합성 스레드라 엔진이 메인 스레드를 쓰는 동안에도 계속 움직임).
+    let engine: Engine3D | null = null, cancelled = false, raf1 = 0, raf2 = 0;
+    void (loadInfo ? waitLoadArt(loadInfo.artId) : Promise.resolve()).then(() => { if (!cancelled) raf1 = requestAnimationFrame(() => { raf2 = requestAnimationFrame(() => {
       if (cancelled) return;
       const eng: Engine3D = new Engine3D(host, {
         onHud: (h) => setHud(h),
@@ -117,13 +122,14 @@ export default function Game3D({ opts, challenge, rankLabel, onExit, onEarnedSil
         onMiniKill: () => onMiniKill?.(),
         onNotice: (text, kind) => setNotice({ text, kind: kind ?? "legend" }),
         onReady: () => setReady(true),
+        onLoadProgress: (p, label) => setLoad({ p, label }),
       }, opts);
       engine = eng; engineRef.current = eng;
       if (process.env.NODE_ENV !== "production") (window as unknown as { __eng?: unknown }).__eng = eng; // dev: 헤드리스 검증용
       eng.start();
       onStart?.(); // 서버에 판 시작 기록(시작 시각 기준으로 결과를 검증)
       if (godRef.current) eng.setGodMode(true);
-    }); });
+    }); }); });
     return () => { cancelled = true; cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); engine?.destroy(); engineRef.current = null; };
     // opts는 생성 시에만 사용 — 중간에 바뀌어도 엔진을 재생성하지 않음
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -546,7 +552,9 @@ export default function Game3D({ opts, challenge, rankLabel, onExit, onEarnedSil
 
       {/* 게임 오버 */}
       {phase === "over" && result && <GameOverPanel result={result} gold={countSilver} reward={reward} rankLabel={rankLabel} trial={challenge?.title} onRestart={restart} onExit={() => onExit?.()} />}
-      {!veilGone && <LoadingVeil done={ready} tip={LOAD_TIPS[runId % LOAD_TIPS.length]} trial={challenge?.title} />}
+      {!veilGone && (loadInfo
+        ? <LoadingScreen info={loadInfo} progress={load.p} label={load.label} done={ready} />
+        : <LoadingVeil done={ready} tip={LOAD_TIPS[runId % LOAD_TIPS.length]} trial={challenge?.title} />)}
     </div>
   );
 }

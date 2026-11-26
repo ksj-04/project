@@ -23,14 +23,30 @@
 
 ## 성능 구조 — 입장 로딩·끊김 (2026-11-25, 측정 기반)
 윈도 크롬(D3D 변환)에선 셰이더 프로그램 하나 컴파일이 수십~수백 ms. 예전엔 첫 프레임에 120여 개가 한꺼번에 동기 컴파일돼 입장 시 ~8초 멈춤 + 초반 수백 ms 끊김.
-- **첫 화면 예열**(`engine3d prepareFirstFrame`): 첫 렌더 전에 `compileFor(장면)` + `warmCatalog()`(투사체·픽업·절차 몬스터·상자·이펙트 등 플레이 중 처음 나오는 것) + `compilePostFx()`(블룸·출력 — 전체화면 삼각형과 같은 속성) 를 **병렬 비동기 컴파일**, 플레이어 실모델·맵 비동기 구성(`envJobs`, 상한 6~7초)까지 기다린 뒤 한 번 더 컴파일 → 카탈로그를 세워 실제로 그려 그림자 깊이 변형 생성 → `touchPrograms()`(첫 사용 동기 왕복) → 실제 해상도로 3프레임 → `onReady`. 그동안 `Game3D` 로딩 화면(`LoadingVeil`), 입력 무시.
+- **첫 화면 예열**(`engine3d prepareFirstFrame`): 첫 렌더 전에 `compileFor(장면)` + `warmCatalog()`(투사체·픽업·절차 몬스터·상자·이펙트 등 플레이 중 처음 나오는 것) + `compilePostFx()`(블룸·출력 — 전체화면 삼각형과 같은 속성) 를 **병렬 비동기 컴파일**, 플레이어 실모델·맵 비동기 구성(`envJobs`, 상한 6~7초)까지 기다린 뒤 한 번 더 컴파일 → 카탈로그를 세워 실제로 그려 그림자 깊이 변형 생성 → `touchPrograms()`(첫 사용 동기 왕복) → 실제 해상도로 3프레임 → `onReady`. 그동안 `Game3D` 로딩 화면(`LoadingScreen` — 아래), 입력 무시. 진행률·단계 문구는 `onLoadProgress(p, label)`로 실제 예열 단계(셰이더 3묶음·영웅 모델·맵 구성)를 따라간다.
+- **입장 로딩 화면**(`app/_components/LoadingScreen.tsx`, 2026-11-26): 그 전장의 **아치 문**(스테이지 카드 아트에서 명판만 뗀 것)으로 다가가는 장면 — 흐린 풍경 배경·빛줄기·안개 2겹·테마별 공기 입자(초원 반딧불/사막 모래/설원 눈/늪 포자/수정 빛가루/고목 낙엽/황무지 재/용암 불티)·문 안 맥동광 + 오른쪽 정보 열(전장 번호·각인 제목·설명·위험도 불꽃·주간 시련 메달·출전 영웅 명판) + 하단 금속 홈 진행바(녹은 금 채움·불꽃 끝) + 모험 수칙 순환. 준비가 끝나면 UI가 먼저 걷히고 **문 안으로 걸어 들어가듯 확대**(1.1초) → 게임. 정보는 `page.tsx`가 모드별 `loadInfo`(스테이지/오래 생존하기=초원/주간 도전=투기장 실제 렌더+시련 메달)로 넘긴다(`loadInfo`가 없으면 단순 `LoadingVeil`).
+  - **엔진이 메인 스레드를 잡고 있어도 움직이게**: 모든 애니메이션은 transform·opacity 뿐(합성 스레드) — 입자는 이동/흔들림/수명 세 겹 div, 진행바는 `scaleX`. 엔진 생성은 문 그림 디코드(`waitLoadArt`, 최대 0.9초) → 2프레임 뒤라 첫 화면에 그림이 이미 있다. 메뉴에서 고른 스테이지·초원·용암 그림은 `preloadLoadArt`로 미리 받아 둔다.
+  - **아트**: `public/stages/load/<id>.webp`(문, ~300KB) / `<id>-bg.webp`(흐린 배경, ~6KB) — `node tools/gen-load-art.mjs`로 `public/stages/<id>.png`에서 생성(원본 그대로, 스테이지 카드 아트를 바꾸면 다시 실행). 실행 중 CSS blur 비용 없음.
+  - **미리보기**: `/uidev?s=load&a=<스테이지id>&m=stage|survival|challenge&p=0.62`(`&done=1` 걷힘 상태, `&exitAt=2500` 2.5초 뒤 걷히는 연출), 실제 엔진과 함께 `/uidev?s=game-load`.
 - **`compileFor(obj)` 규칙**: 렌더타겟을 합성기 버퍼로 두고 컴파일해야 실제 렌더와 프로그램 키가 같다(화면 대상이면 톤매핑·색공간 변형이 달라 헛컴파일). 외곽선 패스 변형도 `outline.compile`로 함께.
 - **늦게 로드되는 모델**(몬스터·고블린·사신·보스): `prewarm()`이 텍스처를 프레임당 1장씩 올리고(`preuploadTextures`) → 컴파일 → 첫 사용 → 한 번 그린 **뒤에** 템플릿 등록(그 전 스폰은 절차적 폴백) — 등장 순간 컴파일 멈춤 없음. 웨이브 보스는 이 Promise 를 기다려 소환.
 - **외곽선**: `lib/game/outlineEffect.ts`(three 예제의 성능 개선판). 매 프레임 임시 기록을 Map clear(원본은 객체 uuid 키가 계속 쌓여 플레이 시간에 비례해 느려졌다), 외곽선 꺼진 메시는 레이어로 제외. 렌더 결과는 원본과 동일.
 - **텍스처**: 환경 프롭 GLB 텍스처는 로드 시 1024로 축소(`modelLoader capTextures`, createImageBitmap — 원본 파일은 그대로). 대형 맵 GPU 텍스처 ~630MB → ~175MB.
 - **모델 존재 확인**: 배포판은 `public/models/manifest.json`(prebuild `tools/gen-model-manifest.mjs`, gitignore)으로 판정 → HEAD 요청 0회. 개발 서버는 HEAD(모델 넣고 빼면 바로 반영).
 - **절차 텍스처 캐시**: 초원 지면·랜드마크 텍스처 캔버스는 페이지 세션 동안 재사용(다시 하기 빠름).
-- **측정 도구**: `/perfdev?c=<영웅>&t=<테마>` 또는 `&s=1`(오래 생존하기) — 자동 조종 + 무적, `window.__perf`(시작 시간·프레임 갱신/렌더/간격·롱태스크·셰이더 프로그램 생성 시각·느린 GL 호출 경로). 개발 전용(배포 빌드는 `NEXT_PUBLIC_PERF_HARNESS=1`일 때만).
+- **몬스터 모델(2026-11-27)**: 초반 24초 안에 나오는 몬스터 GLB 는 로딩 화면이 로드·예열(텍스처 업로드·셰이더 링크·한 번 그리기)까지 기다린다(상한 6초, 라벨 "몬스터를 깨우는 중" — 로딩 중에도 `warmStep(true)` 로 예열 큐를 돌림). 몬스터·보스 텍스처는 로드 시 1024 로 축소(`modelLoader capTextures`). 스킨 메시 경계 구/상자는 템플릿에서 한 번만 계산해 복제본에 복사(`rigClone` — 새 적마다 정점별 뼈 변환으로 구하던 비용 제거). 배포판 측정(투기장): 시작 직후 5초 50ms 초과 프레임 18 → 2~3.
+- **측정 도구**: `/perfdev?c=<영웅>&t=<테마>` 또는 `&s=1`(오래 생존하기) · `&trial=1`(주간 도전 투기장) — 자동 조종 + 무적, `window.__perf`(시작 시간·프레임 갱신/렌더/간격·롱태스크·셰이더 프로그램 생성 시각·느린 GL 호출 경로). 개발 전용(배포 빌드는 `NEXT_PUBLIC_PERF_HARNESS=1`일 때만).
+
+## 주간 도전 전용 맵 「시련의 원형투기장」 (2026-11-27)
+`EngineOptions.trial`(주간 도전 `applyChallenge` 가 켬, survival 규칙 그대로) → `engine3d.buildTrialEnvironment` → `lib/game/trialWorld.ts buildTrialWorld`. 지형·건축·텍스처 전부 코드로 생성(외부 이미지·생성형 에셋 없음).
+- **구역**: 중앙 흑대리석 단(시련의 심장 수정·룬 고리·빛기둥·오벨리스크 4·사슬) → 동심원 석판(청동 상감 8방향 길·화로 8) → 고른 모래 경기장(거상 석상 4 · 무너진 열주 6 · 무기의 무덤 7 · 쓰러진 거상 머리 · 방책 · 우리·거치대 · 불탄 자국) → 포디움 벽(횃불 64·청동 방패·깃발) · 4대 관문(탑문·아치·박공 일식 문장·쇠창살·어둠 속 붉은 빛) · 계단식 관중석 24열(계단 통로·출입구·무너진 구간 2) · 아케이드(석상·차양 돛대·대형 깃발) · 원경 산맥 · 붉은 일식 하늘.
+- **지형**: `trialHeight(x,z)` 해석식(시각 메시와 이동/몬스터 공용). 반경 `TRIAL_ARENA`=112(이동 110).
+- **바닥 셰이더**(`groundMat`): 석판·모래·대리석 무늬를 픽셀 셰이더가 월드 좌표로 그림(돌마다 색·기울기·결 오프셋, 닳은 모서리, 금 간 돌, 빠진 판석, 갈퀴 결, 그을린 땅 보로노이 균열 잔불). 큰 무늬(접지 음영·그을음·얼룩·쌓인 모래)는 `paintMask` 1장(512², 0.5m/px, JS 래스터).
+- **불빛**: 화로·횃불·심장은 규칙 배치라 셰이더가 '가장 가까운 몇 개'만 계산(`FIRE_GLSL tgFire`, 점광원 없음) → 바닥·벽·석상이 불빛에 물든다. 조명 프리셋 `TRIAL_PRESET`(노을빛 키라이트 ↔ 서늘한 하늘 반사), 해 방향 `TRIAL_SUN_DIR`(그림자 범위 ±78m·깊이 430m), IBL 은 하늘을 PMREM 으로.
+- **성능**: 재질별 병합(정점색에 색·접지 음영) · 잔해 인스턴스 · 불꽃 인스턴스 빌보드 · 불티/재 GPU 입자(위치를 셰이더가 시간으로 계산). 손 닿지 않는 원경 구조물은 이름 `nocol_*`(자동 충돌체 스캔 제외). 배포판 측정: 준비 6.9~10초(태초의 왕국 12~14초), 삼각형 100~140만/프레임(태초의 왕국 320~400만), 5초 이후 프레임 간격 p95 16.8ms.
+- **텍스처**(`trialTextures.ts`): 매크로 노이즈 4채널 · 트래버틴 석판 · 모래 결 · 마름돌 · 석상 돌 · 나무결 · 의식 문양 · 룬 띠 · 진홍 깃발(일식·교차한 검·가시 왕관) — 고정 시드, 세션 동안 재사용.
+- **로딩 아트**: `public/stages/load/trial.webp`(이 맵 북문을 실제 엔진으로 렌더해 아치 모양으로 자름) / `trial-bg.webp`(경기장 전경 렌더를 흐림). 맵을 바꾸면 `/mapdev?trial=1` 에서 다시 렌더해 만든다.
+- **미리보기**: `/mapdev?trial=1`(데모 카메라), `/perfdev?c=knight&trial=1`(자동 조종·계측).
 
 ## 주요 파일
 | 파일 | 역할 |
@@ -48,7 +64,9 @@
 | `app/_components/SummonReveal.tsx` | 뽑기 초고퀄 소환 연출 — **Three.js(WebGL) 풀3D + UnrealBloom**(68/69.png 참고). **셰이더 소용돌이 포털**(ShaderMaterial 각도/반경 swirl)·입체 마법진(삼위매듭 CanvasTexture)·GPU 파티클 **화염(Points)+방사 스파크(임팩트 1회)**·**코어 십자 라이트플레어**·임팩트 섬광·**카메라 펀치/쉐이크**. 배경(던전) 비치게 radial 비네트 백드롭. **3D 카드**=BoxGeometry(앞=캐릭터 CanvasTexture, 뒤=룬 CanvasTexture), 화염 속에서 상승 후 `rotateY` 플립으로 공개(스태거, 등급색 테두리+블룸, NEW). 완료 시 DOM 오버레이(지정선택권/확인). props: results/getChar/milestonesHit/onClose (+dev `startAt`). 등급색은 내부 `GC` 맵. three import는 engine3d와 동일 패턴. ⚠ 헤드리스 스크린샷은 rAF 클럭이 멈춰 연출 중간이 안 잡힘 → `startAt` prop으로 특정 시점 점프해 검증. |
 | `app/_components/hudFrames.tsx` | 캡처 프레임 이미지(`public/ui/*.webp`) 위에 숫자·이름·라벨만 얹는 공용 HUD 컴포넌트. `FrameStat`(숫자칩, `useCountUp`+`maxChars` 자동 폰트축소로 넘침방지), `FramePlate`(유저이름), `FrameBadge`(관리자 등 글자박힌 정적배지), `FrameButton`(size=높이 또는 w=너비, children 라벨 오버레이). `panel`(%)로 글자 영역 지정. `glow`(색)로 프레임 색상 글로우 임팩트(뒤쪽 블러 광채 `.hudGlow` 맥동 + 이미지 drop-shadow). page.tsx 상단바·GachaScene 양쪽에서 재사용. |
 | `app/_components/GachaScene.tsx` | 뽑기(차원 소환) 풀스크린 씬. 배경 `public/gacha-bg.webp` **cover 16:9** + 그 위 **contain 16:9 HUD**. 상단바(재화칩+유저/관리자+로그아웃)·뒤로·뽑기버튼2×2는 `public/ui/*.webp` **프레임 이미지**(hudFrames). 중앙 상단부: 로고(`logo-pandus.webp` 이미지, 67.png 고해상도) / **타이틀 이미지**(`title-summon.webp`) / **불 게이지**(`FireGauge`: 프레임 이미지 `gauge-frame.webp` 위에 트랙 내부(`G_L/WID/T/HGT` %, 트랙≈42~76%)로 **실시간 채움** + 채움 끝에 **캔버스 파티클 고퀄 불꽃**(코어 글로우+솟는 불티, head 위치는 fill로 lerp). 마일스톤 균등 위치(`nodePos`), 채움%는 도달 시 해당 위치와 일치(`gaugeFill` 구간 선형), 뽑으면 0.7s 트랜지션 상승) / **마일스톤 박스**(`MilestoneBoxes`: `reward-0~4.webp` 상자 + `nameplate.webp`에 실시간 갯수 `min(pullTotal,m)` + `{m}회` 라벨, 달성=컬러/미달=그레이스케일) / 뽑기버튼(뽑기권=`pull-blue` 라벨왼쪽, 골드=`pull-fire`; 10회 뽑기권엔 `PullFrame ribbon`=대각 금색 BEST 리본) / 확률. 소환 연출(링/플래시)+WebAudio. 생동감: 패럴럭스·숨쉬기줌·화톳불/용암/횃불·늑대눈·룬·불티 canvas. props: gold/tickets/selectorTickets/pullTotal/costs/milestones/odds/user/onPull/onBack/onLogout. |
-| `app/_components/Game3D.tsx` | 게임 캔버스 + HUD(React) + Engine3D 생성. |
+| `app/_components/Game3D.tsx` | 게임 캔버스 + HUD(React) + Engine3D 생성. `loadInfo`가 있으면 입장 로딩 화면(`LoadingScreen`). |
+| `lib/game/trialWorld.ts` · `trialTextures.ts` | 주간 도전 전용 맵 「시련의 원형투기장」(위 절). |
+| `app/_components/LoadingScreen.tsx` | 전장 입장 로딩 화면(위 "성능 구조 — 입장 로딩 화면"). `LoadInfo` 타입, `preloadLoadArt`/`waitLoadArt`. |
 | `app/_components/CharacterPreview.tsx` | 선택화면 3D 프리뷰(모델 로드). |
 | `app/_components/MenuScene.tsx` | 메인 메뉴 배경: 정적 아트 `public/menu-bg.png`(원본 18.png을 **sharp로 FHD 1920×1080 + 언샤프 마스크·대비**, 상단바/버튼 영역만 어둡게 — `scratchpad/mkbg.mjs` 참고. "팬더스" 로고·부제는 이미지에 포함돼 선명)를 **16:9 비율 고정 스테이지**(화면 덮도록 `max()`+`shrink-0`, 부모 overflow-hidden 클립 → 레터박스 없음)로 띄움. 유일한 오버레이는 **동적 배지**(선택 캐릭터/스테이지 props, cqw 스케일, 베이크 배지를 덮음). 생동감: 패럴럭스 드리프트·숨쉬기 줌·불티 canvas·안개·글로우·룬 맥동. 상단바는 `page.tsx`. **메뉴 버튼 5개**는 18.png에서 추출·업스케일·샤프닝한 고퀄 보석 타일 WebP(`public/menu-btn/*.webp`, 각 ~12KB, 라벨 포함)를 `<img>`로 — `MenuButton`은 호버 부양+색상 글로우만. 생성: `scratchpad/mkbtns.mjs`(좌표 left=260/360/460/560/660 top=402 w=h=104, 간격 100px). |
 
