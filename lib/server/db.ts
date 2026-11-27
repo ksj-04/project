@@ -181,5 +181,7 @@ export async function q<T extends Row = Row>(text: string, params: unknown[] = [
   const b = await g.__gameDbReady;
   return (await b.query(text, params)) as T[];
 }
+/** runs 조회 조건 — 관리자 계정의 기록 제외(예전에 남은 관리자 기록도 랭킹·순위에 나오지 않게) */
+export const NOT_ADMIN = `account_id NOT IN (SELECT id FROM accounts WHERE is_admin <> 0)`;
 /** BIGINT 는 Postgres 드라이버에서 문자열로 올 수 있어 숫자로 변환 */
 export const num = (v: unknown) => Number(v ?? 0);

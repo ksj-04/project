@@ -10,17 +10,18 @@ const toRec = (r: RunRow) => ({ username: r.username, displayName: r.display_nam
 // 주간 도전 기록은 조건이 달라 일반 보드에는 넣지 않는다. 화면이 보드·기간별로 계정당 최고 1건씩 추려 순위를 만든다.
 export async function GET() {
   try {
-    const sel = `SELECT a.username, r.display_name, r.char_id, r.char_name, r.mode, r.score, r.time, r.kills, r.level, r.chapter, r.at, r.week FROM runs r JOIN accounts a ON a.id = r.account_id`;
+    // 관리자(테스트 계정) 기록은 랭킹·최근 기록에서 제외
+    const sel = `SELECT a.username, r.display_name, r.char_id, r.char_name, r.mode, r.score, r.time, r.kills, r.level, r.chapter, r.at, r.week FROM runs r JOIN accounts a ON a.id = r.account_id WHERE a.is_admin = 0`;
     const week = currentWeek(), since = weekStartMs(week);
     const [byScore, bySurv, byKills, wScore, wSurv, wKills, chal, chalLast, recent] = await Promise.all([
-      q<RunRow>(`${sel} WHERE r.mode <> 'challenge' ORDER BY r.score DESC LIMIT 300`),
-      q<RunRow>(`${sel} WHERE r.mode = 'survival' ORDER BY r.time DESC LIMIT 300`),
-      q<RunRow>(`${sel} WHERE r.mode <> 'challenge' ORDER BY r.kills DESC LIMIT 300`),
-      q<RunRow>(`${sel} WHERE r.mode <> 'challenge' AND r.at >= $1 ORDER BY r.score DESC LIMIT 300`, [since]),
-      q<RunRow>(`${sel} WHERE r.mode = 'survival' AND r.at >= $1 ORDER BY r.time DESC LIMIT 300`, [since]),
-      q<RunRow>(`${sel} WHERE r.mode <> 'challenge' AND r.at >= $1 ORDER BY r.kills DESC LIMIT 300`, [since]),
-      q<RunRow>(`${sel} WHERE r.mode = 'challenge' AND r.week = $1 ORDER BY r.time DESC LIMIT 300`, [week]),
-      q<RunRow>(`${sel} WHERE r.mode = 'challenge' AND r.week = $1 ORDER BY r.time DESC LIMIT 50`, [lastWeek()]),
+      q<RunRow>(`${sel} AND r.mode <> 'challenge' ORDER BY r.score DESC LIMIT 300`),
+      q<RunRow>(`${sel} AND r.mode = 'survival' ORDER BY r.time DESC LIMIT 300`),
+      q<RunRow>(`${sel} AND r.mode <> 'challenge' ORDER BY r.kills DESC LIMIT 300`),
+      q<RunRow>(`${sel} AND r.mode <> 'challenge' AND r.at >= $1 ORDER BY r.score DESC LIMIT 300`, [since]),
+      q<RunRow>(`${sel} AND r.mode = 'survival' AND r.at >= $1 ORDER BY r.time DESC LIMIT 300`, [since]),
+      q<RunRow>(`${sel} AND r.mode <> 'challenge' AND r.at >= $1 ORDER BY r.kills DESC LIMIT 300`, [since]),
+      q<RunRow>(`${sel} AND r.mode = 'challenge' AND r.week = $1 ORDER BY r.time DESC LIMIT 300`, [week]),
+      q<RunRow>(`${sel} AND r.mode = 'challenge' AND r.week = $1 ORDER BY r.time DESC LIMIT 50`, [lastWeek()]),
       q<RunRow>(`${sel} ORDER BY r.at DESC LIMIT 200`),
     ]);
     const seen = new Set<string>(); const out = [];

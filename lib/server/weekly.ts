@@ -1,5 +1,5 @@
 import "server-only";
-import { q, num } from "./db";
+import { q, num, NOT_ADMIN } from "./db";
 import { shiftWeek, weekKey, weekStartMs } from "@/lib/game/quest";
 import { bracketOf, type Standing, type WeeklyBoard } from "@/lib/game/weekly";
 import { addRewards, type Reward } from "@/lib/game/quest";
@@ -18,7 +18,7 @@ async function ranking(board: WeeklyBoard, week: string): Promise<{ id: number; 
   const { col, where, params } = boardSql(board, week);
   const rows = await q<{ account_id: unknown; m: unknown; t: unknown }>(
     `SELECT b.account_id, b.m, MIN(r.at) AS t
-       FROM (SELECT account_id, MAX(${col}) AS m FROM runs WHERE ${where("")} GROUP BY account_id) b
+       FROM (SELECT account_id, MAX(${col}) AS m FROM runs WHERE ${where("")} AND ${NOT_ADMIN} GROUP BY account_id) b
        JOIN runs r ON r.account_id = b.account_id AND r.${col} = b.m AND ${where("r.")}
       GROUP BY b.account_id, b.m`, params);
   return rows.map((r) => ({ id: num(r.account_id), m: num(r.m), t: num(r.t) }))

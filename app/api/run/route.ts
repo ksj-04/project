@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { q, num } from "@/lib/server/db";
+import { q, num, NOT_ADMIN } from "@/lib/server/db";
 import { body, currentAccount, fail, type Account } from "@/lib/server/auth";
 import { mutate, readState, serverRng } from "@/lib/server/game";
 import { clampRun, CLEAR_MIN_SEC, ELITE_EVERY_SEC } from "@/lib/server/runs";
@@ -93,12 +93,15 @@ async function end(acc: Account, b: Record<string, unknown>) {
 
     const challenge = mode === "challenge", week = challenge ? run.stage_id : null;
     // 주간 도전 신기록 판정용 — 이번 판 기록 전, 그 주 내 최고 기록
-    const prevBest = challenge && !abandoned ? (await standing(acc.id, "challenge", week!))?.best ?? 0 : 0;
+    const prevBest = challenge && !abandoned && !acc.isAdmin ? (await standing(acc.id, "challenge", week!))?.best ?? 0 : 0;
     const out = await mutate(acc, (save, progress) => ({ ok: true, result: applyRunEnd(save, progress, result, abandoned, challenge) }));
     if (!out.ok) throw new Error(out.error);
     const { gold } = out.result;
     let reward: RunReward | null = null;
-    if (out.result.reward) {
+    if (out.result.reward && acc.isAdmin) {
+      // 관리자(테스트 계정)는 랭킹·기록에 남기지 않는다 — 보상 화면만 보여 줌
+      reward = { ...out.result.reward, rank: null, ...(challenge ? { newBestSurvival: false, bestSurvival: result.time } : {}) };
+    } else if (out.result.reward) {
       await q(`INSERT INTO runs (account_id, display_name, char_id, char_name, mode, score, time, kills, level, chapter, at, week) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
         [acc.id, acc.displayName, run.char_id, getCharacter(run.char_id).name, mode, out.result.reward.score, result.time, result.kills, result.level, result.chapter, Date.now(), week]);
       if (challenge) {
@@ -117,9 +120,9 @@ async function end(acc: Account, b: Record<string, unknown>) {
   }
 }
 
-/** 전체 보드에서 내 최고 기록의 순위(나보다 최고 기록이 높은 계정 수 + 1) — 주간 도전 기록은 제외 */
+/** 전체 보드에서 내 최고 기록의 순위(나보다 최고 기록이 높은 계정 수 + 1) — 주간 도전 기록·관리자 기록은 제외 */
 async function rankOf(accountId: number, col: "score" | "time", survivalOnly: boolean): Promise<number | null> {
-  const where = survivalOnly ? `WHERE mode = 'survival'` : `WHERE mode <> 'challenge'`;
+  const where = `${survivalOnly ? `WHERE mode = 'survival'` : `WHERE mode <> 'challenge'`} AND ${NOT_ADMIN}`;
   const mine = await q<{ m: unknown }>(`SELECT MAX(${col}) AS m FROM runs WHERE account_id = $1 ${survivalOnly ? "AND mode = 'survival'" : "AND mode <> 'challenge'"}`, [accountId]);
   if (mine[0]?.m == null) return null;
   const best = num(mine[0].m);
