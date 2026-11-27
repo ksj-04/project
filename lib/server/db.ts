@@ -136,7 +136,7 @@ const SCHEMA = (pg: boolean) => [
 ];
 
 // 스키마 버전 — 마이그레이션을 추가하면 올린다(개발 서버 핫리로드 시에도 다시 준비되도록 캐시 키에 포함)
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const g = globalThis as unknown as { __gameDbReady?: Promise<Backend>; __gameDbVer?: number };
 
 async function init(): Promise<Backend> {
@@ -169,6 +169,8 @@ async function init(): Promise<Backend> {
   } else if (ADMIN_USERNAME || ADMIN_PW_HASH) {
     console.warn("[db] ADMIN_USERNAME / ADMIN_PASSWORD_HASH 중 하나가 없거나 형식이 잘못돼 관리자 계정을 갱신하지 않았습니다.");
   }
+  // 관리자(테스트 계정) 기록은 랭킹에 남기지 않는다 — 예전에 저장된 기록 정리(새 판은 /api/run 에서 아예 저장하지 않음)
+  await b.query(`DELETE FROM runs WHERE account_id IN (SELECT id FROM accounts WHERE is_admin <> 0)`);
   return b;
 }
 
