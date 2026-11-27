@@ -37,6 +37,14 @@
 - **몬스터 모델(2026-11-27)**: 초반 24초 안에 나오는 몬스터 GLB 는 로딩 화면이 로드·예열(텍스처 업로드·셰이더 링크·한 번 그리기)까지 기다린다(상한 6초, 라벨 "몬스터를 깨우는 중" — 로딩 중에도 `warmStep(true)` 로 예열 큐를 돌림). 몬스터·보스 텍스처는 로드 시 1024 로 축소(`modelLoader capTextures`). 스킨 메시 경계 구/상자는 템플릿에서 한 번만 계산해 복제본에 복사(`rigClone` — 새 적마다 정점별 뼈 변환으로 구하던 비용 제거). 배포판 측정(투기장): 시작 직후 5초 50ms 초과 프레임 18 → 2~3.
 - **측정 도구**: `/perfdev?c=<영웅>&t=<테마>` 또는 `&s=1`(오래 생존하기) · `&trial=1`(주간 도전 투기장) — 자동 조종 + 무적, `window.__perf`(시작 시간·프레임 갱신/렌더/간격·롱태스크·셰이더 프로그램 생성 시각·느린 GL 호출 경로). 개발 전용(배포 빌드는 `NEXT_PUBLIC_PERF_HARNESS=1`일 때만).
 
+## 특수 몬스터 · 정예 접두어 · 오래 생존하기 전장 이벤트 (2026-11-27)
+이름·수치·설명은 `lib/game/mobs.ts` 한 곳(엔진 동작과 가이드 설명이 함께 읽음). 동작은 `engine3d.ts`의 "특수 몬스터 · 정예 접두어 · 생존 이벤트" 절.
+- **특수 몬스터 4종**(모든 모드): 해골 궁수(원거리 — 거리 유지, 바닥 붉은 예고선 0.8초 → 화살, 점프로 넘김) · 불씨 박쥐(자폭 — 곁에서 점화 0.85초, 원 범위 폭발. 먼저 처치하면 플레이어 무해·주변 몬스터 피해) · 방패 기사(정면 피해 75% 감소, 주황 예고선 → 돌진, 이후 2초 휘청 +60%) · 역병 주술사(지원 — 10m 안 몬스터 체력 30% 회복 + 4초 광분). 기존 모델(`base`)을 빌려 소품·색을 입힘(`dressSpecial` — 소품은 정점색으로 구운 메시 1~2개, 그림자 없음). 스폰은 가중치·동시 상한(`weight`·`cap`).
+- **정예 접두어 5종**(`AFFIXES`): 화염(불길 장판) · 분열(분신 3) · 질풍(+55%·주기 돌진) · 수호(체력 50% 보호막, 4초 무피격 시 재생) · 냉기(접촉 둔화). 5분 이후 30%로 2개.
+- **전장 이벤트 4종**(`SURV_EVENTS`, 오래 생존하기만 — 주간 도전·스테이지 제외): 저주의 제단(3초 의식 → 45초 저주 → 강화 카드+금화) · 보물 고블린(24초 도주, 처치 시 금화+열쇠) · 결계 수호(25초 머물기, 몰려드는 적 → 회복 35%+금화+열쇠) · 혈월(45초 출현↑·경험치/금화 2배). 80초부터 보스가 없을 때 65~95초 간격. HUD `Hud3D.event` → `Game3D EventTracker`(체력창 아래 추적 창) · 미니맵 `t:"v"` 마름모.
+- **미리보기·검증**: `/uidev?s=game-surv`(HUD 포함 오래 생존하기) — 개발 콘솔에서 `__eng.startSurvEvent('altar'|'goblin'|'siege'|'bloodmoon')`, `__eng.spawnEnemy('archer'|'bomber'|'shield'|'shaman', {x,z})`.
+- **가이드**: `GuideScene` III장 「몬스터와 정예」 신설, V장 「오래 생존하기」에 전장 이벤트·주간 도전. 공개 `/guide` 페이지도 같은 데이터로.
+
 ## 주간 도전 전용 맵 「시련의 원형투기장」 (2026-11-27)
 `EngineOptions.trial`(주간 도전 `applyChallenge` 가 켬, survival 규칙 그대로) → `engine3d.buildTrialEnvironment` → `lib/game/trialWorld.ts buildTrialWorld`. 지형·건축·텍스처 전부 코드로 생성(외부 이미지·생성형 에셋 없음).
 - **구역**: 중앙 흑대리석 단(시련의 심장 수정·룬 고리·빛기둥·오벨리스크 4·사슬) → 동심원 석판(청동 상감 8방향 길·화로 8) → 고른 모래 경기장(거상 석상 4 · 무너진 열주 6 · 무기의 무덤 7 · 쓰러진 거상 머리 · 방책 · 우리·거치대 · 불탄 자국) → 포디움 벽(횃불 64·청동 방패·깃발) · 4대 관문(탑문·아치·박공 일식 문장·쇠창살·어둠 속 붉은 빛) · 계단식 관중석 24열(계단 통로·출입구·무너진 구간 2) · 아케이드(석상·차양 돛대·대형 깃발) · 원경 산맥 · 붉은 일식 하늘.
@@ -47,6 +55,14 @@
 - **텍스처**(`trialTextures.ts`): 매크로 노이즈 4채널 · 트래버틴 석판 · 모래 결 · 마름돌 · 석상 돌 · 나무결 · 의식 문양 · 룬 띠 · 진홍 깃발(일식·교차한 검·가시 왕관) — 고정 시드, 세션 동안 재사용.
 - **로딩 아트**: `public/stages/load/trial.webp`(이 맵 북문을 실제 엔진으로 렌더해 아치 모양으로 자름) / `trial-bg.webp`(경기장 전경 렌더를 흐림). 맵을 바꾸면 `/mapdev?trial=1` 에서 다시 렌더해 만든다.
 - **미리보기**: `/mapdev?trial=1`(데모 카메라), `/perfdev?c=knight&trial=1`(자동 조종·계측).
+
+## 튜토리얼(훈련장) · 메뉴 안내 (2026-11-28)
+글은 `lib/game/tutorial.ts` 한 곳(`TUT_STEPS` 14단계 · `MENU_TOUR` 11단계 · `TUTORIAL_REWARD`), 화면은 `app/_components/TutorialUi.tsx`.
+- **언제**: `SaveData.tutorial`(0 안 봄 · 1 건너뜀 · 2 마침). 로그인/세션 복원 시 `page.tsx enter()` 가 0 이면 화면 `"tutorial"` 로. 끝나면 `finishTutorial(done)` → 서버 행동 `{t:"tutorial"}`(`save3d.opTutorial`) — 끝까지 마치면 처음 한 번 뽑기권 10 · 골드 5,000. 가이드 왼쪽 「튜토리얼 다시 하기」로 언제든 다시(보상은 한 번).
+- **엔진**(`EngineOptions.tutorial`): 주간 도전 투기장 맵을 그대로 쓰고(trial + survival 규칙, 이름 "훈련장") 자동 스폰·보스·이벤트·고블린/사신/보스 모델 로드를 끔. 몬스터 모델은 해골만. 체력은 30% 아래로 안 내려감(판 기록 없음). 단계 진행 `updateTutorial` — 목표(이동 m · 시점 회전 ° · 질주 초 · 점프 · 처치 · 카드 선택 · 상자 · 일시정지 복귀)를 엔진이 세고, 이루면 1.3초 뒤 다음 단계. 단계에 들어갈 때 교관이 필요한 것만 꺼냄(`tutGo`: 약한 해골 5 · 경험치 보석 · 예고선 궁수 · 열쇠+은색 상자). 사라지거나 못 찾으면 다시 꺼냄. 설명 단계는 화면 「다음」/Enter(`tutNext`). HUD 로 `Hud3D.tut {i, prog, done}`.
+- **화면**(Game3D): 교관 대화창(아래 가운데 · 레벨업/일시정지 중엔 위로 한 줄 · 터치 기기는 조이스틱 위), HUD 강조(`data-tut="frame|minimap|stats"` — 설명 단계는 나머지를 어둡게), 「튜토리얼 건너뛰기」(위 가운데 · 좁은 화면은 유닛 프레임 아래, 일시정지의 나가기도 건너뛰기) → 확인 창.
+- **메뉴 안내**(`MenuTour`): 훈련을 끝까지 마친 직후 메뉴에서 `data-tour` 요소(재화 · 메뉴 버튼 7 · 출석/임무 · 가이드)를 하나씩 비춤. 복구 코드 · 주간 정산 창이 닫힌 뒤에 뜸. Enter/→ 다음 · ← 이전 · Esc 건너뛰기.
+- **미리보기**: `/uidev?s=game-tut`(훈련장, 끝나면 `window.__tutEnd`), `/uidev?s=tour`(메뉴 안내).
 
 ## 주요 파일
 | 파일 | 역할 |
@@ -65,7 +81,9 @@
 | `app/_components/hudFrames.tsx` | 캡처 프레임 이미지(`public/ui/*.webp`) 위에 숫자·이름·라벨만 얹는 공용 HUD 컴포넌트. `FrameStat`(숫자칩, `useCountUp`+`maxChars` 자동 폰트축소로 넘침방지), `FramePlate`(유저이름), `FrameBadge`(관리자 등 글자박힌 정적배지), `FrameButton`(size=높이 또는 w=너비, children 라벨 오버레이). `panel`(%)로 글자 영역 지정. `glow`(색)로 프레임 색상 글로우 임팩트(뒤쪽 블러 광채 `.hudGlow` 맥동 + 이미지 drop-shadow). page.tsx 상단바·GachaScene 양쪽에서 재사용. |
 | `app/_components/GachaScene.tsx` | 뽑기(차원 소환) 풀스크린 씬. 배경 `public/gacha-bg.webp` **cover 16:9** + 그 위 **contain 16:9 HUD**. 상단바(재화칩+유저/관리자+로그아웃)·뒤로·뽑기버튼2×2는 `public/ui/*.webp` **프레임 이미지**(hudFrames). 중앙 상단부: 로고(`logo-pandus.webp` 이미지, 67.png 고해상도) / **타이틀 이미지**(`title-summon.webp`) / **불 게이지**(`FireGauge`: 프레임 이미지 `gauge-frame.webp` 위에 트랙 내부(`G_L/WID/T/HGT` %, 트랙≈42~76%)로 **실시간 채움** + 채움 끝에 **캔버스 파티클 고퀄 불꽃**(코어 글로우+솟는 불티, head 위치는 fill로 lerp). 마일스톤 균등 위치(`nodePos`), 채움%는 도달 시 해당 위치와 일치(`gaugeFill` 구간 선형), 뽑으면 0.7s 트랜지션 상승) / **마일스톤 박스**(`MilestoneBoxes`: `reward-0~4.webp` 상자 + `nameplate.webp`에 실시간 갯수 `min(pullTotal,m)` + `{m}회` 라벨, 달성=컬러/미달=그레이스케일) / 뽑기버튼(뽑기권=`pull-blue` 라벨왼쪽, 골드=`pull-fire`; 10회 뽑기권엔 `PullFrame ribbon`=대각 금색 BEST 리본) / 확률. 소환 연출(링/플래시)+WebAudio. 생동감: 패럴럭스·숨쉬기줌·화톳불/용암/횃불·늑대눈·룬·불티 canvas. props: gold/tickets/selectorTickets/pullTotal/costs/milestones/odds/user/onPull/onBack/onLogout. |
 | `app/_components/Game3D.tsx` | 게임 캔버스 + HUD(React) + Engine3D 생성. `loadInfo`가 있으면 입장 로딩 화면(`LoadingScreen`). |
+| `lib/game/mobs.ts` | 특수 몬스터 · 정예 접두어 · 생존 전장 이벤트 데이터(엔진·가이드 공용). |
 | `lib/game/trialWorld.ts` · `trialTextures.ts` | 주간 도전 전용 맵 「시련의 원형투기장」(위 절). |
+| `lib/game/tutorial.ts` · `app/_components/TutorialUi.tsx` | 튜토리얼 단계·메뉴 안내 글 / 교관 대화창 · HUD 강조 · 건너뛰기 · 메뉴 코치 마크(위 절). |
 | `app/_components/LoadingScreen.tsx` | 전장 입장 로딩 화면(위 "성능 구조 — 입장 로딩 화면"). `LoadInfo` 타입, `preloadLoadArt`/`waitLoadArt`. |
 | `app/_components/CharacterPreview.tsx` | 선택화면 3D 프리뷰(모델 로드). |
 | `app/_components/MenuScene.tsx` | 메인 메뉴 배경: 정적 아트 `public/menu-bg.png`(원본 18.png을 **sharp로 FHD 1920×1080 + 언샤프 마스크·대비**, 상단바/버튼 영역만 어둡게 — `scratchpad/mkbg.mjs` 참고. "팬더스" 로고·부제는 이미지에 포함돼 선명)를 **16:9 비율 고정 스테이지**(화면 덮도록 `max()`+`shrink-0`, 부모 overflow-hidden 클립 → 레터박스 없음)로 띄움. 유일한 오버레이는 **동적 배지**(선택 캐릭터/스테이지 props, cqw 스케일, 베이크 배지를 덮음). 생동감: 패럴럭스 드리프트·숨쉬기 줌·불티 canvas·안개·글로우·룬 맥동. 상단바는 `page.tsx`. **메뉴 버튼 5개**는 18.png에서 추출·업스케일·샤프닝한 고퀄 보석 타일 WebP(`public/menu-btn/*.webp`, 각 ~12KB, 라벨 포함)를 `<img>`로 — `MenuButton`은 호버 부양+색상 글로우만. 생성: `scratchpad/mkbtns.mjs`(좌표 left=260/360/460/560/660 top=402 w=h=104, 간격 100px). |

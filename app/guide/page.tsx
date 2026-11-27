@@ -6,6 +6,8 @@ import {
   PULL_MILESTONES, PITY_LEG, PITY_SOFT, PITY_SOFT_STEP, PITY_MYTH, PULL_LOG_MAX, CHAR_MAX_LEVEL, type Grade,
 } from "@/lib/game/content3d";
 import { ATTEND_DAYS, DAILY, WEEKLY, DAILY_CHESTS, REWARD_NAME, rewardEntries, type Reward } from "@/lib/game/quest";
+import { SPECIALS, AFFIXES, SURV_EVENTS } from "@/lib/game/mobs";
+import { CHALLENGE_LEVEL } from "@/lib/game/weekly";
 
 export const metadata: Metadata = { title: `사용법 | ${SITE_NAME}` };
 
@@ -47,6 +49,22 @@ export default function GuidePage() {
         <li>바위·나무·기둥 같은 지형물은 지나갈 수 없습니다. 점프로 윗면보다 높이 뛰면 그 위에 올라설 수 있습니다(2단 점프로 더 높이). 너무 가파른 절벽·화산 사면·맵 끝 산자락은 오를 수 없습니다.</li>
         <li>스테이지마다 지형과 랜드마크가 완전히 다릅니다 — 거대 기사 석상과 룬 환상열석이 있는 안개 낀 고대 숲, 사구, 빙하 호수, 독 늪, 수정 동굴, 고목 숲, 메사 협곡, 용암 강과 화산.</li>
         <li>게임 중 ESC → 상점에서 골드로 체력·공격·속사·민첩·자석·응급 치료를 살 수 있습니다.</li>
+        <li>바닥에 붉은 선이나 원이 깔리면 곧 화살·돌진·폭발이 옵니다. 선 옆으로, 원 밖으로 비켜서면 피할 수 있습니다.</li>
+      </ul>
+
+      <h2>몬스터와 정예</h2>
+      <ul>
+        {SPECIALS.map((s) => <li key={s.id}><b>{s.name}</b>({s.role} · {Math.floor(s.minTime / 60)}분 {s.minTime % 60}초부터) — {s.desc} {s.tip}</li>)}
+        <li>정예 몬스터는 몸이 1.5배 크고 체력 4배·피해 1.5배(경험치 5배·금화 6배)이며, 이름 앞에 접두어가 붙고 그 색으로 빛납니다. 5분을 넘기면 접두어가 두 개 붙기도 합니다.</li>
+        {AFFIXES.map((a) => <li key={a.id}><b>{a.name}</b> — {a.desc}</li>)}
+      </ul>
+
+      <h2>오래 생존하기 · 주간 도전</h2>
+      <ul>
+        <li>오래 생존하기는 포탈 없이 쓰러질 때까지 버티는 모드입니다. 2분 30초마다 보스가 나오고, 웨이브가 오를수록 적이 강해집니다. 버틴 시간이 랭킹 기록이 됩니다.</li>
+        <li>오래 생존하기에서는 보스가 없을 때 1분~1분 30초마다 전장 이벤트가 일어납니다. 왼쪽 위 체력창 아래 추적 창과 미니맵 마름모 표시로 확인합니다.</li>
+        {SURV_EVENTS.map((e) => <li key={e.id}><b>{e.name}</b> — {e.how} 보상: {e.reward}.</li>)}
+        <li>주간 도전은 오래 생존하기와 같은 규칙으로, 붉은 일식 아래의 전용 맵 「시련의 원형투기장」에서 겨룹니다. 매주 지정 영웅(강화 Lv.{CHALLENGE_LEVEL} 고정·개인 룬 미적용)과 저주 2개·축복 1개가 정해지고, 모두 같은 조건이어야 하므로 전장 이벤트는 없습니다. 지난주 순위에 따라 다음 주에 보상을 받습니다.</li>
       </ul>
 
       <h2>특성과 각성</h2>

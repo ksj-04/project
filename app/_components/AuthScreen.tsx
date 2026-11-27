@@ -81,8 +81,8 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser, sav
   const nickV: Status = useMemo(() => {
     if (!nick.trim()) return null;
     if (!checked) return { kind: "err", msg: "확인 중…" };
-    if (checked.n) return { kind: "err", msg: "이미 사용 중인 닉네임입니다." };
-    return { kind: "ok", msg: "사용 가능한 닉네임입니다!" };
+    if (checked.n) return { kind: "err", msg: "이미 사용 중인 유저이름입니다." };
+    return { kind: "ok", msg: "사용 가능한 유저이름입니다!" };
   }, [nick, checked]);
 
   const canSubmit =

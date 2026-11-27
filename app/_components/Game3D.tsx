@@ -6,11 +6,15 @@ import { isAdminActive } from "@/lib/game/save3d";
 import type { WeeklyChallenge } from "@/lib/game/weekly";
 import { TrialHud } from "./WeeklyScenes";
 import LoadingScreen, { waitLoadArt, type LoadInfo } from "./LoadingScreen";
-import { UI, SceneTitle, Panel, SubHead, Btn, Slot, UiStyles, ShardIcon } from "./mmoUi";
+import { UI, SceneTitle, Panel, SubHead, Btn, Slot, UiStyles, ShardIcon, TITLE_FONT } from "./mmoUi";
+import { chamfer } from "./questUi";
+import { SURV_EVENT_BY_ID, type EventHud, type SurvEventKind } from "@/lib/game/mobs";
 import type { RunReward } from "@/lib/game/progress3d";
 import { UpgradeCard, RerollButton } from "./UpgradeCards";
 import { BuffIcon, hasBuffIcon } from "./BuffIcons";
 import { TraitArt, hasTraitArt } from "./TraitIcons";
+import { TutorialGuide, TutHighlight, TutSkipButton, TutSkipConfirm, TutStyles } from "./TutorialUi";
+import { TUT_STEPS, type TutFocus } from "@/lib/game/tutorial";
 
 type Phase = "playing" | "levelup" | "paused" | "over";
 
@@ -21,8 +25,11 @@ function fmtTime(s: number) {
 }
 
 const REROLL_MAX = 3; // 강화 선택 새로고침: 한 게임당 총 횟수(엔진 REROLLS_PER_GAME 과 동일)
+const TUT_FOCUS_LABEL: Record<TutFocus, string> = { frame: "체력 · 경험치 · 스태미나", minimap: "미니맵", stats: "처치 · 금화 · 열쇠 · 시간" };
 
-export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStart, onStageClear, onMiniKill, onResult, onAbandon }: { opts?: EngineOptions; challenge?: WeeklyChallenge | null; rankLabel?: string; loadInfo?: LoadInfo; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStart?: () => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => Promise<RunReward | null> | RunReward | null; onAbandon?: (s: { kills: number; time: number; survival: boolean }) => void }) {
+export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStart, onStageClear, onMiniKill, onResult, onAbandon, onTutorialEnd }: { opts?: EngineOptions; challenge?: WeeklyChallenge | null; rankLabel?: string; loadInfo?: LoadInfo; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStart?: () => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => Promise<RunReward | null> | RunReward | null; onAbandon?: (s: { kills: number; time: number; survival: boolean }) => void; onTutorialEnd?: (completed: boolean) => void }) {
+  const tutorial = !!opts?.tutorial;
+  const rootRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine3D | null>(null);
   const miniRef = useRef<HTMLCanvasElement>(null);
@@ -190,7 +197,7 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
     // 적·보스는 점, 아이템(상자·생명력·자석)과 포탈은 아이콘 — 아이콘은 점 위에 그려 가려지지 않게
     const icons: typeof hud.minimap.dots = [];
     for (const d of hud.minimap.dots) {
-      if (d.t === "c" || d.t === "h" || d.t === "m" || d.t === "p") { icons.push(d); continue; }
+      if (d.t === "c" || d.t === "h" || d.t === "m" || d.t === "p" || d.t === "v") { icons.push(d); continue; }
       const [mx, my] = toScreen(d.x, d.z);
       ctx.fillStyle = d.t === "b" ? "#ff3b3b" : d.t === "e" ? "#00e5ff" : "#f87171";
       const r = d.t === "b" ? 4 : d.t === "e" ? 2.5 : 1.6;
@@ -204,6 +211,7 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
       if (d.t === "c") drawMiniChest(ctx, ix, iy, !!d.gold);
       else if (d.t === "h") drawMiniHeart(ctx, ix, iy);
       else if (d.t === "m") drawMiniMagnet(ctx, ix, iy);
+      else if (d.t === "v") drawMiniEvent(ctx, ix, iy, d.ev ? SURV_EVENT_BY_ID[d.ev].css : "#ffd45a", performance.now() / 1000);
       else drawMiniPortal(ctx, ix, iy, performance.now() / 1000);
     }
     ctx.restore();
@@ -237,6 +245,23 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
   const openShop = () => { setShopItems(engineRef.current?.getShopItems() ?? []); setShopOpen(true); };
   const buy = (id: string) => { engineRef.current?.buyShopItem(id); setShopItems(engineRef.current?.getShopItems() ?? []); setBuild(engineRef.current?.getBuildInfo() ?? null); };
 
+  // ===== 튜토리얼(훈련장) — 교관 대화창 · 건너뛰기 · 마치기 =====
+  const tut = tutorial ? hud?.tut ?? null : null;
+  const [skipAsk, setSkipAsk] = useState(false);
+  const tutEnded = useRef(false);
+  const endTutorial = (completed: boolean) => { if (tutEnded.current) return; tutEnded.current = true; onTutorialEnd?.(completed); };
+  const tutLast = !!tut && tut.i >= TUT_STEPS.length - 1;
+  const tutNext = () => { if (tutLast) endTutorial(true); else engineRef.current?.tutNext(); };
+  // Enter = 다음(설명 단계 · 목표를 이룬 단계) — 마우스가 시점에 묶여 있어도 넘길 수 있게
+  useEffect(() => {
+    if (!tut || skipAsk || phase !== "playing") return;
+    const st = TUT_STEPS[tut.i]; if (!st || (st.goal && !tut.done)) return;
+    const k = (e: KeyboardEvent) => { if ((e.code === "Enter" || e.code === "NumpadEnter") && !e.repeat) { e.preventDefault(); tutNext(); } };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  });
+  const tutFocus = tut ? TUT_STEPS[tut.i]?.focus : undefined;
+
   const hpPct = hud ? Math.max(0, (hud.hp / hud.maxHp) * 100) : 100;
   const xpPct = hud ? (hud.xp / hud.xpToNext) * 100 : 0;
   const staPct = hud ? Math.round(hud.stamina * 100) : 0;
@@ -250,13 +275,13 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
   ];
 
   return (
-    <div className="relative h-[100dvh] w-full overflow-hidden bg-[#0b1020] select-none">
+    <div ref={rootRef} className="relative h-[100dvh] w-full overflow-hidden bg-[#0b1020] select-none">
       <div ref={hostRef} className="absolute inset-0 h-full w-full" />
 
       {/* ===== 우측 상단 클러스터: 미니맵 · 스테이지/채널 · 전황 ===== */}
       <div className="pointer-events-none absolute right-2 top-2 z-10 flex w-[124px] flex-col items-end gap-1.5 sm:right-3 sm:top-3 sm:w-[156px]">
         {/* 원형 미니맵(금장 레이더) */}
-        <div className="relative">
+        <div className="relative" data-tut="minimap">
           <div className="rounded-full bg-gradient-to-b from-amber-300 via-amber-500 to-amber-700 p-[2px] shadow-[0_0_0_2px_rgba(0,0,0,0.75),0_6px_16px_rgba(0,0,0,0.55)]">
             <div className="rounded-full bg-gradient-to-b from-[#16233f] to-[#060b14] p-[3px]">
               <div className="rounded-full p-[1px] ring-1 ring-inset ring-amber-300/40">
@@ -272,10 +297,10 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
         {hud && (
           <>
             {/* 스테이지 & 채널 — STAGE 헤더 에셋(덩굴 프레임 + 파란 오브) */}
-            <StageHeader chapter={hud.chapter} mapName={hud.mapName} survival={hud.survival} />
+            <StageHeader chapter={hud.chapter} mapName={hud.mapName} survival={hud.survival} training={tutorial} />
 
             {/* 전황: 처치 · 상자(골드) · 열쇠 · 시간 — 2x2 석판 에셋 */}
-            <div className="grid w-full grid-cols-2 gap-1">
+            <div className="grid w-full grid-cols-2 gap-1" data-tut="stats">
               <StatPanel src="/ui/panel-skull.webp" value={hud.kills} color="#ff6565" />
               <StatPanel src="/ui/panel-gold.webp" value={hud.gold} color="#ffd36b" area={{ left: "45%", right: "11%" }} maxChars={4} wide />
               <StatPanel src="/ui/panel-key.webp" value={hud.keys} color="#ffcf55" />
@@ -335,7 +360,7 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
       {/* ===== 좌측 상단: 플레이어 유닛 프레임(에셋 HUD) ===== */}
       {hud && (
         <div className="pointer-events-none absolute left-1.5 top-1.5 z-10 w-[258px] [container-type:inline-size] sm:left-3 sm:top-3 sm:w-[384px]">
-          <div className="relative">
+          <div className="relative" data-tut="frame">
             {/* 내부 패널(프레임 뒤) */}
             <div className="absolute z-0" style={{ left: "4.3%", right: "4.3%", top: "10.5%", bottom: "10.5%", borderRadius: "1.7cqw", background: "linear-gradient(180deg,#17211a,#0a0f0c)" }} />
 
@@ -399,6 +424,8 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
           })()}
           {/* 주간 도전: 이번 판에 걸린 시련(저주·축복) 표식 */}
           {challenge && <TrialHud ch={challenge} />}
+          {/* 오래 생존하기: 전장 이벤트 추적 창 */}
+          {hud.event && <EventTracker ev={hud.event} />}
         </div>
       )}
 
@@ -411,7 +438,7 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
       )}
 
       {/* 조작 안내 */}
-      {hud && phase === "playing" && hud.time < 8 && (
+      {hud && phase === "playing" && hud.time < 8 && !tutorial && (
         <div className="pointer-events-none absolute bottom-8 left-1/2 z-10 -translate-x-1/2 rounded-full border border-amber-500/40 bg-[#0b1424]/80 px-4 py-2 text-xs font-bold text-amber-100 backdrop-blur sm:text-sm">
           WASD 이동 · Shift 질주 · Space 점프 · 마우스 시점 · 휠 줌 · ESC 메뉴
         </div>
@@ -519,8 +546,9 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
               <div className="mt-4 flex w-full flex-col gap-2.5">
                 <BarButton src="/ui/btn-resume.png" alt="계속하기" onClick={resume} />
                 <BarButton src="/ui/btn-shop.png" alt="상점" onClick={openShop} />
-                <BarButton src="/ui/btn-restart.png" alt="다시하기" onClick={restart} />
-                <BarButton src="/ui/btn-exit.png" alt="나가기" onClick={() => { abandon(); onExit?.(); }} />
+                {/* 훈련장: 다시하기 없음 · 나가기 = 튜토리얼 건너뛰기(확인 창) */}
+                {!tutorial && <BarButton src="/ui/btn-restart.png" alt="다시하기" onClick={restart} />}
+                <BarButton src="/ui/btn-exit.png" alt={tutorial ? "튜토리얼 건너뛰기" : "나가기"} onClick={() => { if (tutorial) { setSkipAsk(true); return; } abandon(); onExit?.(); }} />
               </div>
 
               <OrnateDivider className="my-5" />
@@ -550,8 +578,19 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
         <ShopPanel items={shopItems} gold={hud?.gold ?? 0} onBuy={buy} onBack={() => setShopOpen(false)} />
       )}
 
+      {/* 튜토리얼 — HUD 강조 테 · 건너뛰기 · 교관 대화창(레벨업·일시정지 중엔 위로 줄여서) · 건너뛰기 확인 */}
+      {tutorial && ready && tut && (
+        <>
+          <TutStyles />
+          {tutFocus && phase === "playing" && <TutHighlight sel={`[data-tut="${tutFocus}"]`} rootRef={rootRef} dim={!TUT_STEPS[tut.i].goal} label={TUT_FOCUS_LABEL[tutFocus]} />}
+          {phase === "playing" && <TutSkipButton onClick={() => setSkipAsk(true)} />}
+          <TutorialGuide index={tut.i} prog={tut.prog} done={tut.done} compact={phase !== "playing"} touch={touch} onNext={tutNext} onFinish={() => endTutorial(true)} />
+          {skipAsk && <TutSkipConfirm onSkip={() => endTutorial(false)} onCancel={() => setSkipAsk(false)} />}
+        </>
+      )}
+
       {/* 게임 오버 */}
-      {phase === "over" && result && <GameOverPanel result={result} gold={countSilver} reward={reward} rankLabel={rankLabel} trial={challenge?.title} onRestart={restart} onExit={() => onExit?.()} />}
+      {phase === "over" && result &&<GameOverPanel result={result} gold={countSilver} reward={reward} rankLabel={rankLabel} trial={challenge?.title} onRestart={restart} onExit={() => onExit?.()} />}
       {!veilGone && (loadInfo
         ? <LoadingScreen info={loadInfo} progress={load.p} label={load.label} done={ready} />
         : <LoadingVeil done={ready} tip={LOAD_TIPS[runId % LOAD_TIPS.length]} trial={challenge?.title} />)}
@@ -577,16 +616,16 @@ function StatBar({ pct, grad, h = "h-4", children }: { pct: number; grad: string
 // 아트가 프레임을 그려주므로, 빈 패널 영역에 숫자·텍스트만 % 좌표로 얹는다.
 
 // STAGE 헤더: 덩굴+금속 프레임(좌측 패널에 STAGE/챕터·맵이름) + 우측 파란 오브(CH/채널).
-function StageHeader({ chapter, mapName, channel = "01", survival = false }: { chapter: number; mapName: string; channel?: string; survival?: boolean }) {
+function StageHeader({ chapter, mapName, channel = "01", survival = false, training = false }: { chapter: number; mapName: string; channel?: string; survival?: boolean; training?: boolean }) {
   return (
     <div className="relative w-full [container-type:inline-size]">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/ui/panel-stage.webp" alt="" draggable={false} className="block w-full select-none" />
       <span className="absolute font-black uppercase leading-none tracking-[0.18em] text-amber-200/80"
-        style={{ left: "10.5%", top: "27%", fontSize: "4.3cqw", textShadow: "0 1px 2px #000" }}>{survival ? "SURVIVAL" : "STAGE"}</span>
+        style={{ left: "10.5%", top: "27%", fontSize: "4.3cqw", textShadow: "0 1px 2px #000" }}>{training ? "TRAINING" : survival ? "SURVIVAL" : "STAGE"}</span>
       <span className="absolute truncate font-black leading-none text-amber-100"
         style={{ left: "10.5%", right: "27%", top: "44%", fontSize: "10cqw", textShadow: "0 2px 3px #000, 0 0 8px rgba(255,200,90,0.35)" }}>
-        {survival ? `WAVE ${chapter}` : `${chapter}. ${mapName}`}
+        {training ? mapName : survival ? `WAVE ${chapter}` : `${chapter}. ${mapName}`}
       </span>
       {/* 오브 중앙(이미지 기준 ~86.5%, 50%) */}
       <span className="absolute -translate-x-1/2 font-bold uppercase leading-none tracking-wider text-sky-100/80"
@@ -1384,6 +1423,57 @@ function drawMiniMagnet(ctx: CanvasRenderingContext2D, x: number, y: number) {
   ctx.fillStyle = "#e6ecf2"; ctx.strokeStyle = "#1a0606"; ctx.lineWidth = 1;
   for (const sx of [-4, 4]) { ctx.beginPath(); ctx.rect(sx - 1.6, -6.6, 3.2, 2.6); ctx.fill(); ctx.stroke(); }
   ctx.restore();
+}
+/** 생존 이벤트 위치 — 맥동하는 마름모(이벤트 색) */
+function drawMiniEvent(ctx: CanvasRenderingContext2D, x: number, y: number, color: string, t: number) {
+  ctx.save(); ctx.translate(x, y);
+  const p = 1 + Math.sin(t * 5) * 0.15;
+  ctx.globalAlpha = 0.35; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, 9 * p, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+  ctx.rotate(Math.PI / 4); ctx.fillStyle = "#14100b"; ctx.fillRect(-4.6, -4.6, 9.2, 9.2);
+  ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.strokeRect(-4.6, -4.6, 9.2, 9.2);
+  ctx.fillStyle = color; ctx.fillRect(-1.8, -1.8, 3.6, 3.6);
+  ctx.restore();
+}
+/** 전장 이벤트 문양(청동 선화) — 제단 · 금화 자루 · 결계 · 핏빛 달 */
+function EventGlyph({ kind, color }: { kind: SurvEventKind; color: string }) {
+  const p: Record<SurvEventKind, React.ReactNode> = {
+    altar: <><path d="M8 28h20M10 28l2-6h12l2 6" /><path d="M14 22v-5h8v5" /><path d="M18 16c-3-3-1-6 0-9 1 3 3 6 0 9z" /></>,
+    goblin: <><path d="M12 12c0-3 3-4 6-4s6 1 6 4" /><path d="M11 13h14l2 13c0 2-4 3-9 3s-9-1-9-3z" /><circle cx="18" cy="20" r="3" /></>,
+    siege: <><circle cx="18" cy="18" r="11" /><circle cx="18" cy="18" r="6.5" /><path d="M18 7v4M18 25v4M7 18h4M25 18h4" /></>,
+    bloodmoon: <><path d="M23 7a11 11 0 1 0 6 15 9 9 0 0 1-6-15z" /><path d="M15 21c0 2 1.2 3 2.2 3s2.2-1 2.2-3c0-1.5-2.2-4-2.2-4s-2.2 2.5-2.2 4z" /></>,
+  };
+  return (
+    <span className="flex h-8 w-8 shrink-0 items-center justify-center" style={{ clipPath: chamfer(4), background: "radial-gradient(circle at 50% 35%, #2a231b, #0c0a08 75%)", boxShadow: "inset 0 0 0 1px #5a4a32" }}>
+      <svg viewBox="0 0 36 34" className="h-6 w-6" fill="none" stroke={color} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{p[kind]}</svg>
+    </span>
+  );
+}
+/** 전장 이벤트 추적 창(MMORPG 퀘스트 추적기 톤) — 이름 · 남은 시간 · 지금 할 일 · 진행도 */
+function EventTracker({ ev }: { ev: EventHud }) {
+  const c = SURV_EVENT_BY_ID[ev.kind].css;
+  return (
+    <div className="pointer-events-none mt-1.5 w-[92%] max-w-[300px]" style={{ clipPath: chamfer(6), background: `linear-gradient(180deg, ${c}66, #2a2218 40%, #120e0a)`, padding: 1 }} role="status" aria-live="polite">
+      <div className="px-2.5 py-2" style={{ clipPath: chamfer(5), background: "linear-gradient(180deg,rgba(26,20,14,0.95),rgba(10,8,6,0.95))" }}>
+        <div className="flex items-center gap-2">
+          <EventGlyph kind={ev.kind} color={c} />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="truncate text-[12.5px] font-bold tracking-[0.04em]" style={{ color: "#f1ddb0", fontFamily: TITLE_FONT }}>
+                {ev.title}{ev.active && <span className="ml-1.5 text-[10px] font-bold" style={{ color: c }}>진행 중</span>}
+              </span>
+              <span className="shrink-0 text-[12px] font-bold tabular-nums" style={{ color: ev.remain <= 10 ? "#ff8a7a" : "#e8d6ae" }}>{fmtTime(ev.remain)}</span>
+            </div>
+            <div className="truncate text-[11px]" style={{ color: "#c9b892" }}>{ev.line}</div>
+          </div>
+        </div>
+        {ev.prog != null && (
+          <div className="mt-1.5 h-[5px] w-full" style={{ background: "#0a0806", boxShadow: "inset 0 0 0 1px #3a2f22" }}>
+            <div className="h-full" style={{ width: `${Math.round(Math.max(0, Math.min(1, ev.prog)) * 100)}%`, background: `linear-gradient(90deg, ${c}99, ${c})`, transition: "width 120ms linear" }} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 function drawMiniPortal(ctx: CanvasRenderingContext2D, x: number, y: number, t: number) {
   ctx.save(); ctx.translate(x, y);

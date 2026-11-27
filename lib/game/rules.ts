@@ -1,9 +1,10 @@
 // 게임 행동 규칙 — 클라이언트가 "무엇을 할지"(GameAction)만 보내면 서버가 이 함수로 실제 결과를 계산한다.
 // 입력은 신뢰할 수 없으므로 여기서 모두 검증한다. save/progress 는 직접 바뀌며, ok 일 때만 호출자가 저장한다.
 import {
-  bumpQuest, opClaimSelector, opClearStage, opGachaPull, opGrantTickets, opSelect, opSensitivity, opUpgradeChar,
+  bumpQuest, opClaimSelector, opClearStage, opGachaPull, opGrantTickets, opSelect, opSensitivity, opTutorial, opUpgradeChar,
   type PullResult, type Rng, type SaveData,
 } from "./save3d";
+import { TUTORIAL_REWARD } from "./tutorial";
 import { opClaimTier, opRunProgress, opUpgradeHeroRune, opUpgradeRune, type Progress, type RuneId, type RunReward } from "./progress3d";
 import { opAttend, opClaimAll, opDailyChest, opMission, opWeeklyChest } from "./questActions";
 import type { Reward } from "./quest";
@@ -21,7 +22,8 @@ export type GameAction =
   | { t: "mission"; id: string }
   | { t: "dailyChest"; at: number }
   | { t: "weeklyChest" }
-  | { t: "claimAll"; kind: "daily" | "weekly" };
+  | { t: "claimAll"; kind: "daily" | "weekly" }
+  | { t: "tutorial"; done: boolean };
 
 /** 행동별 결과(화면 연출용) */
 export interface PullActResult { results: PullResult[]; milestones: number[] }
@@ -57,6 +59,7 @@ export function applyAction(s: SaveData, p: Progress, raw: unknown, ctx: RuleCtx
     case "dailyChest": { const o = opDailyChest(s, p, Number(a.at), ctx.now); return o.ok ? ok({ granted: o.granted } satisfies ClaimActResult) : no(o.reason); }
     case "weeklyChest": { const o = opWeeklyChest(s, p, ctx.now); return o.ok ? ok({ granted: o.granted } satisfies ClaimActResult) : no(o.reason); }
     case "claimAll": { const o = opClaimAll(s, p, a.kind === "weekly" ? "weekly" : "daily", ctx.now); return o.ok ? ok({ granted: o.granted, count: o.count } satisfies ClaimActResult) : no(o.reason); }
+    case "tutorial": return ok({ granted: opTutorial(s, a.done === true, TUTORIAL_REWARD) } satisfies ClaimActResult);
     default: return no("알 수 없는 요청입니다.");
   }
 }

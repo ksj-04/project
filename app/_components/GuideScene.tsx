@@ -5,6 +5,8 @@ import { UI, TITLE_FONT, SceneBackdrop, SceneTitle, Panel, Btn, BackBtn, UiStyle
 import { RewardList, RewardIcon, WaxSeal, IronChest } from "./questUi";
 import { GRADE_META, GACHA_RATES, PULL_COST_SINGLE, PULL_COST_TEN, PULL_TICKET_SINGLE, PULL_TICKET_TEN, PULL_MILESTONES, PITY_LEG, PITY_SOFT, PITY_SOFT_STEP, PITY_MYTH, PULL_LOG_MAX, CHAR_MAX_LEVEL, upgradeCopyCost, type Grade } from "@/lib/game/content3d";
 import { ATTEND, ATTEND_DAYS, DAILY, WEEKLY, DAILY_CHESTS, WEEKLY_CHEST } from "@/lib/game/quest";
+import { SPECIALS, AFFIXES, SURV_EVENTS, type SpecialKind, type SurvEventKind } from "@/lib/game/mobs";
+import { CURSES, BLESSINGS, CHALLENGE_LEVEL } from "@/lib/game/weekly";
 
 // ---------------------------------------------------------------------------
 // 가이드 — 게임 하는 방법. 다른 메타 화면(룬·랭킹·생존)과 같은 "배경 일러스트 + 흑철 창" 톤.
@@ -15,19 +17,20 @@ const GOLD = UI.gold;
 const INK = UI.text;
 const DIM = UI.dim;
 
-type ChapterId = "controls" | "combat" | "stage" | "survival" | "traits" | "growth" | "summon" | "daily";
+type ChapterId = "controls" | "combat" | "monsters" | "stage" | "survival" | "traits" | "growth" | "summon" | "daily";
 const CHAPTERS: { id: ChapterId; no: string; title: string; sub: string }[] = [
   { id: "controls", no: "I", title: "조작", sub: "움직이고, 뛰고, 둘러보기" },
   { id: "combat", no: "II", title: "전투의 기본", sub: "공격은 자동, 생존은 직접" },
-  { id: "stage", no: "III", title: "스테이지", sub: "중간보스 · 상자 · 최종보스" },
-  { id: "survival", no: "IV", title: "오래 생존하기", sub: "끝없는 웨이브와 기록" },
-  { id: "traits", no: "V", title: "특성과 각성", sub: "Lv8에서 깨어나는 힘" },
-  { id: "growth", no: "VI", title: "성장", sub: "영웅 해금 · 강화 · 룬 · 랭킹" },
-  { id: "summon", no: "VII", title: "소환", sub: "비용 · 천장 · 기록 · 연출" },
-  { id: "daily", no: "VIII", title: "출석과 임무", sub: "매일 · 매주 받는 보상" },
+  { id: "monsters", no: "III", title: "몬스터와 정예", sub: "특수 몬스터 · 정예 접두어" },
+  { id: "stage", no: "IV", title: "스테이지", sub: "중간보스 · 상자 · 최종보스" },
+  { id: "survival", no: "V", title: "오래 생존하기", sub: "웨이브 · 전장 이벤트 · 주간 도전" },
+  { id: "traits", no: "VI", title: "특성과 각성", sub: "Lv8에서 깨어나는 힘" },
+  { id: "growth", no: "VII", title: "성장", sub: "영웅 해금 · 강화 · 룬 · 랭킹" },
+  { id: "summon", no: "VIII", title: "소환", sub: "비용 · 천장 · 기록 · 연출" },
+  { id: "daily", no: "IX", title: "출석과 임무", sub: "매일 · 매주 받는 보상" },
 ];
 
-export default function GuideScene({ onBack }: { onBack: () => void }) {
+export default function GuideScene({ onBack, onReplay }: { onBack: () => void; onReplay?: () => void }) {
   const [cur, setCur] = useState<ChapterId>("controls");
   const idx = CHAPTERS.findIndex((c) => c.id === cur);
   const ch = CHAPTERS[idx];
@@ -48,10 +51,11 @@ export default function GuideScene({ onBack }: { onBack: () => void }) {
       <SceneBackdrop img="/ui/gacha-bg.jpg" pos="50% 70%" />
 
       <div className="relative z-10 mx-auto flex min-h-full w-full max-w-6xl flex-col gap-4 px-4 pb-6 pt-6 sm:px-8">
-        <SceneTitle title="가이드" desc="처음 전장에 선 영웅을 위한 여덟 장의 교본 · ← → 키로 장을 넘기고 ESC로 닫습니다." />
+        <SceneTitle title="가이드" desc="처음 전장에 선 영웅을 위한 아홉 장의 교본 · ← → 키로 장을 넘기고 ESC로 닫습니다." />
 
         <div className="grid flex-1 items-start gap-3 lg:grid-cols-[240px_1fr]">
-          {/* 목차 */}
+          {/* 목차 + 훈련장 다시 가기 */}
+          <div className="flex flex-col gap-3">
           <Panel title="목차" bodyClass="!p-2">
             <nav aria-label="가이드 목차" className="flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
               {CHAPTERS.map((c) => {
@@ -71,11 +75,19 @@ export default function GuideScene({ onBack }: { onBack: () => void }) {
               })}
             </nav>
           </Panel>
+          {onReplay && (
+            <Panel title="훈련장" bodyClass="!p-3">
+              <p className="text-[12.5px] leading-[19px]" style={{ color: DIM }}>훈련 교관과 함께 조작 · 전투 · 성장을 직접 해 보며 다시 익힙니다.</p>
+              <Btn onClick={onReplay} className="mt-2.5 w-full py-2 text-[13.5px]">튜토리얼 다시 하기</Btn>
+            </Panel>
+          )}
+          </div>
 
           {/* 본문 */}
           <Panel key={cur} className="uiIn" title={<>{ch.no}. {ch.title}</>} right={<span className="text-[12px]" style={{ color: DIM }}>{ch.sub}</span>} bodyClass="!p-5 sm:!p-7">
             {cur === "controls" && <Controls />}
             {cur === "combat" && <Combat />}
+            {cur === "monsters" && <Monsters />}
             {cur === "stage" && <Stage />}
             {cur === "survival" && <Survival />}
             {cur === "traits" && <Traits />}
@@ -167,13 +179,63 @@ function Combat() {
       </Block>
       <Block title="살아남는 요령">
         <Lines items={[
-          ["거리", "적은 몸으로 부딪혀 피해를 준다. 둘러싸이기 전에 빈 쪽으로 빠져나간다."],
+          ["거리", "대부분의 적은 몸으로 부딪혀 피해를 준다. 둘러싸이기 전에 빈 쪽으로 빠져나간다."],
+          ["예고", "바닥에 붉은 선이나 원이 깔리면 곧 화살·돌진·폭발이 온다. 선 옆으로, 원 밖으로 비켜선다(III장)."],
           ["지형", "바위·나무·기둥 같은 지형물은 통과할 수 없다. 막다른 곳에 몰리지 않게 주의."],
           ["올라서기", "점프로 지형물 윗면보다 높이 뛰면 그 위에 올라선다(점프 한 번 ≈1.9m, 2단 점프로 더 높이). 위에서 걸어 나가면 떨어진다."],
           ["비탈", "너무 가파른 절벽·화산 사면·맵 끝 산자락은 걸어서 오를 수 없다."],
           ["질주", "스태미나는 위기에 쓰도록 아껴 둔다."],
           ["체력", "왼쪽 위 붉은 게이지. 0이 되면 그 판은 끝난다."],
         ]} />
+      </Block>
+    </div>
+  );
+}
+
+const SPECIAL_GLYPH: Record<SpecialKind, GlyphKind> = { archer: "bow", bomber: "bomb", shield: "shield", shaman: "staff" };
+const EVENT_GLYPH: Record<SurvEventKind, GlyphKind> = { altar: "altar", goblin: "sack", siege: "ward", bloodmoon: "moon" };
+const fmtAt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+function Monsters() {
+  return (
+    <div className="flex flex-col gap-8">
+      <Block title="특수 몬스터">
+        <p className="text-[13px] leading-relaxed" style={{ color: DIM }}>일반 몬스터 사이에 드물게 섞여 나온다. 저마다 버릇이 있어, 무엇부터 쓰러뜨릴지 고르는 것이 오래 버티는 열쇠다. 모든 모드(스테이지 · 오래 생존하기 · 주간 도전)에 나온다.</p>
+        <div className="grid gap-3 md:grid-cols-2">
+          {SPECIALS.map((s) => (
+            <div key={s.id} className="rounded-[3px] p-4" style={CELL}>
+              <div className="flex items-center gap-3">
+                <Glyph kind={SPECIAL_GLYPH[s.id]} size={40} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-[15px] text-[#f1ddb0]" style={{ fontFamily: TITLE_FONT, fontWeight: 800 }}>{s.name}</span>
+                    <span className="text-[11px] font-bold" style={{ color: GOLD }}>{s.role}</span>
+                  </div>
+                  <div className="text-[11.5px]" style={{ color: DIM }}>{fmtAt(s.minTime)}부터 등장 · 한 번에 최대 {s.cap}마리</div>
+                </div>
+              </div>
+              <p className="mt-2.5 text-[13px] leading-relaxed" style={{ color: INK }}>{s.desc}</p>
+              <p className="mt-1.5 text-[12.5px] leading-relaxed" style={{ color: "#d8c08a" }}>공략 — {s.tip}</p>
+            </div>
+          ))}
+        </div>
+      </Block>
+      <Block title="정예 몬스터와 접두어">
+        <Lines items={[
+          ["모습", "몸이 1.5배 크고 이름 앞에 접두어가 붙는다. 접두어의 색으로 은은하게 빛나고 그 색의 기운을 두른다."],
+          ["강함", "체력 4배 · 피해 1.5배 — 대신 경험치 5배 · 금화 6배"],
+          ["둘", "5분을 넘기면 접두어가 두 개 붙은 정예도 나온다."],
+        ]} />
+        <div className="grid gap-2 sm:grid-cols-2">
+          {AFFIXES.map((a) => (
+            <div key={a.id} className="flex items-center gap-3 rounded-[3px] px-3 py-2.5" style={CELL}>
+              <span className="h-3 w-3 shrink-0 rotate-45" style={{ background: a.css, boxShadow: `0 0 8px ${a.css}` }} />
+              <span className="w-[74px] shrink-0 text-[13px] font-bold" style={{ color: a.css }}>{a.name}</span>
+              <span className="text-[12.5px] leading-snug" style={{ color: INK }}>{a.desc}</span>
+            </div>
+          ))}
+        </div>
+        <Note>정예는 미니맵에 하늘색 점으로 표시된다. 분열하는 정예는 쓰러뜨린 자리에서 분신이 나오니 주변을 비워 두고 잡는다.</Note>
       </Block>
     </div>
   );
@@ -231,10 +293,43 @@ function Survival() {
           </p>
         </div>
       </Block>
+      <Block title="전장 이벤트">
+        <p className="text-[13px] leading-relaxed" style={{ color: DIM }}>1분 20초 무렵부터, 보스가 없을 때 1분~1분 30초마다 하나씩 일어난다. 시작하면 화면 가운데 이름이 뜨고, 왼쪽 위 체력창 아래 <b style={{ color: "#f1ddb0" }}>추적 창</b>에 남은 시간 · 지금 할 일 · 진행도가, 미니맵에는 위치가 마름모로 표시된다.</p>
+        <div className="grid gap-3 md:grid-cols-2">
+          {SURV_EVENTS.map((ev) => (
+            <div key={ev.id} className="rounded-[3px] p-4" style={CELL}>
+              <div className="flex items-center gap-3">
+                <Glyph kind={EVENT_GLYPH[ev.id]} size={40} tone={ev.css} />
+                <div className="min-w-0">
+                  <div className="text-[15px]" style={{ color: ev.css, fontFamily: TITLE_FONT, fontWeight: 800 }}>{ev.name}</div>
+                  <div className="text-[12px]" style={{ color: DIM }}>{ev.brief}</div>
+                </div>
+              </div>
+              <p className="mt-2.5 text-[13px] leading-relaxed" style={{ color: INK }}>{ev.how}</p>
+              <p className="mt-1.5 text-[12.5px] font-bold" style={{ color: "#e8cf8f" }}>보상 — {ev.reward}</p>
+            </div>
+          ))}
+        </div>
+        <Note>전장 이벤트는 오래 생존하기에서만 일어난다. 주간 도전은 모두가 같은 조건에서 겨뤄야 하므로 이벤트가 없다.</Note>
+      </Block>
       <Block title="기록과 보상">
         <Lines items={[
           ["랭킹", "생존 시간으로 순위가 매겨진다"],
           ["룬 조각", "판이 끝나면 버틴 만큼 룬 조각을 받는다"],
+        ]} />
+      </Block>
+      <Block title="주간 도전">
+        <div className="flex items-center gap-4 rounded-[3px] border p-4" style={{ borderColor: "rgba(200,110,90,0.35)", background: "rgba(40,14,10,0.45)" }}>
+          <Glyph kind="moon" size={44} tone="#e0a090" />
+          <p className="text-sm leading-relaxed" style={{ color: INK }}>
+            오래 생존하기 화면 오른쪽 위의 <b style={{ color: "#e0a090" }}>주간 시련</b>. 규칙은 오래 생존하기와 같지만, 붉은 일식 아래의 전용 맵 <b style={{ color: "#f1ddb0" }}>「시련의 원형투기장」</b>에서 싸운다 — 석판 광장과 청동 화로, 모래 경기장의 거상 석상 · 무기의 무덤, 둘레의 관중석과 네 관문.
+          </p>
+        </div>
+        <Lines items={[
+          ["조건", `매주 바뀌는 지정 영웅(보유하지 않아도 대여) · 강화 Lv.${CHALLENGE_LEVEL} 고정 · 개인 룬 미적용 + 저주 2개 · 축복 1개 — 모두 같은 조건`],
+          ["저주", CURSES.map((c) => c.name).join(" · ")],
+          ["축복", BLESSINGS.map((b) => b.name).join(" · ")],
+          ["순위", "이번 주 최고 생존 시간으로 겨룬다. 주가 바뀌면(월요일 0시) 지난주 순위에 따라 뽑기권 · 룬 조각 · 골드를 받는다."],
         ]} />
       </Block>
     </div>
@@ -625,8 +720,17 @@ function PageBtn({ dir, label, disabled, onClick }: { dir: "prev" | "next"; labe
 }
 
 // 손으로 그린 단색 선화 문양 — 철틀 칸 안에 청동선
-function Glyph({ kind, size = 36, tone = GOLD }: { kind: "sword" | "gem" | "card" | "coin" | "heart" | "magnet" | "chest" | "skull"; size?: number; tone?: string }) {
-  const p: Record<typeof kind, React.ReactNode> = {
+type GlyphKind = "sword" | "gem" | "card" | "coin" | "heart" | "magnet" | "chest" | "skull" | "bow" | "bomb" | "shield" | "staff" | "altar" | "sack" | "ward" | "moon";
+function Glyph({ kind, size = 36, tone = GOLD }: { kind: GlyphKind; size?: number; tone?: string }) {
+  const p: Record<GlyphKind, React.ReactNode> = {
+    bow: <><path d="M12 6c8 4 8 20 0 24" /><path d="M12 6v24" /><path d="M8 18h18M23 15l3 3-3 3" /></>,
+    bomb: <><circle cx="16" cy="21" r="8" /><path d="M21 14l3-3" /><path d="M25 9l1-2M27 11l2-1M24 7l-1-2" /><path d="M12 19a4 4 0 0 1 4-4" /></>,
+    shield: <><path d="M18 5l10 4v8c0 7-5 11-10 13-5-2-10-6-10-13V9z" /><path d="M18 9v18M12 14h12" /></>,
+    staff: <><path d="M10 30l14-20" /><circle cx="25" cy="8" r="3.5" /><path d="M21 6l-2-2M28 11l2 1" /></>,
+    altar: <><path d="M8 28h20M10 28l2-6h12l2 6" /><path d="M14 22v-5h8v5" /><path d="M18 16c-3-3-1-6 0-9 1 3 3 6 0 9z" /></>,
+    sack: <><path d="M13 11c0-3 2-4 5-4s5 1 5 4" /><path d="M12 12h12l2 13c0 2-4 3-8 3s-8-1-8-3z" /><circle cx="18" cy="20" r="3" /></>,
+    ward: <><circle cx="18" cy="18" r="11" /><circle cx="18" cy="18" r="6.5" /><path d="M18 7v4M18 25v4M7 18h4M25 18h4" /></>,
+    moon: <><path d="M23 7a11 11 0 1 0 6 15 9 9 0 0 1-6-15z" /><path d="M15 21c0 2 1.2 3 2.2 3s2.2-1 2.2-3c0-1.5-2.2-4-2.2-4s-2.2 2.5-2.2 4z" /></>,
     sword: <><path d="M8 28L26 10l2-4-4 2L6 26" /><path d="M10 22l4 4M6 30l3-3" /></>,
     gem: <><path d="M18 4l10 10-10 14L8 14z" /><path d="M8 14h20M18 4l-4 10 4 14 4-14z" /></>,
     card: <><rect x="9" y="5" width="16" height="24" rx="2" /><path d="M13 5v-1h12a2 2 0 0 1 2 2v20" /><path d="M17 13l2 3-2 3-2-3z" /></>,

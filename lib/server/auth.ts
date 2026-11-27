@@ -38,8 +38,24 @@ export function validateNickname(n: string): string | null {
   if (n.length < 1 || n.length > 16) return "유저이름은 1~16자여야 합니다.";
   return null;
 }
+/**
+ * 이름 비교 키 — DB 의 username_ci / display_ci 와 같은 규칙(가입·중복 확인·로그인 모두 이것으로).
+ * 유니코드 NFC(맥·일부 입력기의 풀어쓴 한글 → 모아쓰기) + 앞뒤 공백 제거 + 소문자.
+ */
+export const nameKey = (s: string) => s.normalize("NFC").trim().toLowerCase();
+/** 예약된 아이디 — 관리자 아이디(환경변수로 설정돼 있을 때만. 비어 있으면 아무것도 예약하지 않음) */
+export function reservedUsername(u: string): boolean {
+  const admin = nameKey(ADMIN_USERNAME);
+  return !!admin && nameKey(u) === admin;
+}
+/** 예약된 유저이름 — 관리자 표시 이름 */
+export function reservedNickname(n: string): boolean {
+  const k = nameKey(n);
+  return !!k && k === nameKey(ADMIN_DISPLAY);
+}
+// 예전에는 빈 값끼리 같다고 판정해, 관리자 아이디가 설정되지 않은 서버에서 모든 유저이름이 '사용 중'으로 나왔다
 export function isReserved(username: string, nick: string): boolean {
-  return username.toLowerCase() === ADMIN_USERNAME.toLowerCase() || nick.toLowerCase() === ADMIN_DISPLAY.toLowerCase();
+  return reservedUsername(username) || reservedNickname(nick);
 }
 
 // ----- 세션 -----

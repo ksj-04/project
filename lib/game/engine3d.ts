@@ -43,6 +43,8 @@ import { loadCharacterModel, loadEnemyTemplate, loadEnvModel, loadTerrainModel, 
 import { StageField, stageRawHeight, makeDetailNormal, applyGroundGlow, meadowPathD, type StageCollider } from "./stageWorld";
 import { buildStageWorld } from "./stageLandmarks";
 import { buildTrialWorld, trialHeight, TRIAL_ARENA, TRIAL_NAME, TRIAL_PRESET, TRIAL_SUN_DIR } from "./trialWorld";
+import { SPECIALS, SPECIAL_BY_ID, AFFIXES, AFFIX_BY_ID, SURV_EVENTS, SURV_EVENT_BY_ID, type SpecialKind, type AffixId, type SurvEventKind, type EventHud } from "./mobs";
+import { TUT_STEPS } from "./tutorial";
 
 // 툰 외곽선(OutlineEffect)으로 씬을 렌더해 컴포저 버퍼에 쓰는 커스텀 패스.
 // 이후 UnrealBloomPass가 발광을 합성한다.
@@ -67,7 +69,7 @@ class OutlineRenderPass extends Pass {
 // 피격/사망 이펙트, ESC 메뉴, 모바일 조이스틱, 사운드, 희귀도 특성.
 // ---------------------------------------------------------------------------
 
-export interface MiniDot { x: number; z: number; t: "n" | "e" | "b" | "h" | "c" | "m" | "p"; gold?: boolean; }
+export interface MiniDot { x: number; z: number; t: "n" | "e" | "b" | "h" | "c" | "m" | "p" | "v"; gold?: boolean; ev?: SurvEventKind; }
 export interface BossHud { hp: number; max: number; name: string; }
 export type Rarity = "common" | "rare" | "epic" | "legendary";
 export interface Hud3D {
@@ -78,6 +80,8 @@ export interface Hud3D {
   survival: boolean; // 오래 생존하기 모드(포탈 없음·무한 웨이브)
   ult: { charge: number; max: number; name: string } | null; // 궁극기(차원 붕괴 등) 게이지
   minimap: { px: number; pz: number; r: number; yaw: number; dots: MiniDot[] };
+  event: EventHud | null; // 오래 생존하기 전장 이벤트(추적 창)
+  tut: { i: number; prog: number; done: boolean } | null; // 튜토리얼 단계(lib/game/tutorial.ts TUT_STEPS 번호) · 목표 진행 · 달성 여부
 }
 export interface Upgrade3D { id: string; title: string; description: string; icon: string; rarity: Rarity; }
 export interface ShopItem { id: string; title: string; description: string; icon: string; cost: number; level: number; maxLevel: number; }
@@ -131,10 +135,11 @@ export interface EngineOptions {
   healMult?: number;         // 모든 회복(회복 아이템·웨이브 회복·재생) 배율. 0이면 회복 아이템이 나오지 않음
   survivalBossEvery?: number; // 오래 생존하기 보스 강림 주기(초, 기본 150)
   trial?: boolean;            // 주간 도전 전용 맵 「시련의 원형투기장」(survival 과 함께) — lib/game/trialWorld.ts
+  tutorial?: boolean;         // 튜토리얼(훈련장): 투기장 맵 + 자동 스폰 없음 + 단계별 목표(lib/game/tutorial.ts). 쓰러지지 않음
 }
 
 interface Parts { legL?: THREE.Object3D; legR?: THREE.Object3D; armL?: THREE.Object3D; armR?: THREE.Object3D; }
-interface EnemyType { id: string; scale: number; speed: number; hp: number; damage: number; minTime: number; yOffset: number; xp: number; gold: number; }
+interface EnemyType { id: string; scale: number; speed: number; hp: number; damage: number; minTime: number; yOffset: number; xp: number; gold: number; base?: string; weight?: number; cap?: number; }
 interface Enemy {
   id: number; obj: THREE.Object3D; kind: string; isBoss: boolean; isElite: boolean;
   scale: number; yOffset: number; hp: number; maxHp: number; speed: number; radius: number; damage: number;
@@ -171,6 +176,14 @@ interface Enemy {
   bossKind?: string;  // 보스 서브종류(spirit/cleopatra/...) — kind는 "boss" 고정이라 별도 보관
   burn?: number; burnDps?: number; // 화상(점화 특성) 남은 시간/초당 피해
   dead?: boolean;     // 처치됨(지연 스킬이 죽은 적을 다시 때리지 않도록)
+  // ----- 특수 몬스터 · 정예 접두어(lib/game/mobs.ts) -----
+  special?: SpecialKind | "treasure"; // 고유 행동
+  aiS?: number; aiT?: number;         // 행동 상태 · 상태 타이머
+  aimX?: number; aimZ?: number;       // 조준·돌진 방향(예고선과 같은 방향으로 고정)
+  buffT?: number;                     // 주술사 광분(이동 속도 +35%) 남은 시간
+  affix?: AffixId[];                  // 정예 접두어
+  affT?: number;                      // 접두어/특수 행동 보조 타이머
+  ward?: number; wardMax?: number; wardT?: number; wardMesh?: THREE.Mesh; // 수호 보호막
   // ----- 성능: 화면 밖 컬링 / 애니메이션 LOD / 그림자 LOD / 오브젝트 풀 -----
   animAcc?: number;            // 건너뛴 믹서 업데이트 누적 시간(LOD)
   meshes?: THREE.Mesh[];       // 그림자 on/off 토글 대상(스폰 시 1회 수집)
@@ -214,6 +227,10 @@ const MONSTER_SCALE = 1.3;         // 일반 몬스터 전역 크기 배수(실�
 // 모델별 정면 보정(라디안) — 모델의 저작 전방이 three +Z가 아닐 때 플레이어를 향하도록 회전 보정.
 // 대부분 모델은 +Z 정면이라 0. 슬라임/늑대는 측면 저작이라 보정.
 const ENEMY_YAW: Record<string, number> = {}; // 모든 모델이 +Z 정면 저작 → 보정 불필요
+/** 생존 이벤트 진행 상태 */
+interface SevState { kind: SurvEventKind; phase: 0 | 1; t: number; x: number; z: number; prog: number; obj: THREE.Group | null; mob: Enemy | null; spawnT: number; ring: THREE.ShaderMaterial | null; base: { fog: THREE.Color; bg: THREE.Color | null; sun: THREE.Color; hs: THREE.Color; hg: THREE.Color } | null }
+const KIND_NAME: Record<string, string> = { skeleton: "해골 전사", slime: "슬라임", goblin: "고블린", imp: "임프", bat: "박쥐", wolf: "늑대", zombie: "좀비", knight: "망령 기사", orc: "오크" };
+const TAU = Math.PI * 2;
 const STATIC_ATK_DUR = 0.42;       // 정적 모델 절차적 공격(돌진) 모션 길이(초)
 const STATIC_HIT_DUR = 0.18;       // 피격 리코일 길이(초)(def.scale와 곱)
 // 스테이지(테마)별 최종 보스 — 초원순대로 강해지고 용암(삼두룡)이 최강. themeIndex로 조회.
@@ -513,6 +530,7 @@ export class Engine3D {
   private arena = ARENA_BASE; // 맵 반경(모드별)
   private realm = false;      // 오래 생존하기 전용 대형 맵(왕국 랜드마크·시네마틱 그레이딩)
   private trial = false;      // 주간 도전 전용 맵(시련의 원형투기장 — 절차 지형·건축·일식 하늘)
+  private tutorial = false;   // 튜토리얼(훈련장) — 같은 투기장 맵, 단계별 목표(updateTutorial)
   /** 식생 밀도 배수 — 대형 맵에서 면적이 늘어난 만큼(멀리 있는 타일은 거리 컷으로 숨기므로 비용은 제한적) */
   private get densK() { return this.realm ? 1.7 : 1; }
   /** 지형 판의 아레나 바깥 여유 폭(양쪽 합) — 대형 맵은 산자락이 원경 산맥 발치까지 이어지도록 넓게 */
@@ -554,7 +572,8 @@ export class Engine3D {
     this.preview = opts.preview ?? null;
     this.playerColor = opts.color;
     if (opts.startChapter != null && opts.startChapter > 1) this.chapter = opts.startChapter;
-    this.survival = opts.survival ?? false;
+    this.tutorial = !!opts.tutorial && !this.demo;
+    this.survival = (opts.survival ?? false) || this.tutorial; // 훈련장은 생존 규칙(포탈 없음) 위에서 돈다 — 스폰·보스·이벤트는 꺼 둠
     this.mod = {
       hp: opts.enemyHpMult ?? 1, dmg: opts.enemyDmgMult ?? 1, spd: opts.enemySpeedMult ?? 1,
       spawn: opts.spawnMult ?? 1, elite: opts.eliteMult ?? 1, heal: Math.max(0, opts.healMult ?? 1),
@@ -568,9 +587,9 @@ export class Engine3D {
     // 오래 생존하기: 전용 대형 맵 「태초의 왕국」 — 초원(높이맵) 파이프라인 위에 반경 220의 광역 월드 + 왕국 랜드마크
     if (this.survival) { this.themeIndex = 0; this.realm = true; this.arena = REALM_ARENA; this.hmN = 400; }
     // 주간 도전: 같은 생존 규칙 + 전용 맵(원형 투기장). 테마 번호는 환경 외 용도(몬스터 등)만 쓰이므로 용암(붉은 톤)으로 둔다
-    if (this.survival && opts.trial) { this.trial = true; this.realm = false; this.arena = TRIAL_ARENA; this.themeIndex = 3; }
+    if (this.survival && (opts.trial || this.tutorial)) { this.trial = true; this.realm = false; this.arena = TRIAL_ARENA; this.themeIndex = 3; }
     this.theme = THEMES[this.themeIndex];
-    if (this.trial) this.theme = { ...this.theme, name: TRIAL_NAME, fog: TRIAL_PRESET.fog, water: [] };
+    if (this.trial) this.theme = { ...this.theme, name: this.tutorial ? "훈련장" : TRIAL_NAME, fog: TRIAL_PRESET.fog, water: [] };
 
     // antialias 끔: 실제 렌더는 컴포저의 MSAA 렌더타겟에서 이뤄지고 캔버스엔 최종 합성만 그려 기본 프레임버퍼 MSAA는 낭비였다.
     // 고DPI(레티나·4K) 화면에서 픽셀 수가 4배가 되지 않도록 pixelRatio 상한 1.5 + 적응형 해상도.
@@ -621,7 +640,7 @@ export class Engine3D {
     this.scene.add(this.player);
     this.skills = new SkillRuntime(this.makeSkillHost(), this.ability);
     this.skills.skillMul = opts.skillDmgMult ?? 1; this.skills.cdMul = opts.cooldownMult ?? 1; // 영웅 전용 룬
-    if (!this.demo) { this.loadGoblinTemplate(); this.loadReaperTemplate(); this.queueFxWarm(); }
+    if (!this.demo) { if (!this.tutorial) { this.loadGoblinTemplate(); this.loadReaperTemplate(); } this.queueFxWarm(); } // 훈련장엔 엘리트 고블린·사신이 없음
 
     this.initSharedAssets();
     this.enemyTypes = [
@@ -635,6 +654,8 @@ export class Engine3D {
       { id: "zombie", scale: 1.0, speed: 2.3, hp: 56, damage: 13, minTime: 28, yOffset: 0, xp: 2, gold: 2 },   // 느린 탱커
       { id: "knight", scale: 1.0, speed: 3.0, hp: 95, damage: 17, minTime: 34, yOffset: 0, xp: 3, gold: 3 },   // 중장갑 탱커
       { id: "orc", scale: 1.4, speed: 2.1, hp: 120, damage: 20, minTime: 40, yOffset: 0, xp: 4, gold: 4 },     // 최강 졸개(브루트)
+      // 특수 몬스터(원거리·자폭·돌격·지원) — 기존 모델(base)에 소품·색을 입히고 고유 행동(specialAI). 가중치로 드물게
+      ...SPECIALS.map((s) => ({ id: s.id, scale: s.scale, speed: s.speed, hp: s.hp, damage: s.damage, minTime: s.minTime, yOffset: s.yOffset, xp: s.xp, gold: s.gold, base: s.base, weight: s.weight, cap: s.cap })),
     ];
     this.templates = {
       skeleton: this.buildSkeleton(), slime: this.buildSlime(), goblin: this.buildGoblin(),
@@ -648,7 +669,7 @@ export class Engine3D {
       this.enemyModelH[k] = sz.y > 0.1 ? sz.y : 1.8;
     }
     // enemyTypes 정의 이후 호출(드롭인 GLB 로드). 일반 몬스터 → 현재 스테이지 보스 순(다른 스테이지 보스는 필요할 때 로드)
-    if (!this.demo) void this.loadAllEnemyTemplates().then(() => this.loadBossTemplates());
+    if (!this.demo) void this.loadAllEnemyTemplates().then(() => { if (!this.tutorial) this.loadBossTemplates(); });
 
     this.buildShop();
     this.camTarget.set(0, this.player.position.y + 1.4, 0);
@@ -3132,6 +3153,14 @@ export class Engine3D {
     for (const k of Object.keys(this.templates)) { const t = this.templates[k].clone(true); t.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; }); g.add(t); }
     // 상자(spawnChest)
     for (const k of ["silver", "gold"] as const) { const c = this.buildChest(k); c.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; }); g.add(c); }
+    // 특수 몬스터 소품·화살·보호막·바닥 예고선(정점 알파) — 처음 나오는 순간의 셰이더 컴파일 멈춤 방지
+    { const P = this.pm(); for (const m of Object.values(P)) mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), m, true); }
+    { const r = this.arrowRes(); mesh(r.geo, r.mat); }
+    { const tmp = new THREE.Object3D(); this.addWardBubble({ obj: tmp, radius: 0.5 } as unknown as Enemy, true, 1); const b = tmp.children[0]; if (b) g.add(b); }
+    { const n = this.teleLines.length; this.teleLine(0, 0, 0, 1, 2, 0.5, 0xff3a2a, 0.01); const t = this.teleLines.splice(n, 1)[0]; if (t) { this.scene.remove(t.mesh); g.add(t.mesh); } }
+    if (this.survival && !this.trial) { // 생존 이벤트 구조물(제단·결계 고리)
+      const a = this.buildAltar(0, 0), w = this.buildWard(0, 0); this.scene.remove(a.g); this.scene.remove(w.g); g.add(a.g, w.g);
+    }
     return g;
   }
   /**
@@ -3294,13 +3323,16 @@ export class Engine3D {
 
   /** DEV 전용: 현재 캐릭터의 전용 특성을 모두 lv까지 올린다(연출 검증용 — /fxdev) */
   devGrantTraits(lv = 3) { for (const t of traitsFor(this.ability)) for (let i = this.skills.raw(t.id); i < Math.min(lv, t.max); i++) this.skills.add(t.id); }
-  chooseUpgrade(id: string) { if (this.mode !== "levelup") return; this.applyUpgrade(id); this.mode = "playing"; this.lastT = performance.now(); this.tryLevelUp(); if (this.mode === "playing") this.lockPointer(); this.pushHud(); }
+  chooseUpgrade(id: string) {
+    if (this.mode !== "levelup") return; this.tutPicks++;
+    if (this.tutorial) this.xpToNext = Math.max(this.xpToNext, 9999); // 훈련장: 카드는 한 번에 한 장만(남은 보석으로 연달아 레벨업하지 않게)
+    this.applyUpgrade(id); this.mode = "playing"; this.lastT = performance.now(); this.tryLevelUp(); if (this.mode === "playing") this.lockPointer(); this.pushHud(); }
   togglePause() {
     const now = performance.now(); if (now - this.lastPauseToggle < 200) return; this.lastPauseToggle = now;
     if (this.mode === "playing") { this.mode = "paused"; this.unlockPointer(); this.cb.onPause(true); }
     else if (this.mode === "paused") this.resume();
   }
-  resume() { if (this.mode !== "paused") return; this.mode = "playing"; this.lastT = performance.now(); this.keys.clear(); this.joyX = 0; this.joyZ = 0; this.sprintHeld = false; this.cb.onPause(false); this.lockPointer(); }
+  resume() { if (this.mode !== "paused") return; this.tutResumes++; this.mode = "playing"; this.lastT = performance.now(); this.keys.clear(); this.joyX = 0; this.joyZ = 0; this.sprintHeld = false; this.cb.onPause(false); this.lockPointer(); }
   setSensitivity(v: number) { this.camSensitivity = Math.max(0.2, Math.min(3, v)); }
   getGold() { return this.gold; }
   getShopItems(): ShopItem[] { return this.shop.map((s) => ({ id: s.id, title: s.title, icon: s.icon, description: s.desc, cost: Math.round(s.base * (s.level + 1)), level: s.level, maxLevel: s.max })); }
@@ -3457,6 +3489,8 @@ export class Engine3D {
     if (this.demo || this.autopilot) this.demoPilot(dt);
     this.updatePlayer(dt); this.updateCoverLod(dt); this.updateSpawns(dt); this.updateWeapons(dt);
     this.updateProjectiles(dt); this.updateEnemies(dt); this.updateShocks(dt); this.updateBossFx(dt); this.updatePickups(dt);
+    this.updateMobShots(dt); this.updateTeleLines(dt); this.updateSurvEvents(dt); // 특수 몬스터 화살·예고선 · 생존 이벤트
+    if (this.wardMat) this.wardMat.uniforms.uT.value = this.time;
     this.updatePortal(dt); this.updateChests(dt); this.updateParticles(dt); this.updateRings(dt); this.updateSlashes(dt); this.updateHitTexts(dt);
     this.updateAbilities(dt);
     this.vfx.update(dt);
@@ -3467,7 +3501,8 @@ export class Engine3D {
     if (this.autoJob) this.autoCollidePass(4);                   // 진행 중 스캔을 프레임당 4ms씩(끊김 방지)
     else if ((this.autoColT -= dt) <= 0) { this.autoColT = 1; this.autoCollidePass(4); } // 늦게 로드된 프롭 → 자동 충돌체(새 메시만)
     if (this.lavaUniforms) this.lavaUniforms.uTime.value = this.time; // 용암 흐름
-    if (this.hp <= 0 && !this.demo) this.endGame();
+    if (this.tutorial) this.updateTutorial(dt);
+    if (this.hp <= 0 && !this.demo && !this.tutorial) this.endGame();
   }
   // 데모(메뉴 배경) 자동 조종: 천천히 배회 + 카메라 회전 + 무적
   private demoPilot(dt: number) {
@@ -3523,8 +3558,8 @@ export class Engine3D {
     // 보이는 회전은 판정용 playerAngle 을 부드럽게 따라간다(정지 사격 시 적 쪽으로 홱 도는 스냅 제거)
     this.charRoot.rotation.y = this.lerpAngle(this.charRoot.rotation.y, this.playerAngle, Math.min(1, (moving ? 24 : 16) * dt));
     if (this.jumpQueued) {
-      if (this.grounded) { this.velY = this.jumpForce; this.grounded = false; this.jumpsUsed = 1; this.sfx.play("jump"); }
-      else if (this.jumpsUsed < this.maxJumps) { this.velY = this.jumpForce * 0.95; this.jumpsUsed++; this.sfx.play("doubleJump"); } // 2단(이상) 점프
+      if (this.grounded) { this.velY = this.jumpForce; this.grounded = false; this.jumpsUsed = 1; this.sfx.play("jump"); this.tutJumps++; }
+      else if (this.jumpsUsed < this.maxJumps) { this.velY = this.jumpForce * 0.95; this.jumpsUsed++; this.sfx.play("doubleJump"); this.tutJumps++; } // 2단(이상) 점프
     }
     this.jumpQueued = false; this.velY -= this.gravity * dt; this.jumpY += this.velY * dt;
     if (this.jumpY <= 0) {
@@ -3635,6 +3670,7 @@ export class Engine3D {
   // ----- 스폰 -----
   private updateSpawns(dt: number) {
     if (this.preview) { this.setupPreview(); return; } // DEV 프리뷰: 자동 스폰 대신 고정 배치
+    if (this.tutorial) return; // 훈련장: 몬스터·상자는 단계마다 교관이 직접 꺼낸다(tutGo)
     if (!this.boss && !this.portal && this.time >= this.nextBossTime && !this.finalTransition) {
       if (this.survival) this.spawnSurvivalWave(); else this.spawnBoss(this.nextBossDef());
       this.nextBossTime = this.time + 9999;
@@ -3650,7 +3686,7 @@ export class Engine3D {
     for (let n = 0; n < 3 && this.spawnQueue > 0; n++) { this.spawnQueue--; if (this.enemies.length < this.maxEnemies) this.spawnEnemy(); }
     this.spawnTimer -= dt; if (this.spawnTimer > 0) return;
     // 오래 생존하기: 시간이 지날수록 스폰 간격 단축(최소 0.4초)
-    this.spawnTimer = this.survival ? Math.max(0.4, this.spawnInterval - this.time / 900) : this.spawnInterval;
+    this.spawnTimer = (this.survival ? Math.max(0.4, this.spawnInterval - this.time / 900) : this.spawnInterval) * this.evSpawnK; // 혈월·저주: 더 자주
     const room = this.maxEnemies - this.enemies.length - this.spawnQueue;
     if (room <= 0) return;
     const bonus = Math.floor(this.time / 18);
@@ -3722,43 +3758,645 @@ export class Engine3D {
   }
   // forceId/at: 보스 소환 등으로 특정 몬스터를 특정 위치에 생성(엘리트 X)
   private spawnEnemy(forceId?: string, at?: { x: number; z: number }) {
-    const avail = this.enemyTypes.filter((t) => this.time >= t.minTime);
-    const type = (forceId ? this.enemyTypes.find((t) => t.id === forceId) : undefined) ?? avail[Math.floor(Math.random() * avail.length)];
+    // 가중치 추첨(특수 몬스터는 드물게) — 동시 상한을 넘은 특수 몬스터는 후보에서 뺀다
+    const avail = this.enemyTypes.filter((t) => this.time >= t.minTime && (!t.cap || this.enemies.reduce((n, e) => n + (e.kind === t.id ? 1 : 0), 0) < t.cap));
+    let type = forceId ? this.enemyTypes.find((t) => t.id === forceId) : undefined;
+    if (!type && !forceId) { const W = avail.reduce((s, t) => s + (t.weight ?? 1), 0); let r = Math.random() * W; for (const t of avail) { r -= t.weight ?? 1; if (r <= 0) { type = t; break; } } type ??= avail[avail.length - 1]; }
     if (!type) return;
+    const def = SPECIAL_BY_ID[type.id], vis = type.base ?? type.id; // 특수 몬스터: 기존 모델(vis)을 빌려 씀
     const elite = !forceId && this.time > 25 && Math.random() < 0.08 * this.mod.elite;
     const p = at ?? this.spawnPos();
     const hpScale = (1 + this.time / 70) * this.chapterMul();
     const scale = type.scale * (elite ? 1.5 : 1);
     // 드롭인: public/models/enemies/<id>/ 에 GLB가 있으면 그 모델로, 없으면 절차적 도형으로 폴백.
     // 유닛 키로 로드되므로 해당 몬스터의 원래(절차적) 높이에 자동 맞춤 → 네 모델을 아무 크기로 넣어도 됨.
-    const tpl = this.enemyTpls[type.id];
+    const tpl = this.enemyTpls[vis];
     // 오브젝트 풀: 같은 종류(GLB/절차 구분)의 렌더 리소스가 남아 있으면 재사용 → 스폰 순간 끊김 제거
     const key = `${type.id}|${tpl ? "glb" : "proc"}`;
     let res = this.enemyPool.get(key)?.pop();
     if (res) this.resetPooled(res);
     else {
       if (tpl) { const a = this.makeAnimatedClone(tpl); res = { key, obj: a.obj, mats: a.mats, parts: {}, model: a.model, meshes: [] }; }
-      else { const c = this.cloneModel(type.id); res = { key, obj: c.obj, mats: c.mats, parts: c.parts, model: undefined, meshes: [] }; }
+      else { const c = this.cloneModel(vis); res = { key, obj: c.obj, mats: c.mats, parts: c.parts, model: undefined, meshes: [] }; }
+      if (def) this.dressSpecial(def.id, res.obj, res.mats, !!tpl, tpl ? 1 : (this.enemyModelH[vis] ?? 1.8)); // 소품·색(풀에 그대로 남아 재사용)
       for (const m of res.mats) { m.userData.be0 = m.userData.be; m.userData.bi0 = m.userData.bi; } // 원래 발광값(엘리트 색 복원용)
       res.obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) res!.meshes.push(o as THREE.Mesh); });
     }
     const { obj, mats, parts, model } = res;
-    obj.scale.setScalar(tpl ? scale * (this.enemyModelH[type.id] ?? 1.8) * MONSTER_SCALE : scale);
+    obj.scale.setScalar(tpl ? scale * (this.enemyModelH[vis] ?? 1.8) * MONSTER_SCALE : scale);
     obj.position.set(p.x, this.terrainHeight(p.x, p.z) + type.yOffset, p.z);
     for (const m of res.meshes) m.castShadow = true;
-    if (elite) for (const m of mats) { m.emissive.setHex(0x00e5ff); m.emissiveIntensity = 0.4; m.userData.be = 0x00e5ff; m.userData.bi = 0.4; }
+    // 정예: 접두어 1개(오래 버틸수록 2개까지) — 접두어 색으로 빛난다
+    const affix: AffixId[] = [];
+    if (elite) {
+      const pool = AFFIXES.map((a) => a.id); affix.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+      if (this.time > 300 && Math.random() < 0.3) affix.push(pool[Math.floor(Math.random() * pool.length)]);
+      const c = AFFIX_BY_ID[affix[0]].color;
+      for (const m of mats) { m.emissive.setHex(c); m.emissiveIntensity = 0.24; m.userData.be = c; m.userData.bi = 0.24; } // 은은하게(형체가 단색 덩어리로 뭉개지지 않게) — 구분은 접두어 입자가 맡음
+    }
     this.scene.add(obj);
-    const hp = type.hp * hpScale * (elite ? 4 : 1) * this.enemyPowerMul;
-    this.enemies.push({
+    const hp = type.hp * hpScale * (elite ? 4 : 1) * this.enemyPowerMul * this.evHpMul;
+    const baseName = def?.name ?? KIND_NAME[type.id] ?? type.id;
+    const e: Enemy = {
       pooled: res, meshes: res.meshes, shadowOn: true, animAcc: 0,
       id: this.enemyUid++, obj, kind: type.id, isBoss: false, isElite: elite, scale, yOffset: type.yOffset,
-      hp, maxHp: hp, speed: type.speed * (elite ? 0.9 : 1), radius: 0.6 * scale, damage: type.damage * (elite ? 1.5 : 1) * this.chapterMul() * this.enemyPowerMul,
+      hp, maxHp: hp, speed: type.speed * (elite ? 0.9 : 1) * (affix.includes("haste") ? 1.55 : 1) * this.evSpdMul, radius: 0.6 * scale, damage: type.damage * (elite ? 1.5 : 1) * this.chapterMul() * this.enemyPowerMul,
       contactCd: 0, orbitCd: 0, phase: Math.random() * Math.PI * 2, flash: 0, flashMats: mats, parts,
       knock: new THREE.Vector3(), xp: type.xp * (elite ? 5 : 1), gold: type.gold * (elite ? 6 : 1),
-      name: elite ? "엘리트 " + type.id : type.id, bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
+      name: elite ? `${affix.map((a) => AFFIX_BY_ID[a].name).join(" ")} ${baseName}` : baseName, bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
       isMini: false, dropsKey: false, stun: 0, slow: 0, model,
+      special: def?.id, aiS: 0, aiT: 1 + Math.random() * 1.6, affix: affix.length ? affix : undefined,
+    };
+    this.enemies.push(e);
+    this.modEnemy(e);
+    if (affix.includes("ward")) { e.wardMax = e.ward = e.maxHp * 0.5; e.wardT = 0; this.addWardBubble(e, !!tpl, tpl ? 1 : (this.enemyModelH[vis] ?? 1.8)); }
+  }
+
+  // ======================= 특수 몬스터 · 정예 접두어 · 생존 이벤트 (데이터: lib/game/mobs.ts) =======================
+  // 소품 재질 — 색은 정점색으로 굽고(부품 여러 개 = 메시 1개), 발광 부품만 따로(그림자·외곽선 없음 → 몬스터당 draw call 1~2회 추가)
+  private propMats: Record<"vc" | "ember" | "venom" | "gold", THREE.MeshStandardMaterial> | null = null;
+  private pm() {
+    if (this.propMats) return this.propMats;
+    const S = (o: THREE.MeshStandardMaterialParameters) => { const m = new THREE.MeshStandardMaterial(o); this.noOutline(m); return m; };
+    return (this.propMats = {
+      vc: S({ vertexColors: true, roughness: 0.62, metalness: 0.18 }),
+      gold: S({ color: 0xffd060, emissive: 0xffa020, emissiveIntensity: 0.9, roughness: 0.3, metalness: 0.7 }),
+      ember: S({ color: 0xffb070, emissive: 0xff4a10, emissiveIntensity: 2.4, roughness: 0.4 }),
+      venom: S({ color: 0x9cff9a, emissive: 0x2aff5a, emissiveIntensity: 2.2, roughness: 0.3 }),
     });
-    this.modEnemy(this.enemies[this.enemies.length - 1]);
+  }
+  /** 소품 부품들(비율 좌표, 각자 변환 적용됨)을 색을 구워 하나의 메시로 */
+  private bakeProp(parts: [THREE.BufferGeometry, number][], mat?: THREE.Material): THREE.Mesh {
+    const list = parts.map(([g, hex]) => {
+      const ng = g.index ? g.toNonIndexed() : g; if (ng !== g) g.dispose();
+      for (const k of Object.keys(ng.attributes)) if (k !== "position" && k !== "normal") ng.deleteAttribute(k);
+      if (!ng.attributes.normal) ng.computeVertexNormals();
+      const c = new THREE.Color(hex), n = ng.attributes.position.count, arr = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+      ng.setAttribute("color", new THREE.BufferAttribute(arr, 3)); return ng;
+    });
+    const merged = mergeGeometries(list, false) ?? list[0]; for (const g of list) if (g !== merged) g.dispose();
+    return new THREE.Mesh(merged, mat ?? this.pm().vc);
+  }
+  private findBoneIn(root: THREE.Object3D, names: string[]): THREE.Object3D | null {
+    for (const n of names) { let f: THREE.Object3D | null = null; root.traverse((o) => { if (!f && (o as THREE.Bone).isBone && o.name.replace(/[^a-zA-Z]/g, "").toLowerCase().endsWith(n)) f = o; }); if (f) return f; }
+    return null;
+  }
+  /**
+   * 소품 부착 — 위치·회전은 '모델 키 = 1' 비율 좌표(+Z 정면, +X 왼쪽, 발 = 0)로 적는다. H = obj 로컬 단위의 모델 키(GLB 1, 절차 ≈1.8).
+   * 뼈(몸통)가 있으면 그 뼈에 달아 걷기 동작을 따라가고, 정적 GLB 는 정규화된 inner(절차 흔들림이 적용되는 노드)에 단다.
+   */
+  private attachProp(obj: THREE.Object3D, prop: THREE.Object3D, pos: [number, number, number], rot: [number, number, number], H: number, glb: boolean, bones: string[] = []) {
+    obj.updateMatrixWorld(true);
+    const parent = (glb && bones.length ? this.findBoneIn(obj, bones) : null) ?? (glb ? obj.children[0] ?? obj : obj);
+    const M = new THREE.Matrix4().compose(new THREE.Vector3(pos[0] * H, pos[1] * H, pos[2] * H), new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0], rot[1], rot[2])), new THREE.Vector3(H, H, H));
+    new THREE.Matrix4().copy(parent.matrixWorld).invert().multiply(obj.matrixWorld).multiply(M).decompose(prop.position, prop.quaternion, prop.scale);
+    prop.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = false; o.frustumCulled = false; } }); // 작은 소품은 그림자 생략(그림자 패스 draw call 절약)
+    parent.add(prop);
+  }
+  /** 특수 몬스터 외형 — 몸 색 + 역할을 읽히게 하는 소품(활·화살통 / 불씨 핵 / 거대 방패·투구 깃 / 해골 지팡이) */
+  private dressSpecial(kind: SpecialKind, obj: THREE.Object3D, mats: THREE.MeshStandardMaterial[], glb: boolean, H: number) {
+    const P = this.pm();
+    const tint = (r: number, g: number, b: number, em = 0, ei = 0) => { const k = new THREE.Color(r, g, b); for (const m of mats) { m.color.multiply(k); if (em) { m.emissive.setHex(em); m.emissiveIntensity = ei; m.userData.be = em; m.userData.bi = ei; } } };
+    // 부품 변환: 비율 좌표의 위치·회전(YXZ)으로 미리 옮겨 둔 뒤 하나로 굽는다
+    const at = (g: THREE.BufferGeometry, pos: [number, number, number], rot: [number, number, number]) => g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(...pos), new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0], rot[1], rot[2])), new THREE.Vector3(1, 1, 1)));
+    const C = { wood: 0x5a3a22, bone: 0xd8cfb8, leather: 0x3a2618, iron: 0x3c4048, bronze: 0xa06c34, crest: 0x9a1a1a };
+    const TORSO = ["spine2", "spine1", "spine"], Z: [number, number, number] = [0, 0, 0];
+    if (kind === "archer") {
+      tint(0.74, 0.8, 0.7, 0x0e2a12, 0.35);
+      const R = 0.3, arc = Math.PI * 0.86, bp: [number, number, number] = [0.2, 0.52, 0.16], br: [number, number, number] = [0, -Math.PI / 2, 0.18], qp: [number, number, number] = [-0.08, 0.6, -0.13], qr: [number, number, number] = [-0.25, 0, 0.4];
+      const parts: [THREE.BufferGeometry, number][] = [
+        [at(new THREE.TorusGeometry(R, 0.016, 5, 20, arc).rotateZ(-arc / 2), bp, br), C.wood],
+        [at(new THREE.CylinderGeometry(0.004, 0.004, 2 * R * Math.sin(arc / 2), 4).translate(R * Math.cos(arc / 2), 0, 0), bp, br), C.bone],
+        [at(new THREE.CylinderGeometry(0.022, 0.022, 0.09, 6).translate(R, 0, 0), bp, br), C.leather],
+        [at(new THREE.CylinderGeometry(0.055, 0.045, 0.34, 8), qp, qr), C.leather],
+      ];
+      for (let i = 0; i < 4; i++) { const a = i * 1.6; parts.push([at(new THREE.CylinderGeometry(0.006, 0.006, 0.16, 4).translate(Math.cos(a) * 0.022, 0.24, Math.sin(a) * 0.022), qp, qr), C.wood], [at(new THREE.ConeGeometry(0.018, 0.05, 4).rotateX(Math.PI).translate(Math.cos(a) * 0.022, 0.31, Math.sin(a) * 0.022), qp, qr), C.crest]); }
+      this.attachProp(obj, this.bakeProp(parts), Z, Z, H, glb, TORSO);
+    } else if (kind === "bomber") {
+      tint(1.0, 0.5, 0.36, 0xff3a0a, 0.55);
+      const core = new THREE.Group();
+      core.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.16, 1), P.ember));
+      const spikes: [THREE.BufferGeometry, number][] = [];
+      for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU; spikes.push([new THREE.ConeGeometry(0.035, 0.14, 4).rotateZ(-Math.PI / 2).rotateY(-a).translate(Math.cos(a) * 0.17, 0, Math.sin(a) * 0.17), C.iron]); }
+      core.add(this.bakeProp(spikes));
+      this.attachProp(obj, core, [0, 0.3, 0.04], Z, H, glb);
+    } else if (kind === "shield") {
+      tint(0.52, 0.56, 0.68);
+      // GLB 기사의 원래 방패(왼손)를 탑실드 크기로 키운다 — 손을 따라 움직이는 진짜 '들고 있는' 방패
+      let grown = false;
+      obj.traverse((o) => { if (o.name === "propPivot" && o.parent && o.parent.name.replace(/[^a-zA-Z]/g, "").toLowerCase().endsWith("lefthand")) { o.scale.multiplyScalar(2.1); grown = true; } });
+      if (!grown) { // 절차 기사/방패 없음 → 몸 앞 왼쪽에 큰 방패
+        const s = new THREE.Shape(); s.moveTo(-0.2, -0.3); s.lineTo(0.2, -0.3); s.lineTo(0.2, 0.16); s.quadraticCurveTo(0.2, 0.32, 0, 0.34); s.quadraticCurveTo(-0.2, 0.32, -0.2, 0.16); s.lineTo(-0.2, -0.3);
+        const sp: [number, number, number] = [0.2, 0.42, 0.24];
+        this.attachProp(obj, this.bakeProp([[at(new THREE.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false }), sp, Z), C.iron], [at(new THREE.SphereGeometry(0.07, 10, 8, 0, TAU, 0, Math.PI / 2).rotateX(Math.PI / 2).translate(0, 0.02, 0.04), sp, Z), C.bronze]]), Z, Z, H, glb, TORSO);
+      }
+      // 투구 위 붉은 깃(멀리서도 방패 기사로 읽힘)
+      const crest: [THREE.BufferGeometry, number][] = [];
+      for (let i = 0; i < 5; i++) crest.push([new THREE.BoxGeometry(0.02, 0.09 - Math.abs(i - 2) * 0.012, 0.05).translate(0, 0.97 + 0.045, (i - 2) * 0.045 - 0.01), C.crest]);
+      this.attachProp(obj, this.bakeProp(crest), Z, Z, H, glb, ["head"]);
+    } else if (kind === "shaman") {
+      tint(0.7, 1.0, 0.66, 0x0a3a12, 0.3);
+      const sp: [number, number, number] = [-0.24, 0.02, 0.1], sr: [number, number, number] = [0.05, 0, -0.1];
+      const staff: [THREE.BufferGeometry, number][] = [
+        [at(new THREE.CylinderGeometry(0.014, 0.02, 0.9, 6).translate(0, 0.45, 0), sp, sr), C.wood],
+        [at(new THREE.SphereGeometry(0.06, 10, 8).scale(1, 1.1, 1.2).translate(0, 0.93, 0), sp, sr), C.bone],
+      ];
+      for (const sg of [-1, 1]) staff.push([at(new THREE.ConeGeometry(0.012, 0.09, 4).rotateZ(sg * 0.7).translate(sg * 0.05, 0.97, 0), sp, sr), C.bone]);
+      const g = new THREE.Group(); g.add(this.bakeProp(staff));
+      g.add(new THREE.Mesh(at(new THREE.SphereGeometry(0.04, 10, 8).translate(0, 1.02, 0.02), sp, sr), P.venom));
+      this.attachProp(obj, g, Z, Z, H, glb);
+    }
+  }
+  // ── 수호 보호막(구) ──
+  private wardMat: THREE.ShaderMaterial | null = null; private wardGeo: THREE.SphereGeometry | null = null;
+  private addWardBubble(e: Enemy, glb: boolean, H: number) {
+    if (!this.wardMat) {
+      this.wardGeo = new THREE.SphereGeometry(1, 24, 16);
+      this.wardMat = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uT: { value: 0 } },
+        vertexShader: "varying vec3 vN; varying vec3 vV; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vN = normalize(mat3(modelMatrix) * normal); vV = normalize(cameraPosition - w.xyz); gl_Position = projectionMatrix * viewMatrix * w; }",
+        fragmentShader: "uniform float uT; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.2); float a = 0.08 + f * 0.85; gl_FragColor = vec4(vec3(0.35, 0.72, 1.6) * a * (0.85 + 0.15 * sin(uT * 4.0)), a); }",
+      });
+      this.noOutline(this.wardMat);
+    }
+    const s = e.obj.scale.x || 1, worldH = (glb ? 1 : H) * s;
+    const b = new THREE.Mesh(this.wardGeo!, this.wardMat); b.name = "wardBubble"; b.frustumCulled = false; b.renderOrder = 5;
+    b.position.set(0, (worldH * 0.52) / s, 0); b.scale.setScalar(Math.max(worldH * 0.62, e.radius * 2.2) / s);
+    e.obj.add(b); e.wardMesh = b;
+  }
+  // ── 바닥 예고선(조준·돌진 방향) — 지형을 따라 깔리고 시간이 갈수록 짙어진다 ──
+  private teleLines: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; life: number; max: number }[] = [];
+  private teleLine(x: number, z: number, dx: number, dz: number, len: number, w: number, color: number, life: number) {
+    const N = 14, pos = new Float32Array((N + 1) * 6), col = new Float32Array((N + 1) * 8), idx: number[] = [], C = new THREE.Color(color), sx = -dz, sz = dx;
+    for (let i = 0; i <= N; i++) {
+      const t = i / N, px = x + dx * len * t, pz = z + dz * len * t, y = this.terrainHeight(px, pz) + 0.17, a = 1 - t * 0.7;
+      pos.set([px - sx * w * 0.5, y, pz - sz * w * 0.5, px + sx * w * 0.5, y, pz + sz * w * 0.5], i * 6);
+      col.set([C.r, C.g, C.b, a, C.r, C.g, C.b, a], i * 8);
+      if (i < N) { const b = i * 2; idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.BufferAttribute(col, 4)); g.setIndex(idx);
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false, color: new THREE.Color(1.25, 1.25, 1.25) });
+    this.noOutline(mat);
+    const mesh = new THREE.Mesh(g, mat); mesh.renderOrder = 9; mesh.frustumCulled = false; this.scene.add(mesh);
+    this.teleLines.push({ mesh, mat, life, max: life });
+  }
+  private updateTeleLines(dt: number) {
+    for (let i = this.teleLines.length - 1; i >= 0; i--) {
+      const t = this.teleLines[i]; t.life -= dt; const k = 1 - Math.max(0, t.life) / t.max;
+      t.mat.opacity = (0.2 + 0.6 * k * k) * (0.8 + 0.2 * Math.sin(this.time * 28)); // 처음엔 희미하게 → 발사 직전 짙게
+      if (t.life <= 0) { this.scene.remove(t.mesh); t.mesh.geometry.dispose(); t.mat.dispose(); this.teleLines.splice(i, 1); }
+    }
+  }
+  // ── 몬스터 화살(해골 궁수) ──
+  private mobShots: { mesh: THREE.Mesh; vx: number; vz: number; life: number; dmg: number }[] = [];
+  private mobArrow: { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null = null;
+  private arrowRes() {
+    if (this.mobArrow) return this.mobArrow;
+    const shaft = new THREE.CylinderGeometry(0.035, 0.035, 1.1, 5).rotateX(Math.PI / 2), head = new THREE.ConeGeometry(0.09, 0.28, 5).rotateX(Math.PI / 2).translate(0, 0, 0.68), fl = new THREE.BoxGeometry(0.18, 0.012, 0.2).translate(0, 0, -0.48);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xe8d8b8, emissive: 0xff3a1a, emissiveIntensity: 1.1, roughness: 0.5 }); this.noOutline(mat);
+    return (this.mobArrow = { geo: this.mergeGeos([shaft, head, fl], shaft), mat });
+  }
+  private fireArrow(x: number, z: number, dx: number, dz: number, dmg: number) {
+    const r = this.arrowRes(), m = new THREE.Mesh(r.geo, r.mat);
+    m.position.set(x, this.terrainHeight(x, z) + 1.25, z); m.rotation.y = Math.atan2(dx, dz); this.scene.add(m);
+    this.mobShots.push({ mesh: m, vx: dx * 27, vz: dz * 27, life: 1.15, dmg });
+    this.sfx.blip(560, 0.05, "triangle", 0.035);
+  }
+  private updateMobShots(dt: number) {
+    const p = this.player.position;
+    for (let i = this.mobShots.length - 1; i >= 0; i--) {
+      const s = this.mobShots[i], m = s.mesh; s.life -= dt;
+      m.position.x += s.vx * dt; m.position.z += s.vz * dt; m.position.y = this.terrainHeight(m.position.x, m.position.z) + 1.25;
+      this.vfx.streak(m.position.x, m.position.y, m.position.z, -s.vx, 0, -s.vz, 1.6, 0.12, 0xff6a3a, 0.08);
+      let dead = s.life <= 0 || Math.hypot(m.position.x, m.position.z) > this.arena - 1;
+      // 화살은 가슴 높이 — 높이 뛰면(점프 1.1m 이상) 넘긴다
+      if (!dead && this.invuln <= 0 && this.jumpY < 1.1 && Math.hypot(p.x - m.position.x, p.z - m.position.z) < 0.85) { this.hurtPlayer(s.dmg); this.vfx.hit(m.position.x, m.position.y, m.position.z, 0xff5a3a, 1); dead = true; }
+      if (dead) { this.scene.remove(m); this.mobShots.splice(i, 1); }
+    }
+  }
+  /** 특수 몬스터 행동 — 이동 속도와 방향을 돌려준다(기본은 플레이어 쪽으로) */
+  private pendingBlasts: Enemy[] = [];
+  private specialAI(e: Enemy, dt: number, dist: number, dx: number, dz: number): { spd: number; dx: number; dz: number } {
+    const o = e.obj.position; e.aiT = (e.aiT ?? 1) - dt;
+    const side = (k: number) => { const sd = e.id % 2 ? 1 : -1; return { spd: e.speed * k, dx: -dz * sd, dz: dx * sd }; };
+    switch (e.special) {
+      case "archer": {
+        if (e.aiS === 1) { // 시위를 당기는 중 — 예고선 방향 고정
+          if (e.aiT <= 0) {
+            this.fireArrow(o.x + (e.aimX ?? dx) * 0.8, o.z + (e.aimZ ?? dz) * 0.8, e.aimX ?? dx, e.aimZ ?? dz, e.damage);
+            e.aiS = 0; e.aiT = 2.2 + Math.random() * 1.3; e.state = "chase"; e.lockYaw = undefined;
+            if (e.model?.attack && !e.model.attacking) { e.model.attacking = true; (e.model.loco ?? e.model.walk)?.fadeOut(0.1); e.model.attack.reset().setEffectiveWeight(1).fadeIn(0.1).play(); } else e.atkT = STATIC_ATK_DUR;
+          }
+          return { spd: 0, dx, dz };
+        }
+        if (dist < 10.5) return { spd: e.speed * 1.1, dx: -dx, dz: -dz }; // 가까우면 물러남
+        if (dist > 19) return { spd: e.speed, dx, dz };
+        if (e.aiT <= 0) {
+          e.aiS = 1; e.aiT = 0.8; e.aimX = dx; e.aimZ = dz; e.state = "skill"; e.lockYaw = Math.atan2(dx, dz);
+          this.teleLine(o.x, o.z, dx, dz, 21, 0.36, 0xff3a2a, 0.8); this.sfx.blip(300, 0.14, "sine", 0.03);
+          return { spd: 0, dx, dz };
+        }
+        return side(0.45); // 사거리 안에서는 옆걸음
+      }
+      case "bomber": {
+        if (e.aiS === 1) { // 점화 — 깜빡이며 달아오름
+          if (Math.random() < dt * 14) { e.flash = 0.05; this.vfx.emit(o.x, o.y + 0.5, o.z, (Math.random() - 0.5) * 4, 2 + Math.random() * 3, (Math.random() - 0.5) * 4, { life: 0.4, size: 0.18, size1: 0.04, color: 0xffe0a0, color1: 0xff4a10, hdr: 2.4 }); }
+          if (e.aiT <= 0) { e.aiS = 9; this.pendingBlasts.push(e); }
+          return { spd: 0, dx, dz };
+        }
+        if (Math.random() < dt * 6) this.vfx.emit(o.x, o.y + 0.4, o.z, 0, 1.2, 0, { life: 0.5, size: 0.12, size1: 0.03, color: 0xffc070, color1: 0xff3a0a, hdr: 2.2 });
+        if (dist < 2.9 && e.aiS === 0) { e.aiS = 1; e.aiT = 0.85; this.vfx.circle(o.x, this.terrainHeight(o.x, o.z), o.z, 3.6, 0xff4a1a, { hot: 0xffd0a0, life: 0.85, int: 2.2, spin: 2 }); this.sfx.blip(880, 0.08, "square", 0.04); }
+        return { spd: e.aiS === 9 ? 0 : e.speed, dx, dz };
+      }
+      case "shield": {
+        const s = e.aiS ?? 0;
+        if (s === 1) { if (e.aiT <= 0) { e.aiS = 2; e.aiT = 0.85; e.state = "charge"; e.slammed = false; } return { spd: 0, dx, dz }; }
+        if (s === 2) { // 돌진 — 예고선 방향으로 일직선
+          if (Math.random() < dt * 24) this.vfx.smoke(o.x, this.terrainHeight(o.x, o.z) + 0.2, o.z, 1, 1.2, 0x8a7a66, 1.2, 0.8);
+          if (!e.slammed && dist < e.radius + 1.6 && this.invuln <= 0 && this.grounded) { e.slammed = true; this.hurtPlayer(e.damage * 1.4); this.camShake = Math.min(1, this.camShake + 0.5); this.sfx.play("slam", { size: 0.8, vol: 0.7 }); }
+          if (e.aiT <= 0) { e.aiS = 3; e.aiT = 2; e.state = "chase"; e.lockYaw = undefined; this.spawnHitText(o.clone().setY(o.y + 3.4), "휘청!", "#ffd45a"); }
+          return { spd: 15, dx: e.aimX ?? dx, dz: e.aimZ ?? dz };
+        }
+        if (s === 3) { // 휘청 — 방패가 내려감(받는 피해 +60%)
+          if (Math.random() < dt * 8) { const a = this.time * 6 + Math.random(); this.vfx.emit(o.x + Math.cos(a) * 0.8, o.y + 3.3, o.z + Math.sin(a) * 0.8, 0, 0.4, 0, { life: 0.5, size: 0.22, size1: 0.1, color: 0xffe680, hdr: 2.2 }); }
+          if (e.aiT <= 0) { e.aiS = 0; e.aiT = 3.5 + Math.random() * 2.5; }
+          return { spd: 0.4, dx, dz };
+        }
+        if (e.aiT <= 0 && dist < 20 && dist > 4.5) {
+          e.aiS = 1; e.aiT = 0.85; e.aimX = dx; e.aimZ = dz; e.state = "skill"; e.lockYaw = Math.atan2(dx, dz);
+          this.teleLine(o.x, o.z, dx, dz, 15 * 0.85 + 2, 2.6, 0xff8a2a, 0.85); this.sfx.play("slam", { size: 0.4, vol: 0.3 });
+        }
+        return { spd: e.speed, dx, dz };
+      }
+      case "shaman": {
+        if (e.aiS === 1) { if (e.aiT <= 0) { this.shamanPulse(e); e.aiS = 0; e.aiT = 5 + Math.random() * 1.5; } return { spd: 0, dx, dz }; }
+        if (Math.random() < dt * 3) this.vfx.motes(o.x, this.terrainHeight(o.x, o.z), o.z, 1.4, 1, 0x5aff7a, 2.4, 0.16);
+        if (e.aiT <= 0 && dist < 32) { e.aiS = 1; e.aiT = 0.7; this.vfx.circle(o.x, this.terrainHeight(o.x, o.z), o.z, 10, 0x3aff6a, { hot: 0xd0ffd0, life: 0.75, int: 1.6, spin: -1.2 }); return { spd: 0, dx, dz }; }
+        if (dist < 13) return { spd: e.speed, dx: -dx, dz: -dz };
+        if (dist > 22) return { spd: e.speed, dx, dz };
+        return side(0.4);
+      }
+      case "treasure": { // 보물 고블린 — 플레이어 반대쪽으로 흔들리며 도망(경계 근처는 안쪽으로 꺾어 벽에 끼지 않게), 금화를 흘림
+        const r = Math.hypot(o.x, o.z); let fx = -dx, fz = -dz; const wob = Math.sin(this.time * 1.7 + e.id) * 0.6;
+        fx += dz * wob; fz += -dx * wob;
+        if (r > this.arena - 16) { const k = this.smoothstep(this.arena - 16, this.arena - 5, r); fx += (-o.x / r) * k * 1.8; fz += (-o.z / r) * k * 1.8; }
+        const l = Math.hypot(fx, fz) || 1;
+        if ((e.affT = (e.affT ?? 0) - dt) <= 0) { e.affT = 0.7; this.dropPickup(o.clone(), "gold", 2); }
+        if (Math.random() < dt * 10) this.vfx.emit(o.x, o.y + 1.3, o.z, (Math.random() - 0.5) * 2, 2.5, (Math.random() - 0.5) * 2, { life: 0.6, size: 0.16, size1: 0.05, color: 0xfff0a0, color1: 0xffb020, hdr: 2.4, grav: 6 });
+        return { spd: Math.min(this.moveSpeed * 0.95, 8.6) * (dist < 32 ? 1 : 0.7), dx: fx / l, dz: fz / l };
+      }
+    }
+    return { spd: e.speed, dx, dz };
+  }
+  /** 불씨 박쥐 폭발 — self: 스스로 터짐(플레이어 피해) / 처치당해 터짐(플레이어 무해, 주변 몬스터만) */
+  private bomberBlast(e: Enemy, self: boolean) {
+    if (e.aiS === 2) return; e.aiS = 2;
+    const o = e.obj.position, gy = this.terrainHeight(o.x, o.z), R = 3.6;
+    this.vfx.explosion(o.x, gy + 0.4, o.z, R, 0xff5a1a, 0xffe0a0, { deep: 0x3a0a00 });
+    this.camShake = Math.min(1, this.camShake + (self ? 0.35 : 0.2)); this.sfx.play("slam", { size: 0.7, vol: 0.6 });
+    if (self) this.hitAt(o.x, o.z, R, e.damage);
+    const dmg = (self ? 25 : 60) * this.chapterMul(), ox = o.x, oz = o.z;
+    for (const t of [...this.enemies]) {
+      if (t === e || t.dead || t.isBoss || t.special === "treasure") continue;
+      const ddx = t.obj.position.x - ox, ddz = t.obj.position.z - oz, d = Math.hypot(ddx, ddz);
+      if (d < R) this.damageEnemy(t, dmg, new THREE.Vector3(ddx, 0, ddz).normalize().multiplyScalar(8), true);
+    }
+    if (self) { const i = this.enemies.indexOf(e); if (i >= 0) { this.enemies.splice(i, 1); this.scene.remove(e.obj); this.disposeEnemy(e); } } // 스스로 터지면 보상 없음
+  }
+  /** 역병 주술사 — 주변 몬스터 체력 30% 회복 + 4초 광분 */
+  private shamanPulse(e: Enemy) {
+    const o = e.obj.position, gy = this.terrainHeight(o.x, o.z);
+    this.vfx.shockwave(o.x, gy, o.z, 10, 0x3aff6a, { hot: 0xd0ffd0, life: 0.6, int: 1.8 }); this.sfx.blip(420, 0.25, "sine", 0.04);
+    let n = 0;
+    for (const t of this.enemies) {
+      if (t.isBoss || t.isMini || t.dead || t.special === "treasure") continue;
+      if (Math.hypot(t.obj.position.x - o.x, t.obj.position.z - o.z) > 10) continue;
+      t.hp = Math.min(t.maxHp, t.hp + t.maxHp * 0.3); t.buffT = 4;
+      if (n++ < 14) this.vfx.motes(t.obj.position.x, this.terrainHeight(t.obj.position.x, t.obj.position.z), t.obj.position.z, 0.8, 3, 0x5aff7a, 3, 0.18);
+    }
+  }
+  /** 정예 접두어 — 매 프레임 효과(불길 자국 · 잔상 · 서리 · 분열 기운 · 보호막 재생) */
+  private affixTick(e: Enemy, dt: number, moving: boolean) {
+    const o = e.obj.position, A = e.affix!;
+    if (A.includes("blaze")) {
+      if (Math.random() < dt * 14) this.vfx.flame(o.x + (Math.random() - 0.5) * 0.9, o.y + 0.5 + Math.random() * 1.3, o.z + (Math.random() - 0.5) * 0.9, 0, 2.6, 0, 0.9, 0xffd080, 0xff3a0a, 0.45);
+      if ((e.affT = (e.affT ?? 0) - dt) <= 0 && moving) { e.affT = 0.75; this.addPool(o.x, o.z, 1.6, 3.2, e.damage * 0.2, 0xff6a2a, 0x3a0a00); }
+    }
+    if (A.includes("haste") && Math.random() < dt * 12) this.vfx.emit(o.x, o.y + 0.9 + Math.random(), o.z, 0, 0, 0, { life: 0.35, size: 0.5, size1: 0.1, color: 0x9effc8, color1: 0x2a8a5a, hdr: 1.8, alpha: 0.6 });
+    if (A.includes("frost") && Math.random() < dt * 10) this.vfx.emit(o.x + (Math.random() - 0.5) * 1.2, o.y + 0.4 + Math.random() * 1.8, o.z + (Math.random() - 0.5) * 1.2, 0, -0.6, 0, { life: 0.9, size: 0.14, size1: 0.05, color: 0xffffff, color1: 0x9fe8ff, hdr: 2 });
+    if (A.includes("split") && Math.random() < dt * 5) this.vfx.motes(o.x, this.terrainHeight(o.x, o.z), o.z, 0.9, 1, 0xc070ff, 2.2, 0.16);
+    if (A.includes("ward") && e.wardMax) {
+      if ((e.wardT = (e.wardT ?? 0) - dt) <= 0 && (e.ward ?? 0) < e.wardMax) { e.ward = e.wardMax; this.vfx.shockwave(o.x, this.terrainHeight(o.x, o.z), o.z, 2.4, 0x4ab0ff, { life: 0.4 }); }
+      if (e.wardMesh) e.wardMesh.visible = (e.ward ?? 0) > 0;
+    }
+  }
+  /** 분열 — 작은 분신 셋(체력 45% · 크기 72%) */
+  private splitSpawn(e: Enemy) {
+    const o = e.obj.position.clone(), kind = e.kind; // 복제 — 풀에서 같은 몸을 다시 꺼내 쓸 수 있다
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * TAU + Math.random(), at = { x: o.x + Math.cos(a) * 1.8, z: o.z + Math.sin(a) * 1.8 }, n0 = this.enemies.length;
+      this.spawnEnemy(kind, at); const c = this.enemies[n0]; if (!c || this.enemies.length === n0) continue;
+      c.obj.scale.multiplyScalar(0.72); c.scale *= 0.72; c.radius *= 0.72; c.maxHp *= 0.45; c.hp = c.maxHp; c.xp = Math.max(1, Math.round(c.xp * 0.5)); c.gold = Math.max(1, Math.round(c.gold * 0.5));
+    }
+    this.vfx.burst(o.x, o.y + 1, o.z, 0xc070ff, 24, 7);
+  }
+
+  // ── 오래 생존하기 전장 이벤트(주간 도전 제외) ──
+  private sev: SevState | null = null;
+  private nextSevT = 80; private lastSev: SurvEventKind | null = null;
+  private evHpMul = 1; private evSpawnK = 1; private evSpdMul = 1; private evLootMul = 1;
+  /** 이벤트 자리 — 반경 clear 안이 물·지형물(손으로 둔 것 + 자동 충돌체) 없이 평평한 곳. 못 찾으면 플레이어 발밑 근처 */
+  /** 빈 자리 찾기 — dir(라디안, x=cos·z=sin)을 주면 그 방향부터 좌우로 넓혀 가며 찾는다 */
+  private sevPlace(dMin: number, dMax: number, clear: number, dir?: number): { x: number; z: number } {
+    const p = this.player.position;
+    const ok = (x: number, z: number) => {
+      const h0 = this.terrainHeight(x, z);
+      for (let i = 0; i <= 8; i++) {
+        const a = (i / 8) * TAU, rr = i === 8 ? 0 : clear, sx = x + Math.cos(a) * rr, sz = z + Math.sin(a) * rr;
+        if (this.inWater(sx, sz) || Math.abs(this.terrainHeight(sx, sz) - h0) > Math.max(1.4, clear * 0.32)) return false;
+      }
+      if (this.colliders.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + clear + 1)) return false;
+      return !this.autoCols.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + clear + 0.5);
+    };
+    for (let k = 0; k < 60; k++) {
+      const a = dir != null ? dir + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.16 : Math.random() * TAU, d = dMin + Math.random() * (dMax - dMin);
+      let x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
+      const r = Math.hypot(x, z), lim = this.arena - 14; if (r > lim) { x *= lim / r; z *= lim / r; }
+      if (Math.abs(this.terrainHeight(x, z) - this.terrainHeight(p.x, p.z)) > 6) continue; // 절벽 위·아래는 피함
+      if (ok(x, z)) return { x, z };
+    }
+    return { x: p.x + 6, z: p.z };
+  }
+  /** 진행률 고리(각도만큼 밝게) — 제단 의식 · 결계 */
+  private progRing(color: number, r0: number, r1: number): { mesh: THREE.Mesh; mat: THREE.ShaderMaterial } {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false,
+      uniforms: { uProg: { value: 0 }, uC: { value: new THREE.Color(color) }, uT: { value: 0 } },
+      vertexShader: "varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: "uniform float uProg; uniform vec3 uC; uniform float uT; varying vec2 vP; void main(){ float a = atan(vP.x, vP.y) / 6.2831853 + 0.5; float on = step(a, uProg); gl_FragColor = vec4(uC * (on * 1.7 + 0.16) * (0.85 + 0.15 * sin(uT * 6.0)), 1.0); }",
+    });
+    this.noOutline(mat);
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 72, 1), mat); mesh.rotation.x = -Math.PI / 2; mesh.renderOrder = 8; mesh.frustumCulled = false;
+    return { mesh, mat };
+  }
+  /** 저주의 제단 — 낮은 돌 단 + 뼈 가시 고리 + 떠 있는 붉은 수정 + 빛기둥 */
+  private buildAltar(x: number, z: number): { g: THREE.Group; ring: THREE.ShaderMaterial } {
+    const g = new THREE.Group(); g.position.set(x, this.terrainHeight(x, z), z);
+    const S = (o: THREE.MeshStandardMaterialParameters) => { const m = new THREE.MeshStandardMaterial(o); this.noOutline(m); return m; };
+    const stone = S({ color: 0x3a302c, roughness: 0.85 }), bone = S({ color: 0xd8cfb8, roughness: 0.65 }), red = S({ color: 0xff6a5a, emissive: 0xff1a10, emissiveIntensity: 2.6, roughness: 0.3, flatShading: true });
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, y = 0, cast = true) => { const me = new THREE.Mesh(geo, m); me.position.y = y; me.castShadow = cast; me.receiveShadow = true; g.add(me); return me; };
+    add(new THREE.CylinderGeometry(2.9, 3.2, 0.24, 10), stone, 0.1);
+    add(new THREE.CylinderGeometry(1.4, 1.7, 0.3, 8), stone, 0.36);
+    add(new THREE.CylinderGeometry(0.34, 0.5, 1.5, 6), stone, 1.2);
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU; const h = add(new THREE.ConeGeometry(0.17, 1.7, 6), bone, 0.9); h.position.x = Math.cos(a) * 2.75; h.position.z = Math.sin(a) * 2.75; h.rotation.z = Math.cos(a) * 0.35; h.rotation.x = -Math.sin(a) * 0.35; }
+    const cry = add(new THREE.OctahedronGeometry(0.5, 0).scale(1, 1.8, 1), red, 2.6, false); cry.name = "altarCrystal";
+    const beamM = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 0.15, 0.1), transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }); this.noOutline(beamM);
+    const beam = add(new THREE.CylinderGeometry(0.55, 1.0, 46, 14, 1, true), beamM, 24, false); beam.renderOrder = 6;
+    const ring = this.progRing(0xff3a2a, 3.05, 3.4); ring.mesh.position.y = 0.06; g.add(ring.mesh);
+    const zone = new THREE.Mesh(new THREE.RingGeometry(0.2, 3.0, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 0.05, 0.04), transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    this.noOutline(zone.material as THREE.Material); zone.rotation.x = -Math.PI / 2; zone.position.y = 0.26; zone.renderOrder = 7; g.add(zone);
+    this.scene.add(g);
+    return { g, ring: ring.mat };
+  }
+  /** 결계 — 푸른 고리 + 룬 비석 + 빛기둥 */
+  private buildWard(x: number, z: number): { g: THREE.Group; ring: THREE.ShaderMaterial } {
+    const g = new THREE.Group(); g.position.set(x, this.terrainHeight(x, z), z);
+    const stone = new THREE.MeshStandardMaterial({ color: 0x4a5260, roughness: 0.8 }), rune = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 1.4, 2.4), toneMapped: false });
+    this.noOutline(stone); this.noOutline(rune);
+    const ob = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.55, 3.2, 4).rotateY(Math.PI / 4), stone); ob.position.y = 1.6; ob.castShadow = true; g.add(ob);
+    for (let k = 0; k < 4; k++) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.2, 0.04), rune); const a = (k / 4) * TAU + Math.PI / 4; st.position.set(Math.cos(a) * 0.42, 1.6, Math.sin(a) * 0.42); st.rotation.y = -a + Math.PI / 2; g.add(st); }
+    const beamM = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 0.8, 1.6), transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }); this.noOutline(beamM);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.8, 40, 14, 1, true), beamM); beam.position.y = 21; beam.renderOrder = 6; g.add(beam);
+    const edge = this.progRing(0x3a9aff, 5.75, 6.1); edge.mesh.position.y = 0.08; edge.mat.uniforms.uProg.value = 1; g.add(edge.mesh);
+    const ring = this.progRing(0x8fd4ff, 6.25, 6.7); ring.mesh.position.y = 0.09; g.add(ring.mesh);
+    this.scene.add(g);
+    return { g, ring: ring.mat };
+  }
+  /** 보물 고블린 — 고블린 모델 + 황금빛 + 등에 금화 자루 */
+  private spawnTreasure(x: number, z: number): Enemy {
+    const tpl = this.enemyTpls["goblin"] ?? this.goblinTpl;
+    let obj: THREE.Group, mats: THREE.MeshStandardMaterial[], parts: Parts = {}, model: Enemy["model"];
+    if (tpl) { const a = this.makeAnimatedClone(tpl); obj = a.obj; mats = a.mats; model = a.model; } else { const c = this.cloneModel("goblin"); obj = c.obj; mats = c.mats; parts = c.parts; }
+    const H = tpl ? 1 : (this.enemyModelH["goblin"] ?? 1.6), P = this.pm();
+    for (const m of mats) { m.color.multiply(new THREE.Color(1.15, 0.95, 0.55)); m.emissive.setHex(0xffa020); m.emissiveIntensity = 0.32; m.userData.be = 0xffa020; m.userData.bi = 0.32; }
+    const sack = new THREE.Group();
+    sack.add(this.bakeProp([[new THREE.SphereGeometry(0.18, 12, 10).scale(1, 1.15, 0.9), 0x4a3020], [new THREE.CylinderGeometry(0.05, 0.08, 0.06, 8).translate(0, 0.22, 0), 0x3a2618]]));
+    sack.add(this.bakeProp(Array.from({ length: 5 }, (_, i) => [new THREE.CylinderGeometry(0.04, 0.04, 0.012, 10).rotateX(0.5 + i * 0.3).translate(-0.06 + i * 0.03, 0.27 + (i % 2) * 0.02, 0.02), 0xffd060] as [THREE.BufferGeometry, number]), P.gold));
+    this.attachProp(obj, sack, [0, 0.55, -0.17], [0.3, 0, 0], H, !!tpl, ["spine2", "spine1", "spine"]);
+    const scale = 1.15;
+    obj.scale.setScalar(tpl ? scale * (this.enemyModelH["goblin"] ?? 1.8) * MONSTER_SCALE : scale);
+    obj.position.set(x, this.terrainHeight(x, z), z); obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+    this.scene.add(obj);
+    const hp = 55 * (1 + this.time / 70) * this.chapterMul();
+    const e: Enemy = {
+      id: this.enemyUid++, obj, kind: "treasure", isBoss: false, isElite: false, scale, yOffset: 0,
+      hp, maxHp: hp, speed: 8, radius: 0.6 * scale, damage: 0, contactCd: 0, orbitCd: 0, phase: 0, flash: 0, flashMats: mats, parts,
+      knock: new THREE.Vector3(), xp: 20, gold: 0, name: "보물 고블린", bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
+      isMini: false, dropsKey: true, stun: 0, slow: 0, model, special: "treasure", aiS: 0, aiT: 0,
+    };
+    this.enemies.push(e);
+    this.vfx.pillar(x, this.terrainHeight(x, z), z, 1.6, 9, 0xffc040, { hot: 0xfff0c0, life: 0.8 });
+    return e;
+  }
+  private goldShower(x: number, z: number, n: number, each: number) {
+    for (let i = 0; i < n; i++) { const a = Math.random() * TAU, d = Math.random() * 2.6; this.dropPickup(new THREE.Vector3(x + Math.cos(a) * d, this.terrainHeight(x, z) + 0.6, z + Math.sin(a) * d), "gold", each); }
+  }
+  private startSurvEvent(force?: SurvEventKind) {
+    const pool = SURV_EVENTS.map((d) => d.id).filter((k) => k !== this.lastSev);
+    const kind = force ?? pool[Math.floor(Math.random() * pool.length)]; this.lastSev = kind;
+    const d = SURV_EVENT_BY_ID[kind];
+    const s: SevState = { kind, phase: 0, t: 0, x: 0, z: 0, prog: 0, obj: null, mob: null, spawnT: 1, ring: null, base: null };
+    if (kind === "altar") { const q = this.sevPlace(26, 40, 3.6); s.x = q.x; s.z = q.z; s.t = 40; const b = this.buildAltar(q.x, q.z); s.obj = b.g; s.ring = b.ring; }
+    else if (kind === "siege") { const q = this.sevPlace(14, 22, 6.8); s.x = q.x; s.z = q.z; s.t = 60; const b = this.buildWard(q.x, q.z); s.obj = b.g; s.ring = b.ring; }
+    else if (kind === "goblin") { const q = this.sevPlace(20, 28, 1.5); s.x = q.x; s.z = q.z; s.t = 24; s.phase = 1; s.mob = this.spawnTreasure(q.x, q.z); }
+    else { // 혈월
+      s.t = 45; s.phase = 1; this.evSpawnK = 0.55; this.evSpdMul = 1.15; this.evLootMul = 2;
+      const fog = this.scene.fog as THREE.Fog | null;
+      s.base = { fog: fog ? fog.color.clone() : new THREE.Color(), bg: this.scene.background instanceof THREE.Color ? this.scene.background.clone() : null, sun: this.sun.color.clone(), hs: this.hemi.color.clone(), hg: this.hemi.groundColor.clone() };
+    }
+    this.sev = s;
+    this.announce(`${d.name}!`, d.css); this.sfx.play("chest", { vol: 0.5 }); // 할 일·보상은 추적 창에
+  }
+  private endSurvEvent() {
+    const s = this.sev; if (!s) return;
+    if (s.obj) { this.scene.remove(s.obj); s.obj.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.geometry.dispose(); (m.material as THREE.Material).dispose(); }); }
+    if (s.kind === "bloodmoon") this.bloodTint(s, 0);
+    this.evHpMul = 1; this.evSpawnK = 1; this.evSpdMul = 1; this.evLootMul = 1;
+    this.sev = null; this.nextSevT = this.time + 65 + Math.random() * 30;
+  }
+  private bloodTint(s: SevState, k: number) {
+    const b = s.base; if (!b) return;
+    const fog = this.scene.fog as THREE.Fog | null, red = new THREE.Color(0x5a1216);
+    if (fog) fog.color.copy(b.fog).lerp(red, k * 0.85);
+    if (b.bg && this.scene.background instanceof THREE.Color) this.scene.background.copy(b.bg).lerp(red, k * 0.85);
+    this.sun.color.copy(b.sun).lerp(new THREE.Color(0xff5a48), k * 0.75);
+    this.hemi.color.copy(b.hs).lerp(new THREE.Color(0x9a3030), k * 0.7); this.hemi.groundColor.copy(b.hg).lerp(new THREE.Color(0x3a1010), k * 0.6);
+  }
+  private updateSurvEvents(dt: number) {
+    if (!this.survival || this.trial || this.demo || this.preview) return;
+    const s = this.sev;
+    if (!s) { if (this.time >= this.nextSevT && this.bossList.length === 0 && !this.boss && this.nextBossTime - this.time > 32) this.startSurvEvent(); return; }
+    s.t -= dt;
+    const p = this.player.position, d = Math.hypot(p.x - s.x, p.z - s.z);
+    if (s.ring) s.ring.uniforms.uT.value = this.time;
+    switch (s.kind) {
+      case "altar": {
+        const cry = s.obj?.getObjectByName("altarCrystal"); if (cry) { cry.rotation.y += dt * (s.phase ? 3 : 1); cry.position.y = 2.6 + Math.sin(this.time * 2) * 0.2; }
+        if (s.phase === 0) {
+          if (d < 3.1) { s.prog = Math.min(1, s.prog + dt / 3); if (Math.random() < dt * 20) this.vfx.emit(p.x + (Math.random() - 0.5) * 2, p.y + 0.2, p.z + (Math.random() - 0.5) * 2, 0, 3 + Math.random() * 2, 0, { life: 0.7, size: 0.2, size1: 0.05, color: 0xff8a6a, color1: 0xff1a10, hdr: 2.4 }); }
+          else s.prog = Math.max(0, s.prog - dt * 0.5);
+          if (s.ring) s.ring.uniforms.uProg.value = s.prog;
+          if (s.prog >= 1) {
+            s.phase = 1; s.t = 45; this.evHpMul = 1.5; this.evSpawnK = 1 / 1.6;
+            this.vfx.pillar(s.x, this.terrainHeight(s.x, s.z), s.z, 4, 30, 0xff2a1a, { hot: 0xffc0a0, life: 1.2 }); this.camShake = Math.min(1, this.camShake + 0.6);
+            this.announce("저주를 받아들였다 — 45초를 버텨라", "#ff6a5a"); this.sfx.play("bossDeath");
+          } else if (s.t <= 0) { this.announce("제단이 무너졌다", "#b8a090"); this.endSurvEvent(); }
+        } else {
+          if (s.ring) s.ring.uniforms.uProg.value = Math.max(0, s.t / 45);
+          if (s.t <= 0) {
+            this.goldShower(p.x, p.z, 12, 4 + this.chapter); this.announce("저주를 이겨냈다!", "#ffd45a");
+            this.endSurvEvent(); this.openChest("silver");
+          }
+        }
+        break;
+      }
+      case "siege": {
+        const inside = d < 6;
+        if (inside) { s.prog = Math.min(1, s.prog + dt / 25); if (Math.random() < dt * 8) this.vfx.motes(p.x, p.y, p.z, 1.2, 1, 0x8fd4ff, 3, 0.18); }
+        if (s.ring) s.ring.uniforms.uProg.value = s.prog;
+        if ((s.spawnT -= dt) <= 0) { // 결계를 노리고 몰려듦
+          s.spawnT = 3.6;
+          for (let k = 0; k < 5 && this.enemies.length < this.maxEnemies + 20; k++) { const a = Math.random() * TAU; this.spawnEnemy(undefined, { x: s.x + Math.cos(a) * 16, z: s.z + Math.sin(a) * 16 }); }
+        }
+        if (s.prog >= 1) {
+          this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.35 * this.mod.heal); this.keyCount++;
+          this.goldShower(s.x, s.z, 10, 4 + this.chapter); this.vfx.pillar(s.x, this.terrainHeight(s.x, s.z), s.z, 6, 24, 0x6ac0ff, { hot: 0xe0f4ff, life: 1.1 });
+          this.announce("결계 완성! 체력 회복 · 열쇠 획득", "#9fd8ff"); this.sfx.play("key"); this.endSurvEvent();
+        } else if (s.t <= 0) { this.announce("결계가 흩어졌다", "#b8a090"); this.endSurvEvent(); }
+        break;
+      }
+      case "goblin": {
+        const m = s.mob;
+        if (!m || m.dead) { this.announce("보물 고블린 처치! 금화 · 열쇠 획득", "#ffd45a"); this.endSurvEvent(); break; }
+        s.x = m.obj.position.x; s.z = m.obj.position.z;
+        if (s.t <= 0) { // 달아남
+          const o = m.obj.position; this.vfx.pillar(o.x, this.terrainHeight(o.x, o.z), o.z, 1.6, 10, 0xffc040, { hot: 0xfff0c0, life: 0.8 });
+          const i = this.enemies.indexOf(m); if (i >= 0) { this.enemies.splice(i, 1); this.scene.remove(m.obj); this.disposeEnemy(m); }
+          this.announce("보물 고블린이 달아났다", "#b8a090"); this.endSurvEvent();
+        }
+        break;
+      }
+      case "bloodmoon": {
+        this.bloodTint(s, Math.max(0, Math.min(1, (45 - s.t) / 2.5, s.t / 2.5)));
+        if (s.t <= 0) { this.announce("혈월이 진다", "#ffb0a0"); this.endSurvEvent(); }
+        break;
+      }
+    }
+  }
+  private evHud(): EventHud | null {
+    const s = this.sev; if (!s) return null;
+    const name = SURV_EVENT_BY_ID[s.kind].name, remain = Math.max(0, Math.ceil(s.t)), p = this.player.position;
+    switch (s.kind) {
+      case "altar": return s.phase === 0
+        ? { kind: s.kind, title: name, line: s.prog > 0 ? "저주를 받아들이는 중…" : "제단에 올라 3초간 머물러라", remain, prog: s.prog, active: false }
+        : { kind: s.kind, title: name, line: "저주 — 적 체력 +50% · 출현 +60%", remain, prog: 1 - s.t / 45, active: true };
+      case "siege": return { kind: s.kind, title: name, line: Math.hypot(p.x - s.x, p.z - s.z) < 6 ? "결계를 지키는 중" : "결계 안으로 들어가라", remain, prog: s.prog, active: Math.hypot(p.x - s.x, p.z - s.z) < 6 };
+      case "goblin": return { kind: s.kind, title: name, line: "금화를 흘리며 달아난다 — 쓰러뜨려라", remain, prog: s.mob ? 1 - Math.max(0, s.mob.hp) / s.mob.maxHp : null, active: true };
+      default: return { kind: s.kind, title: name, line: "경험치 · 금화 2배 — 적이 몰려온다", remain, prog: null, active: true };
+    }
+  }
+
+  // ======================= 튜토리얼(훈련장) — 단계 글은 lib/game/tutorial.ts, 화면은 Game3D TutorialGuide =======================
+  // 목표가 있는 단계는 달성하면 잠시(1.3초) 뒤 저절로 다음 단계로, 설명 단계는 화면의 「다음」(tutNext)으로 넘긴다.
+  private tutI = 0; private tutProg = 0; private tutDone = false; private tutWait = 0;
+  private tutBase = 0; private tutYaw = 0; private tutMob: Enemy | null = null;
+  private tutJumps = 0; private tutPicks = 0; private tutChests = 0; private tutResumes = 0; // 엔진 곳곳에서 세는 행동 횟수
+  /** 화면 「다음」 — 설명 단계(또는 목표를 이미 이룬 단계)만 넘어간다. 마지막 단계의 종료는 화면이 처리 */
+  tutNext() {
+    if (!this.tutorial) return;
+    const st = TUT_STEPS[this.tutI];
+    if (!st || this.tutI >= TUT_STEPS.length - 1 || (st.goal && !this.tutDone)) return;
+    this.tutGo(this.tutI + 1);
+  }
+  /** 카메라가 보는 수평 방향(이동 W 방향) — (x, z) 단위 벡터 */
+  private camFwd(): { x: number; z: number } { return { x: -Math.sin(this.camYaw), z: -Math.cos(this.camYaw) }; }
+  /** 정면 부채꼴에 훈련용 몬스터(약하고 느림) — 체력·속도·공격력은 시간·챕터 배율과 무관하게 고정 */
+  private tutSpawn(kind: string, n: number, dist: number, hp: number, spd: number): Enemy[] {
+    const p = this.player.position, f = this.camFwd(), base = Math.atan2(f.x, f.z), out: Enemy[] = [];
+    for (let k = 0; k < n; k++) {
+      const a = base + (k - (n - 1) / 2) * 0.34;
+      let x = p.x + Math.sin(a) * dist, z = p.z + Math.cos(a) * dist;
+      const r = Math.hypot(x, z), lim = this.arena - 8; if (r > lim) { x *= lim / r; z *= lim / r; }
+      const before = this.enemies.length; this.spawnEnemy(kind, { x, z });
+      const e = this.enemies.length > before ? this.enemies[this.enemies.length - 1] : null; if (!e) continue;
+      e.hp = e.maxHp = hp; e.speed = spd; e.damage = Math.min(e.damage, 4); out.push(e);
+      this.vfx.pillar(x, this.terrainHeight(x, z), z, 1.1, 6, 0xffb060, { hot: 0xfff0d0, life: 0.6 }); // 소환 표시
+    }
+    return out;
+  }
+  /** 예고선 훈련용 궁수 — 몇 대는 버티고(한 방에 쓰러지면 예고선을 못 봄) 나오자마자 첫 시위를 당긴다 */
+  private tutArcher() {
+    const e = this.tutSpawn("archer", 1, 16, 110, 1.4)[0] ?? null;
+    if (e) { e.aiT = 0.45; e.damage = Math.min(e.damage, 6); }
+    this.tutMob = e;
+  }
+  private tutGems(n: number) {
+    const p = this.player.position, f = this.camFwd();
+    for (let k = 0; k < n; k++) { const d = 4.5 + k * 1.6; this.dropPickup(new THREE.Vector3(p.x + f.x * d, 0, p.z + f.z * d), "xp", 1); }
+  }
+  private tutChest() {
+    const f = this.camFwd(), q = this.sevPlace(7, 9, 1.4, Math.atan2(f.z, f.x)); // sevPlace 는 x=cos·z=sin 각도
+    this.keyCount = Math.max(1, this.keyCount);
+    this.spawnChest("silver", new THREE.Vector3(q.x, 0, q.z));
+    this.vfx.pillar(q.x, this.terrainHeight(q.x, q.z), q.z, 1.2, 7, 0xd8e0ea, { hot: 0xffffff, life: 0.7 });
+  }
+  private tutGo(i: number) {
+    this.tutI = i; this.tutProg = 0; this.tutDone = false; this.tutWait = 0; this.tutMob = null;
+    switch (TUT_STEPS[i]?.id) {
+      case "look": this.tutYaw = this.camYaw; break;
+      case "jump": this.tutBase = this.tutJumps; break;
+      case "fight": this.xpToNext = Math.max(this.xpToNext, 9999); this.tutBase = this.kills; this.tutSpawn("skeleton", 5, 15, 16, 2.2); break; // 싸우는 동안엔 레벨업으로 끊기지 않게
+      case "levelup": this.xpToNext = Math.max(1, Math.ceil(this.xp) + 3); this.tutBase = this.tutPicks; this.tutGems(4); break;
+      case "telegraph": this.xpToNext = Math.max(this.xpToNext, 9999); this.tutArcher(); break;
+      case "chest": this.tutBase = this.tutChests; this.tutChest(); break;
+      case "pause": this.tutBase = this.tutResumes; break;
+    }
+    this.pushHud();
+  }
+  private updateTutorial(dt: number) {
+    const st = TUT_STEPS[this.tutI]; if (!st?.goal) return;
+    if (this.tutDone) { if ((this.tutWait -= dt) <= 0) this.tutGo(this.tutI + 1); return; }
+    const need = st.goal.need;
+    switch (st.id) {
+      case "move": this.tutProg += this.moveSpeedNow * dt; break;
+      case "look": { let d = this.camYaw - this.tutYaw; d = Math.atan2(Math.sin(d), Math.cos(d)); this.tutYaw = this.camYaw; this.tutProg += Math.abs(d) * 180 / Math.PI; break; }
+      case "sprint": if (this.sprinting) this.tutProg += dt; break;
+      case "jump": this.tutProg = this.tutJumps - this.tutBase; break;
+      case "fight":
+        this.tutProg = this.kills - this.tutBase;
+        if (this.tutProg < need && !this.enemies.some((e) => e.kind === "skeleton")) this.tutSpawn("skeleton", need - this.tutProg, 14, 16, 2.2); // 어디로 사라졌으면 다시
+        break;
+      case "levelup":
+        this.tutProg = this.tutPicks - this.tutBase;
+        if (this.tutProg < need && this.mode === "playing" && this.xp < this.xpToNext && !this.pickups.some((g) => g.kind === "xp")) this.tutGems(4); // 보석을 못 찾으면 다시
+        break;
+      case "telegraph":
+        this.tutProg = this.tutMob?.dead ? 1 : 0;
+        if (!this.tutProg && (!this.tutMob || !this.enemies.includes(this.tutMob))) this.tutArcher();
+        break;
+      case "chest":
+        this.tutProg = this.tutChests - this.tutBase;
+        if (!this.tutProg && this.chests.length === 0) this.tutChest();
+        break;
+      case "pause": this.tutProg = this.tutResumes - this.tutBase; break;
+    }
+    if (this.tutProg >= need) {
+      this.tutProg = need; this.tutDone = true; this.tutWait = 1.3;
+      this.sfx.play("upgrade", { vol: 0.7 });
+      const p = this.player.position; this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.15, p.z), 0xffd27a, 5);
+      this.pushHud();
+    }
   }
 
   // 엘리트 고블린 템플릿(실제 3D 모델) 로드
@@ -3776,7 +4414,8 @@ export class Engine3D {
   // 시작 직후 모델 텍스처 업로드·셰이더 링크가 게임 화면에서 끊김으로 나타나지 않게 한다
   private enemyEarlyP: Promise<void> | null = null;
   private async loadAllEnemyTemplates() {
-    const queue = [...this.enemyTypes].sort((a, b) => a.minTime - b.minTime);
+    // 특수 몬스터는 기존 모델 공유(따로 받지 않음). 훈련장은 해골(궁수도 해골 모델)만
+    const queue = this.enemyTypes.filter((t) => !t.base && (!this.tutorial || t.id === "skeleton")).sort((a, b) => a.minTime - b.minTime);
     const settle = new Map<string, () => void>(), early: Promise<void>[] = [];
     for (const t of queue) if (t.minTime <= 24) early.push(new Promise<void>((r) => settle.set(t.id, r)));
     this.enemyEarlyP = Promise.all(early).then(() => {});
@@ -4764,6 +5403,17 @@ export class Engine3D {
     if (this.ability === "brawler") d *= 1 + (1 - this.hp / this.maxHp) * 1.4; // 격투가: 체력 낮을수록 강함
     if (this.ability === "onepunch" && !e.isBoss) { d = e.maxHp + 99999; crit = true; knock.multiplyScalar(2.6); } // 원펀맨: 펀치로 공중에 날려 삭제
     d *= this.abilityDmgMul;
+    // 방패 기사: 방패를 든 동안 75% 막음 · 돌진 뒤 휘청일 땐 +60%
+    if (e.special === "shield") {
+      const s = e.aiS ?? 0;
+      if (s === 0 || s === 1) { d *= 0.25; if (!quiet && Math.random() < 0.3) { const q = e.obj.position; this.vfx.hit(q.x, q.y + 1.6, q.z, 0x7ab8ff, 0.9, 0xe0f0ff); } }
+      else if (s === 3) d *= 1.6;
+    }
+    // 수호: 보호막이 먼저 받는다(깨지면 4초 뒤 다시 차오름)
+    if (e.wardMax && (e.ward ?? 0) > 0) {
+      const a = Math.min(e.ward!, d); e.ward! -= a; d -= a; e.wardT = 4;
+      if (e.ward! <= 0) { const q = e.obj.position; this.vfx.burst(q.x, q.y + 1.2, q.z, 0x6ab8ff, 26, 8); this.sfx.blip(1200, 0.08, "triangle", 0.04); }
+    }
     e.hp -= d; e.flash = 0.1; e.hitT = STATIC_HIT_DUR; // 피격 플래시 + 정적모델 움찔
     if (!e.isBoss) e.knock.add(knock); else e.knock.add(knock.multiplyScalar(0.04));
     if (this.ability === "bloodmage") this.hp = Math.min(this.maxHp, this.hp + d * 0.06); // 흡혈
@@ -4791,20 +5441,23 @@ export class Engine3D {
       if (e.flash > 0) { e.flash -= dt; const on = e.flash > 0; for (const m of e.flashMats) { if (on) { m.emissive.setRGB(1, 1, 1); m.emissiveIntensity = 1; } else { m.emissive.setHex(m.userData.be as number); m.emissiveIntensity = m.userData.bi as number; } } }
       const toX = p.x - e.obj.position.x, toZ = p.z - e.obj.position.z; const dist = Math.hypot(toX, toZ) || 1;
       if (dist > this.despawnDist && !e.isBoss) { this.scene.remove(e.obj); this.disposeEnemy(e); this.enemies.splice(i, 1); continue; }
-      let spd = e.speed;
+      let spd = e.speed, mvx = toX / dist, mvz = toZ / dist;
       if (e.isBoss) spd = this.updateBossAI(e, dt, toX / dist, toZ / dist);
       else if (e.isMini && e.model?.skills?.some(Boolean)) spd = this.updateReaperAI(e, dt, dist);
+      else if (e.special) { const r = this.specialAI(e, dt, dist, mvx, mvz); spd = r.spd; mvx = r.dx; mvz = r.dz; } // 원거리·자폭·돌격·지원·도망
+      if (e.buffT && e.buffT > 0) { e.buffT -= dt; spd *= 1.35; } // 주술사 광분
+      if (e.affix) { if (e.affix.includes("haste") && ((this.time + e.id * 0.37) % 3) < 0.4) spd *= 2.2; this.affixTick(e, dt, spd > 0.1); } // 질풍: 3초마다 짧은 돌진
       if (e.stun > 0) spd = 0; // 기절 중 이동 정지
       else if (e.slow > 0) spd *= 0.4; // 빙결/감속
       if (this.stealth && !e.isBoss) spd *= 0.3; // 수풀 은신 중 접근 둔화
       if (this.preview) spd = 0; // DEV 프리뷰: 제자리 고정
-      e.obj.position.x += (toX / dist) * spd * dt; e.obj.position.z += (toZ / dist) * spd * dt;
+      e.obj.position.x += mvx * spd * dt; e.obj.position.z += mvz * spd * dt;
       if (e.knock.lengthSq() > 0.0001) { e.obj.position.addScaledVector(e.knock, dt); e.knock.multiplyScalar(Math.pow(0.0025, dt)); }
       // 아레나 밖으로 못 나가게
       const er = Math.hypot(e.obj.position.x, e.obj.position.z);
       if (er > this.arena - 1) { const f = (this.arena - 1) / er; e.obj.position.x *= f; e.obj.position.z *= f; }
       if ((e.state === "skill" || e.state === "charge") && e.lockYaw != null) e.obj.rotation.y = e.lockYaw; // 브레스·도약·돌진: 방향 고정(피할 수 있게)
-      else e.obj.rotation.y = Math.atan2(toX, toZ) + (ENEMY_YAW[e.kind] ?? 0); // 플레이어 바라보기 + 모델별 정면 보정
+      else e.obj.rotation.y = e.special === "treasure" ? Math.atan2(mvx, mvz) : Math.atan2(toX, toZ) + (ENEMY_YAW[e.kind] ?? 0); // 플레이어 바라보기(도망치는 고블린은 달리는 쪽) + 모델별 정면 보정
 
       e.phase += dt * e.speed * 2.2; const s = Math.sin(e.phase); const groundY = this.groundUnder(e);
       // ----- 성능 LOD(일반 몬스터만 — 보스/중간보스는 항상 풀 퀄리티) -----
@@ -4856,8 +5509,9 @@ export class Engine3D {
         e.obj.position.y = groundY + e.yOffset + bob + (e.flyY ?? 0);
       }
 
-      if (!e.burrowed && dist <= e.radius + (e.reach ?? 0.7) && e.contactCd <= 0 && this.invuln <= 0 && this.grounded) { // 공중(점프)·땅속엔 접촉 데미지 X
+      if (!e.burrowed && e.special !== "bomber" && e.special !== "treasure" && dist <= e.radius + (e.reach ?? 0.7) && e.contactCd <= 0 && this.invuln <= 0 && this.grounded) { // 공중(점프)·땅속엔 접촉 데미지 X · 자폭 박쥐·보물 고블린은 몸통 박치기 없음
         this.hurtPlayer(e.damage); e.contactCd = 0.6;
+        if (e.affix?.includes("frost")) this.slowPlayer(1.8); // 서리 낀: 둔화
         if (e.model?.attack && !e.model.attacking && !e.model.skilling) { e.model.attacking = true; (e.model.loco ?? e.model.walk)?.fadeOut(0.1); e.model.attack.reset().setEffectiveWeight(1).fadeIn(0.1).play(); }
         else e.atkT = STATIC_ATK_DUR; // 정적/절차 모델 → 돌진 모션
         // 타격 임팩트: 접촉 지점 버스트 + 카메라 흔들림 + 사운드
@@ -4868,6 +5522,8 @@ export class Engine3D {
         this.sfx.play(e.isBoss || e.isMini ? "slam" : "hitHeavy", { size: 0.6, vol: e.isBoss ? 0.8 : 0.6 });
       }
     }
+    // 자폭은 순회가 끝난 뒤 처리(폭발이 다른 몬스터를 쓰러뜨려 배열이 바뀌어도 순회가 꼬이지 않게)
+    if (this.pendingBlasts.length) { const l = this.pendingBlasts; this.pendingBlasts = []; for (const b of l) if (!b.dead) this.bomberBlast(b, true); }
     this.separateEnemies();
   }
   // 정적 GLB 적 절차적 전신 모션 — inner(정규화 모델)에 걷기 뒤뚱/호버/돌진/피격움찔 적용, 월드 bob 반환
@@ -6524,6 +7180,7 @@ export class Engine3D {
   }
   private disposeEnemy(e: Enemy) {
     e.dead = true;
+    if (e.wardMesh) { e.wardMesh.removeFromParent(); e.wardMesh = undefined; } // 풀로 돌아가는 몸에서 보호막 떼기(공유 지오메트리·재질이라 해제하지 않음)
     // 일반 몬스터는 풀로 반납(다음 스폰에서 재사용). 풀이 가득 차면 기존처럼 해제.
     const res = e.pooled;
     if (res) {
@@ -6567,12 +7224,14 @@ export class Engine3D {
     }
     else { this.spawnBurst(e.obj.position, e.isMini ? 0xffcc33 : e.isElite ? 0x00e5ff : 0xdddddd, e.isMini ? 30 : e.isElite ? 20 : 8, e.isMini ? 8 : 6); if (e.isMini || e.isElite) this.tryHitText(e.obj.position, true); if (e.isMini) this.cb.onMiniKill?.(); this.sfx.play(e.isMini || e.isElite ? "slam" : "die", { size: 0.6, vol: e.isMini || e.isElite ? 0.6 : 0.7 }); }
     this.skills.onKill(e); // 빙결 처치 폭발 / 선혈 폭발 등
+    if (e.special === "bomber" && e.aiS !== 2) this.bomberBlast(e, false); // 먼저 쓰러뜨리면 그 자리에서 터져 주변 몬스터만 다침
+    if (e.special === "treasure") this.goldShower(e.obj.position.x, e.obj.position.z, 14, 5 + this.chapter * 2); // 보물 고블린: 금화 더미(+열쇠는 dropsKey)
     if (this.killHeal > 0) this.hp = Math.min(this.maxHp, this.hp + this.killHeal); // 영웅 룬: 처치 회복
     if (this.ability === "void" && !e.isBoss) this.voidGauge++; // 블랙홀 게이지 충전
     if (this.ability === "rift" && !e.isBoss) this.collapseGauge++; // 차원 붕괴 게이지 충전
     if (this.ability === "onepunch" && this.opEvolved && this.opUltTimer <= 0 && !e.isBoss) this.opUltGauge++; // 멸망의 주먹 게이지 충전(궁극기 중에는 정지)
     if (this.ability === "bloodmage") { this.killStacks++; this.maxHp += 1; } // 혈마법사: 처치 누적 성장
-    const lootMul = (this.ability === "miner" || this.ability === "chrono") ? 2 : 1; // 광부/시공: 재화·경험치 2배
+    const lootMul = ((this.ability === "miner" || this.ability === "chrono") ? 2 : 1) * this.evLootMul; // 광부/시공: 재화·경험치 2배 · 혈월 2배
     this.dropPickup(e.obj.position, "xp", e.xp * lootMul); this.dropPickup(e.obj.position, "gold", e.gold * lootMul);
     if (this.ability === "miner" && Math.random() < 0.05) this.dropPickup(e.obj.position, "gold", 3);
     if (e.dropsKey) { this.keyCount++; this.spawnBurst(e.obj.position.clone().setY(e.obj.position.y + 1), 0xffe14a, 20, 6); this.sfx.play("key"); }
@@ -6580,6 +7239,8 @@ export class Engine3D {
     if (e.isBoss) { for (let i = 0; i < 6; i++) this.dropPickup(e.obj.position, "gold", 18); if (healOk) this.dropPickup(e.obj.position, "heal", 1); }
     else if (e.isMini) { if (healOk) this.dropPickup(e.obj.position, "heal", 1); }
     else if (healOk && Math.random() < 0.03) this.dropPickup(e.obj.position, "heal", 1);
+    // 분열은 맨 끝에 — 같은 종류의 몸(풀)이 분신으로 재사용되면 e.obj 위치가 옮겨지므로 드롭이 모두 끝난 뒤
+    if (e.affix?.includes("split") && !e.isBoss) this.splitSpawn(e);
   }
   private hurtPlayer(dmg: number) {
     if (this.godMode) return; // 관리자 무적
@@ -6588,6 +7249,7 @@ export class Engine3D {
     if (this.ability === "assassin" && Math.random() < 0.24) { this.spawnHitText(this.player.position.clone(), "회피!", "#9fe6ff"); this.invuln = 0.25; return; } // 그림자 암살자 회피
     dmg = this.skills.onHurt(dmg) * this.dmgTakenMult; // 철벽(피해 감소·반격) + 수호의 룬
     this.hp -= dmg; this.invuln = 0.3;
+    if (this.tutorial) this.hp = Math.max(this.hp, this.maxHp * 0.3); // 훈련장: 맞아도 쓰러지지 않음(아픈 건 보여 줌)
     if (this.hp <= 0) { const rw = this.skills.tryRewind(); if (rw > 0) { this.hp = this.maxHp * rw; this.invuln = 2; this.announce(this.skills.reviveLabel, this.skills.reviveLabel === "되감기" ? "#b9a8ff" : "#ff4a6a"); } }
     this.spawnBurst(new THREE.Vector3(this.player.position.x, this.player.position.y + 1, this.player.position.z), 0xff4444, 6, 4); this.sfx.play("hurt");
     this.pushHud();
@@ -6792,7 +7454,7 @@ export class Engine3D {
     }
   }
   private openChest(kind: "silver" | "gold") {
-    this.mode = "levelup"; this.unlockPointer();
+    this.mode = "levelup"; this.unlockPointer(); this.tutChests++;
     this.spawnBurst(this.player.position.clone().setY(this.player.position.y + 1), kind === "gold" ? 0xffcf4d : 0xc0c8d0, 30, 7);
     this.sfx.play("chest", { vol: kind === "gold" ? 1.1 : 0.8 });
     if (kind === "gold") {
@@ -7025,8 +7687,9 @@ export class Engine3D {
     for (const g of this.pickups) { if (g.kind === "heal") dots.push({ x: g.mesh.position.x, z: g.mesh.position.z, t: "h" }); else if (g.kind === "magnet") dots.push({ x: g.mesh.position.x, z: g.mesh.position.z, t: "m" }); }
     for (const c of this.chests) dots.push({ x: c.x, z: c.z, t: "c", gold: c.kind === "gold" });
     if (this.portal) dots.push({ x: this.portal.x, z: this.portal.z, t: "p" });
+    if (this.sev && this.sev.kind !== "bloodmoon") dots.push({ x: this.sev.x, z: this.sev.z, t: "v", ev: this.sev.kind }); // 이벤트 위치(제단·결계·고블린)
     const miniE = this.enemies.find((e) => e.isMini) ?? null;
-    const bossIn = this.boss || this.portal ? null : Math.max(0, Math.round(this.nextBossTime - this.time));
+    const bossIn = this.boss || this.portal || this.tutorial ? null : Math.max(0, Math.round(this.nextBossTime - this.time));
     this.cb.onHud({
       level: this.level, xp: this.xp, xpToNext: this.xpToNext, hp: Math.max(0, Math.round(this.hp)), maxHp: this.maxHp,
       kills: this.kills, time: Math.floor(this.time), gold: this.gold, mapName: this.theme.name, chapter: this.chapter,
@@ -7045,6 +7708,8 @@ export class Engine3D {
           ? { charge: Math.min(this.opUltGauge, ONEPUNCH_ULT_KILLS), max: ONEPUNCH_ULT_KILLS, name: "멸망의 주먹" }
           : null,
       minimap: { px: this.player.position.x, pz: this.player.position.z, r: this.arena, yaw: this.camYaw, dots },
+      event: this.evHud(),
+      tut: this.tutorial ? { i: this.tutI, prog: this.tutProg, done: this.tutDone } : null,
     });
   }
 

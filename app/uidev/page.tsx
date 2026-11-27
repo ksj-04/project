@@ -50,6 +50,7 @@ import { dayKey, emptyQuest, weekKey, shiftWeek } from "@/lib/game/quest";
 import { challengeFor, type WeeklyStatus } from "@/lib/game/weekly";
 import { WeeklySettlement, WeeklyChallengeModal } from "../_components/WeeklyScenes";
 import CharacterSelectScene from "../_components/CharacterSelectScene";
+import { MenuTour } from "../_components/TutorialUi";
 
 // 캐릭터 선택 미리보기 — 최대 자릿수 재화(상단 바 5개 한 줄 배치 확인용)
 const CS_GRADE = {
@@ -110,7 +111,10 @@ function UiDevInner() {
   const save = { gold: 128400, tickets: 12, selectorTickets: 0, owned: ["knight", "skiskel", "archer", "frost"], selected: "knight", copies: {}, charLevel: {}, sensitivity: 1, clearedStages: [], pullTotal: 37, milestonesClaimed: [] } as unknown as SaveData;
   if (s === "game") return <Game3D opts={{ preview: "monsters", charId: "knight", ability: "knight", startTheme: 0, maxHp: 999999 }} />;
   if (s === "load") return <LoadDemo />;
+  if (s === "game-surv") return <Game3D opts={{ charId: "knight", ability: "knight", survival: true, maxHp: 999999 }} />; // 오래 생존하기 HUD(전장 이벤트 추적 창) 확인용
   if (s === "game-load") return <Game3D loadInfo={{ mode: "stage", artId: "lava", kicker: "제 8 전장", title: "용암 지옥", desc: "작열하는 마그마의 최종 전장", danger: 4, heroId: "knight", heroLevel: 3 }} opts={{ charId: "knight", ability: "knight", startTheme: 3, startChapter: 8, maxHp: 999999 }} />;
+  if (s === "game-tut") return <Game3D loadInfo={{ mode: "tutorial", artId: "trial", kicker: "기초 훈련", title: "훈련장", desc: "훈련 교관과 함께 이동 · 전투 · 성장의 기본을 하나씩 익힙니다.", danger: 0, heroId: "knight", heroLevel: 1 }} opts={{ charId: "knight", ability: "knight", tutorial: true }} onTutorialEnd={(c) => { (window as unknown as { __tutEnd?: boolean }).__tutEnd = c; }} />; // 튜토리얼(훈련장)
+  if (s === "tour") return <TourDemo />; // 메뉴 안내(코치 마크)
   if (s === "game-trial") return <Game3D challenge={challengeFor(weekKey())} opts={{ preview: "monsters", charId: "knight", ability: "knight", startTheme: 0, maxHp: 999999 }} />;
   if (s === "gameover" || s === "gameover-s") { const sv = s === "gameover-s"; return <div className="fixed inset-0" style={{ background: "url(/ui/stage-select-bg.jpg) center/cover" }}><GameOverPanel result={{ kills: 1322, level: 17, time: 217, gold: 486, chapter: 3, survival: sv }} gold={486} reward={{ shards: 16, score: 17287, rank: 1, newBestSurvival: sv } as never} onRestart={() => {}} onExit={() => {}} /></div>; }
   if (s === "guide") return <GuideScene onBack={() => {}} />;
@@ -193,6 +197,29 @@ function LoadExit({ at, children }: { at: number; children: (done: boolean) => R
   const [done, setDone] = useState(false);
   useEffect(() => { if (!at) return; const id = window.setTimeout(() => setDone(true), at); return () => window.clearTimeout(id); }, [at]);
   return <>{children(done)}</>;
+}
+// 메뉴 안내 미리보기 — 실제 메뉴와 같은 자리(data-tour)에 같은 요소를 놓고 코치 마크를 띄운다
+function TourDemo() {
+  const [on, setOn] = useState(true);
+  const keys = ["start", "hero", "stages", "gacha", "runes", "survival", "ranking", "exit"];
+  return (
+    <main className="relative flex min-h-[100dvh] w-full flex-col items-center px-4 py-8 text-white">
+      <MenuScene heroImg={charEmblem("knight")} heroName="수습 기사" stageIcon="🌿" stageName="초원" />
+      <QuickMenu attend={1} mission={3} onAttend={() => {}} onMission={() => {}} />
+      <div className="relative z-30 -mt-5 flex w-full flex-wrap items-center justify-end gap-1.5">
+        <div data-tour="resources"><TopResources gold={52000} tickets={13} shards={340} name="테스트" /></div>
+        <div className="relative"><FrameButton src="/ui/btn-logout.webp" size="46px" onClick={() => {}} title="로그아웃" glow="rgba(255,120,40,0.6)" />
+          <div className="absolute left-1/2 top-full z-30 mt-1.5 flex -translate-x-1/2 flex-col items-center gap-1.5"><div data-tour="guide"><PlateButton icon={<PlateIcon kind="guide" />} label="가이드" onClick={() => {}} /></div><SoundToggle /></div></div>
+      </div>
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-3">
+        <div className="pointer-events-auto grid w-full max-w-xl grid-cols-4 gap-1.5 sm:gap-2 lg:max-w-5xl lg:grid-cols-8">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {keys.map((k) => <button key={k} data-tour={k} className="block w-full"><img src={`/menu-btn/v3/${k}.webp`} alt={k} className="block h-auto w-full" /></button>)}
+        </div>
+      </div>
+      {on && <MenuTour onDone={() => setOn(false)} />}
+    </main>
+  );
 }
 function MenuQuickDemo() {
   return <><MenuScene heroImg={charEmblem("knight")} heroName="수습 기사" stageIcon="🌿" stageName="초원" /><QuickMenu attend={1} mission={3} onAttend={() => {}} onMission={() => {}} /></>;

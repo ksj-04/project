@@ -98,6 +98,8 @@ export const claimMission = (id: string) => claim({ t: "mission", id });
 export const claimDailyChest = (at: number) => claim({ t: "dailyChest", at });
 export const claimWeeklyChest = () => claim({ t: "weeklyChest" });
 export const claimAllMissions = (kind: "daily" | "weekly") => claim({ t: "claimAll", kind });
+/** 훈련 종료 — done=true 면 처음 한 번 보상(뽑기권·골드), false 면 건너뜀으로 표시 */
+export const finishTutorial = (done: boolean) => claim({ t: "tutorial", done });
 
 // 마우스 감도 — 슬라이더를 움직이는 동안은 화면에만 반영하고, 멈추면 한 번 저장
 let sensTimer: ReturnType<typeof setTimeout> | null = null, sensPending: number | null = null;

@@ -80,6 +80,7 @@ export interface SaveData {
   pity: PityState;                     // 소환 천장
   pullLog: PullLogEntry[];             // 소환 기록(최근순, PULL_LOG_MAX 개)
   weeklyClaimed: string[];             // 순위 보상을 정산받은 주간 키(최근 12주)
+  tutorial: number;                    // 훈련(튜토리얼) — 0 아직 안 봄 · 1 건너뜀 · 2 끝까지 마침(보상 지급됨)
 }
 
 export function defaultSave(): SaveData {
@@ -88,7 +89,7 @@ export function defaultSave(): SaveData {
     selected: STARTER_ID, sensitivity: 1, clearedStages: [],
     tickets: 3, pullTotal: 0, selectorTickets: 0, milestonesClaimed: [],
     attend: { count: 0, last: "" }, quest: emptyQuest(), pity: { leg: 0, myth: 0, legTotal: 0, mythTotal: 0 }, pullLog: [],
-    weeklyClaimed: [],
+    weeklyClaimed: [], tutorial: 0,
   };
 }
 const defaults = defaultSave;
@@ -163,7 +164,16 @@ export function normalizeSave(raw: unknown): SaveData {
       : { leg: 0, myth: 0, legTotal: 0, mythTotal: 0 },
     pullLog: normLog(d.pullLog),
     weeklyClaimed: Array.isArray(d.weeklyClaimed) ? [...new Set(d.weeklyClaimed.filter((x): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)))].slice(-12) : [],
+    tutorial: Math.max(0, Math.min(2, Math.floor(num(d.tutorial)))),
   };
+}
+
+/** 훈련 종료 — done=true(끝까지 마침)면 처음 한 번만 보상, false(건너뜀)면 다시 묻지 않게 표시만 */
+export function opTutorial(d: SaveData, done: boolean, reward: { tickets: number; gold: number }): { tickets: number; gold: number } {
+  if (!done) { d.tutorial = Math.max(d.tutorial, 1); return { tickets: 0, gold: 0 }; }
+  if (d.tutorial >= 2) return { tickets: 0, gold: 0 };
+  d.tutorial = 2; d.tickets += reward.tickets; d.gold += reward.gold;
+  return { ...reward };
 }
 
 // ───────── 규칙(순수 함수) — 인자로 받은 세이브 d 를 직접 바꾼다 ─────────

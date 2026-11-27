@@ -6,7 +6,7 @@ export interface SessionUser { username: string; displayName: string; isAdmin: b
 export type AuthResult = { ok: true; user: SessionUser; save: unknown; progress: unknown; recoveryCode?: string } | { ok: false; error: string };
 
 export function validateUsername(u: string): string | null {
-  const name = u.trim();
+  const name = u.normalize("NFC").trim(); // 서버(lib/server/auth nameKey)와 같은 정규화 — 풀어쓴 한글도 모아쓰기로
   if (name.length < 3 || name.length > 16) return "아이디는 3~16자여야 합니다.";
   if (!/^[a-zA-Z0-9_가-힣]+$/.test(name)) return "아이디는 한글·영문·숫자·밑줄(_)만 사용할 수 있어요.";
   return null;

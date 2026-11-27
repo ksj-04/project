@@ -19,8 +19,9 @@ import { fetchMe, logout, purgeLegacyLocalData, type SessionUser } from "@/lib/g
 import { loadProgress, applyRunes, setProgressCache, type Progress } from "@/lib/game/progress3d";
 import {
   gachaPull, selectCharacter, upgradeChar, claimSelector, setSensitivity, flushPrefs, settle,
-  beginRun, runEvent, endRun, flushPendingRuns, onSessionExpired, onActionError, fetchWeekly, claimWeekly,
+  beginRun, runEvent, endRun, flushPendingRuns, onSessionExpired, onActionError, fetchWeekly, claimWeekly, finishTutorial,
 } from "@/lib/game/actions";
+import { MenuTour } from "./_components/TutorialUi";
 import { challengeFor, applyChallenge, CHALLENGE_LEVEL, type WeeklyChallenge, type WeeklyStatus } from "@/lib/game/weekly";
 import { weekKey } from "@/lib/game/quest";
 import { WeeklySettlement } from "./_components/WeeklyScenes";
@@ -34,7 +35,7 @@ import { issueRecovery } from "@/lib/game/auth3d";
 import { menuAudio } from "@/lib/game/menuAudio";
 import SoundToggle from "./_components/SoundToggle";
 
-type Screen = "menu" | "select" | "stages" | "gacha" | "game" | "runes" | "ranking" | "survival" | "guide" | "attend" | "missions";
+type Screen = "menu" | "select" | "stages" | "gacha" | "game" | "runes" | "ranking" | "survival" | "guide" | "attend" | "missions" | "tutorial";
 
 // 메인 메뉴 버튼(public/menu-btn/v3 — 불꽃/덩굴/수정 프레임 아트, 영문+한글 라벨 포함, 배경 투명)
 const MENU_ITEMS: { key: string; label: string; glow: string }[] = [
@@ -95,6 +96,18 @@ export default function Home() {
     void refreshWeekly().then((w) => {
       if (!autoSettled.current && w && !w.last.claimed && (w.last.challenge || w.last.score)) { autoSettled.current = true; setSettleOpen(true); }
     });
+    // 훈련을 아직 안 본 계정 → 로그인하자마자 훈련장으로(끝나면 메뉴 안내). 건너뛰었거나 마친 계정은 메뉴
+    setScreen(loadSave().tutorial === 0 ? "tutorial" : "menu");
+  };
+  // 훈련 종료 — completed=true(끝까지)면 보상 + 메뉴 안내, false(건너뜀)면 바로 메뉴. 서버에 결과를 남겨 다시 묻지 않는다
+  const [tourPending, setTourPending] = useState(false);
+  const finishTraining = (completed: boolean) => {
+    setScreen("menu"); setTourPending(completed);
+    void finishTutorial(completed).then((o) => {
+      if (!o.ok) return;
+      setSave(o.save);
+      if (o.granted.tickets || o.granted.gold) setToast(`훈련 완료 보상 — 뽑기권 ${o.granted.tickets ?? 0}장 · 골드 ${(o.granted.gold ?? 0).toLocaleString()}`);
+    });
   };
   const claimSettlement = async (): Promise<boolean> => {
     const o = await claimWeekly();
@@ -145,7 +158,7 @@ export default function Home() {
   }, []);
   // 사이트 음악/메뉴 효과음 — 게임 플레이 중엔 음악을 내리고, 메뉴로 돌아오면 다시 재생
   useEffect(() => { menuAudio.install(); }, []);
-  useEffect(() => { menuAudio.setScene(screen !== "game"); }, [screen]);
+  useEffect(() => { menuAudio.setScene(screen !== "game" && screen !== "tutorial"); }, [screen]);
   const startRun = (mode: "stage" | "survival" | "challenge") => {
     setRunMode(mode); setRunCh(mode === "challenge" ? challengeFor(weekKey()) : null);
     setRunKey((n) => n + 1); setScreen("game");
@@ -155,9 +168,8 @@ export default function Home() {
   useEffect(() => { if (user) for (const id of new Set([stage.id, "plain", "trial"])) preloadLoadArt(id); }, [user, stage.id]);
 
   const handleAuth = (u: SessionUser, serverSave: unknown, serverProgress: unknown, rc?: { code: string; reason: "signup" | "reset" }) => {
-    enter(rc ? { ...u, needsRecovery: false } : u, serverSave, serverProgress);
+    enter(rc ? { ...u, needsRecovery: false } : u, serverSave, serverProgress); // 화면(훈련장/메뉴)은 enter 가 정한다
     if (rc) setRecovery(rc);
-    setScreen("menu");
   };
   const handleLogout = () => {
     void (async () => {
@@ -179,6 +191,25 @@ export default function Home() {
     </main>
   );
   if (!user) return <><AuthScreen onAuth={handleAuth} /><div className="fixed right-3 top-3 z-50"><SoundToggle /></div></>;
+
+  // 훈련장(튜토리얼) — 주간 도전 투기장 맵에서 교관이 조작·기능을 하나씩. 판 기록(서버 run)은 남기지 않는다
+  if (screen === "tutorial") {
+    const char = getCharacter(save.selected), lv = save.charLevel[char.id] ?? 1;
+    return (
+      <>
+        <Game3D
+          key={`tut-${runKey}`}
+          opts={{ ...applyRunes(buildEngineOptions(char, lv)), sensitivity: save.sensitivity, tutorial: true }}
+          loadInfo={{ mode: "tutorial", artId: "trial", kicker: "기초 훈련", title: "훈련장", desc: "훈련 교관과 함께 이동 · 전투 · 성장의 기본을 하나씩 익힙니다. 언제든 건너뛸 수 있습니다.", danger: 0, heroId: char.id, heroLevel: lv }}
+          sensitivity={save.sensitivity}
+          onSensitivity={(v) => setSave(setSensitivity(v))}
+          onTutorialEnd={finishTraining}
+          onExit={() => finishTraining(false)}
+        />
+        {overlays}
+      </>
+    );
+  }
 
   if (screen === "game") {
     const ch = runMode === "challenge" ? runCh : null;
@@ -244,12 +275,12 @@ export default function Home() {
           <img src="/ui/logo-pandus.webp" alt="팬더스" draggable={false} className="h-14 w-auto select-none sm:h-16" />
         </h1>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <TopResources gold={save.gold} tickets={save.tickets} shards={(progress ?? loadProgress()).shards} name={user ? (user.isAdmin ? "관리자" : user.displayName) : null} />
+          <div data-tour="resources"><TopResources gold={save.gold} tickets={save.tickets} shards={(progress ?? loadProgress()).shards} name={user ? (user.isAdmin ? "관리자" : user.displayName) : null} /></div>
           {/* 로그아웃 + 그 아래 세로로 가이드·복구 코드·사운드(레이아웃을 밀지 않도록 겹쳐 띄움) */}
           <div className="relative">
             <FrameButton src="/ui/btn-logout.webp" size="46px" onClick={handleLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
             <div className="absolute left-1/2 top-full z-30 mt-1.5 flex -translate-x-1/2 flex-col items-center gap-1.5">
-              {screen === "menu" && <GuideButton onClick={() => setScreen("guide")} />}
+              {screen === "menu" && <div data-tour="guide"><GuideButton onClick={() => setScreen("guide")} /></div>}
               {screen === "menu" && <RecoveryButton onClick={reissueRecovery} />}
               <SoundToggle />
             </div>
@@ -258,7 +289,7 @@ export default function Home() {
       </div>
 
       {/* 가이드(게임 하는 방법) */}
-      {screen === "guide" && <GuideScene onBack={() => setScreen("menu")} />}
+      {screen === "guide" && <GuideScene onBack={() => setScreen("menu")} onReplay={() => { setRunKey((n) => n + 1); setScreen("tutorial"); }} />}
 
       {/* 메인 메뉴 — 생동감 있는 아트 배경 + 실제 메뉴 버튼 */}
       {screen === "menu" && (
@@ -268,7 +299,7 @@ export default function Home() {
           <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-3">
             <div className="pointer-events-auto grid w-full max-w-xl grid-cols-4 gap-1.5 sm:gap-2 lg:max-w-5xl lg:grid-cols-8">
               {MENU_ITEMS.map((m) => (
-                <MenuButton key={m.key} img={`/menu-btn/v3/${m.key}.webp`} label={m.label} glowColor={m.glow}
+                <MenuButton key={m.key} tour={m.key} img={`/menu-btn/v3/${m.key}.webp`} label={m.label} glowColor={m.glow}
                   sfx={m.key === "start" || m.key === "survival" ? "uiStart" : m.key === "gacha" || m.key === "runes" ? "uiMagic" : m.key === "exit" ? "uiBack" : "uiConfirm"}
                   onClick={() => {
                     switch (m.key) {
@@ -361,6 +392,9 @@ export default function Home() {
 
       {/* 주간 정산(지난주 순위 보상) */}
       {settleOpen && weekly && <WeeklySettlement status={weekly} onClaim={claimSettlement} onClose={() => setSettleOpen(false)} />}
+
+      {/* 훈련을 마친 직후 메뉴 안내(코치 마크) — 복구 코드·정산 창이 먼저 닫힌 뒤에 */}
+      {screen === "menu" && tourPending && !recovery && !settleOpen && !expired && <MenuTour onDone={() => setTourPending(false)} />}
 
       {/* 뽑기 연출 — 실시간 3D 소환 시네마틱(제단 점화 → 수렴 → 폭발 → 카드 현현·공개) */}
       {pullResults && (
@@ -609,9 +643,9 @@ function StageSelect({ stage, clearedStages, onSelect, onStart, onBack }: {
   );
 }
 // 메뉴 버튼 — 18.png에서 추출·업스케일한 고퀄 보석 타일 이미지(라벨 포함). 호버 시 부양+글로우.
-function MenuButton({ img, label, onClick, glowColor, sfx }: { img: string; label: string; onClick: () => void; glowColor: string; sfx: string }) {
+function MenuButton({ img, label, onClick, glowColor, sfx, tour }: { img: string; label: string; onClick: () => void; glowColor: string; sfx: string; tour?: string }) {
   return (
-    <button onClick={onClick} aria-label={label} data-sfx={sfx} data-hover=""
+    <button onClick={onClick} aria-label={label} data-sfx={sfx} data-hover="" data-tour={tour}
       className="group relative block w-full transition-transform duration-200 hover:-translate-y-1.5 active:translate-y-0 active:scale-95">
       {/* 색상 글로우(항상 은은, 호버 시 강조) */}
       <span className="pointer-events-none absolute inset-[9%] rounded-2xl opacity-45 blur-md transition-opacity duration-200 group-hover:opacity-100" style={{ boxShadow: `0 0 22px ${glowColor}` }} />

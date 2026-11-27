@@ -362,7 +362,7 @@ function Ledger({ c }: { c: QuestCounters }) {
 /** 화면 왼쪽의 각진 철틀 버튼(출석부 · 임무) — 받을 보상이 있으면 붉은 마름모 보석 */
 export function QuickMenu({ attend, mission, onAttend, onMission }: { attend: number; mission: number; onAttend: () => void; onMission: () => void }) {
   return (
-    <div className="pointer-events-auto fixed left-3 top-[28%] z-30 flex flex-col gap-4 sm:left-5">
+    <div className="pointer-events-auto fixed left-3 top-[28%] z-30 flex flex-col gap-4 sm:left-5" data-tour="quick">
       <QuickBtn label="출석부" glyph="calendar" alert={attend} onClick={onAttend} />
       <QuickBtn label="임무" glyph="scroll" alert={mission} onClick={onMission} />
     </div>

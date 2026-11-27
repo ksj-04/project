@@ -15,7 +15,7 @@ import { charEmblem, getCharacter, type Grade } from "@/lib/game/content3d";
 import type { WeeklyChallenge } from "@/lib/game/weekly";
 
 export interface LoadInfo {
-  mode: "stage" | "survival" | "challenge";
+  mode: "stage" | "survival" | "challenge" | "tutorial";
   artId: string;          // 아치·배경 아트(스테이지 id — 오래 생존하기/주간 도전은 초원)
   kicker: string;         // 위 작은 글씨("제 3 전장" 등)
   title: string;          // 전장 이름
@@ -50,6 +50,8 @@ const THEMES: Record<string, Theme> = {
   deadwood: { light: "206,218,192", fog: "172,186,172", accent: "#cddab6", fx: "leaves",    pcol: ["168,120,64", "196,150,80", "120,96,60"] },
   badland:  { light: "255,192,124", fog: "212,172,132", accent: "#f2ad68", fx: "ash",       pcol: ["200,190,180", "150,140,132"] },
   lava:     { light: "255,142,62",  fog: "120,62,40",   accent: "#ffa25a", fx: "embers",    pcol: ["255,170,80", "255,110,40", "255,220,140"] },
+  // 훈련장(같은 투기장, 튜토리얼) — 시련보다 한 톤 따뜻하고 차분한 노을빛
+  trial:    { light: "255,200,140", fog: "150,112,92",  accent: "#e8c48a", fx: "embers",    pcol: ["255,205,150", "255,165,100", "255,232,195"] },
 };
 const TRIAL_THEME: Theme = { light: "255,120,90", fog: "120,60,50", accent: "#f0a890", fx: "embers", pcol: ["255,140,90", "255,90,60", "255,200,150"] };
 const GRADE_NAME: Record<Grade, { n: string; c: string }> = {
@@ -290,7 +292,7 @@ export default function LoadingScreen({ info, progress, label, done }: { info: L
               <span className="absolute inset-[3px] overflow-hidden" style={{ clipPath: chamfer(10) }}><EmblemArt src={charEmblem(info.heroId)} className="h-full w-full" /></span>
             </span>
             <span className="min-w-0">
-              <span className="block text-[11px] font-bold tracking-[0.24em]" style={{ color: "#b89a66" }}>{info.mode === "challenge" ? "지정 영웅" : "출전 영웅"}</span>
+              <span className="block text-[11px] font-bold tracking-[0.24em]" style={{ color: "#b89a66" }}>{info.mode === "challenge" ? "지정 영웅" : info.mode === "tutorial" ? "훈련 영웅" : "출전 영웅"}</span>
               <span className="block truncate text-[18px] leading-tight" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#efe2c4", textShadow: "0 1px 2px #000" }}>{hero.name}</span>
               <span className="mt-0.5 flex items-center gap-2 text-[12px]">
                 <span className="font-bold" style={{ color: g.c }}>{g.n}</span>

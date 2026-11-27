@@ -1,5 +1,5 @@
 import { q, num, dbErrorReason } from "@/lib/server/db";
-import { body, fail, publicUser, startSession, verifyPassword } from "@/lib/server/auth";
+import { body, fail, nameKey, publicUser, startSession, verifyPassword } from "@/lib/server/auth";
 import { loadUserData } from "@/lib/server/userdata";
 import { bump, clientIp, MIN, overLimit, peek, reset, tooMany } from "@/lib/server/ratelimit";
 
@@ -15,7 +15,7 @@ export async function POST(req: Request) {
   const username = (b?.username ?? "").trim(), password = b?.password ?? "";
   if (!username || !password) return fail("아이디와 비밀번호를 입력해 주세요.");
   try {
-    const ip = clientIp(req), uci = username.toLowerCase().slice(0, 32);
+    const ip = clientIp(req), uci = nameKey(username).slice(0, 32); // 가입 때와 같은 비교 키
     if (await overLimit(`login:ip:${ip}`, 30, 10 * MIN)) return tooMany(10);
     const pairKey = `login-fail:${uci}:${ip}`, userKey = `login-fail:${uci}`;
     if ((await peek(pairKey, FAIL_WIN)) >= 8 || (await peek(userKey, FAIL_WIN)) >= 50) return tooMany(15);
