@@ -480,8 +480,12 @@ export class Engine3D {
   private chapter = 1; private themeIndex = 0; private enemyUid = 1;
 
   private portal: {
-    group: THREE.Group; x: number; z: number; t: number; gate: THREE.Group; circle: THREE.Mesh;
-    beamMat: THREE.ShaderMaterial; vortexMat: THREE.ShaderMaterial; shards: THREE.Mesh[]; motes: THREE.Points; spd: Float32Array;
+    group: THREE.Group; x: number; z: number; t: number; gy: number; hg: number;
+    gate: THREE.Group; ground: THREE.Object3D[]; circle: THREE.Mesh; circle2: THREE.Mesh; gem: THREE.Mesh;
+    beamMats: THREE.ShaderMaterial[]; vortexMat: THREE.ShaderMaterial; rimMat: THREE.ShaderMaterial; glowMat: THREE.ShaderMaterial;
+    pulse: THREE.MeshBasicMaterial[]; shards: THREE.Object3D[]; obelisks: { obj: THREE.Object3D; y: number; tip: THREE.Mesh }[];
+    motes: THREE.Points; moteD: Float32Array; swirl: THREE.Points; swirlD: Float32Array; swirlMat: THREE.PointsMaterial;
+    bolts: THREE.LineSegments; boltMat: THREE.LineBasicMaterial; boltT: number; vis: number;
   } | null = null;
 
   private enemies: Enemy[] = []; private projectiles: Projectile[] = []; private pickups: Pickup[] = [];
@@ -3270,6 +3274,17 @@ export class Engine3D {
     this.composer.setSize(w, h);
     this.composer.addPass(new OutlineRenderPass(this.outline, this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.72, 0.6, 0.78); // strength, radius, threshold
+    // NaN/Inf 방화벽: 어떤 셰이더든 픽셀 하나라도 NaN(음수의 pow/sqrt, 0 벡터 normalize 등)을 내면
+    // 블룸의 밉 블러가 그 값을 화면 전체로 번지게 해 3D 화면이 통째로 사라진다(컨테이너 배경만 보임 — 카메라를 돌리거나 줌해
+    // 그 픽셀이 화면 밖으로 나가야 돌아옴). 블룸 입력(고휘도 추출) 단계에서 NaN/Inf 를 0 으로 걸러 번짐을 원천 차단한다.
+    // (isnan 은 ANGLE 이 최적화에 지워지지 않게 에뮬레이션하고, clamp 는 D3D 에서 NaN→0 이라 이중 안전장치)
+    {
+      const hp = this.bloom.materialHighPassFilter, src = "vec4 texel = texture2D( tDiffuse, vUv );";
+      if (hp.fragmentShader.includes(src)) {
+        hp.fragmentShader = hp.fragmentShader.replace(src, src + "\n\t\t\ttexel = ( any( isnan( texel ) ) || any( isinf( texel ) ) ) ? vec4( 0.0 ) : clamp( texel, 0.0, 65000.0 );");
+        hp.needsUpdate = true;
+      } else console.warn("[bloom] 고휘도 추출 셰이더 형식이 바뀌어 NaN 방화벽을 넣지 못함 — three 업데이트 확인 필요");
+    }
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     if (this.realm) this.composer.addPass(new ShaderPass(GradeShader)); // 대형 맵: 시네마틱 그레이딩
@@ -4000,7 +4015,7 @@ export class Engine3D {
       this.wardMat = new THREE.ShaderMaterial({
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uT: { value: 0 } },
         vertexShader: "varying vec3 vN; varying vec3 vV; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vN = normalize(mat3(modelMatrix) * normal); vV = normalize(cameraPosition - w.xyz); gl_Position = projectionMatrix * viewMatrix * w; }",
-        fragmentShader: "uniform float uT; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.2); float a = 0.08 + f * 0.85; gl_FragColor = vec4(vec3(0.35, 0.72, 1.6) * a * (0.85 + 0.15 * sin(uT * 4.0)), a); }",
+        fragmentShader: "uniform float uT; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(max(1.0 - abs(dot(normalize(vN), normalize(vV))), 0.0), 2.2); float a = 0.08 + f * 0.85; gl_FragColor = vec4(vec3(0.35, 0.72, 1.6) * a * (0.85 + 0.15 * sin(uT * 4.0)), a); }",
       });
       this.noOutline(this.wardMat);
     }
@@ -7298,8 +7313,9 @@ export class Engine3D {
       this.spawnBurst(e.obj.position, 0xffcc33, 70, 12); this.spawnRing(new THREE.Vector3(e.obj.position.x, this.terrainHeight(e.obj.position.x, e.obj.position.z) + 0.2, e.obj.position.z), 0xffd700, 20); this.sfx.play("bossDeath");
       if (this.bossList.length > 0) this.announce(t("{name} 처치! 남은 보스 {n}", { name: e.name, n: this.bossList.length }), "#ffd45a");
       else {
-        this.spawnChest("gold", e.obj.position.clone()); this.waveBossMax = 0; // 웨이브의 마지막 보스 처치 시 골드 상자
+        this.waveBossMax = 0;
         if (this.survival) { // 포탈 대신 다음 웨이브: 같은 맵에서 난이도 상승 + 체력 일부 회복
+          this.spawnChest("gold", e.obj.position.clone()); // 생존 모드: 웨이브의 마지막 보스 처치 시 골드 상자(포탈 모드에선 상자 없음)
           this.chapter++; this.nextBossTime = this.time + this.mod.bossEvery; this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.25 * this.mod.heal);
           this.ensureFinalBossTpls(); // 최종보스 웨이브가 다가오면 모델 미리 로드
           this.prepareSurvivalWave(); // 다음 웨이브 보스(다른 보스) 미리 결정·로드
@@ -7365,114 +7381,305 @@ export class Engine3D {
   }
 
   // ----- 포탈 / 챕터 -----
-  // 차원문(MMORPG 스타일): 바닥 룬 마법진 + 돌 고리 문 + 소용돌이 막(셰이더) + 공전 룬 결정 + 빛기둥 + 상승 입자.
-  // (포인트 조명은 툰 지형에 딱 끊기는 조명 경계가 생겨 쓰지 않는다 — 발광은 가산 블렌딩 재질로)
-  // 문은 항상 카메라 쪽을 향하고(소용돌이가 늘 정면으로 보이게), 등장 시 0.9초에 걸쳐 열린다.
+  // 차원문(고퀄리티): 이중 역회전 룬 마법진 + 바닥 광휘 + 금테 장식 돌 고리 문(룬 돌기·왕관 보석·날개 가시)
+  // + 도메인 워핑 소용돌이(셰이더) + 안쪽으로 핥는 에너지 테두리 + 번개 아크 + 빨려드는 입자 + 공전 결정 + 4개의 오벨리스크
+  // + 이중 빛기둥 + 나선 상승 입자. 등장은 단계적(마법진 → 오벨리스크 상승 → 문 탄성 등장 → 소용돌이 개방).
+  // (포인트 조명은 툰 지형에 딱 끊기는 조명 경계가 생겨 쓰지 않는다 — 발광은 가산 블렌딩 재질 + Bloom 으로)
   private spawnPortal(x: number, z: number) {
     const y0 = this.terrainHeight(x, z);
     const root = new THREE.Group(); root.position.set(x, y0, z);
     const add = THREE.AdditiveBlending;
     const glowMat = (color: number, opacity = 1) => { const m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: add, depthWrite: false, side: THREE.DoubleSide }); this.noOutline(m); return m; };
+    const VS_UV = "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }";
+    const NOISE = [
+      "float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }",
+      "float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h(i),h(i+vec2(1.0,0.0)),f.x), mix(h(i+vec2(0.0,1.0)),h(i+vec2(1.0,1.0)),f.x), f.y); }",
+      "float fbm(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<5;i++){ s+=a*n(p); p=p*2.03+vec2(1.7,9.2); a*=0.5; } return s; }",
+    ].join("\n");
 
-    // 1) 바닥 룬 마법진(캔버스 텍스처) — 천천히 회전
-    const cv = document.createElement("canvas"); cv.width = cv.height = 512;
-    const c2 = cv.getContext("2d")!; const C = 256;
-    c2.strokeStyle = "#d9b8ff"; c2.fillStyle = "#d9b8ff"; c2.shadowColor = "#a46bff"; c2.shadowBlur = 12;
-    for (const [r, w, al] of [[240, 2, 0.55], [226, 1.5, 0.8], [168, 3, 1], [150, 1.5, 1], [70, 3, 1]] as const) { c2.globalAlpha = al; c2.lineWidth = w; c2.beginPath(); c2.arc(C, C, r, 0, Math.PI * 2); c2.stroke(); }
-    c2.globalAlpha = 1; c2.lineWidth = 2.5; // 육망성
-    for (const off of [0, Math.PI / 3]) { c2.beginPath(); for (let i = 0; i <= 3; i++) { const a = off + (i / 3) * Math.PI * 2 - Math.PI / 2; const px = C + Math.cos(a) * 150, py = C + Math.sin(a) * 150; if (i) c2.lineTo(px, py); else c2.moveTo(px, py); } c2.stroke(); }
-    c2.font = "bold 22px serif"; c2.textAlign = "center"; c2.textBaseline = "middle";
-    const glyphs = "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ";
-    for (let i = 0; i < glyphs.length; i++) { const a = (i / glyphs.length) * Math.PI * 2; c2.save(); c2.translate(C + Math.cos(a) * 196, C + Math.sin(a) * 196); c2.rotate(a + Math.PI / 2); c2.fillText(glyphs[i], 0, 0); c2.restore(); }
-    const circleTex = new THREE.CanvasTexture(cv); circleTex.colorSpace = THREE.SRGBColorSpace;
-    const circleMat = new THREE.MeshBasicMaterial({ map: circleTex, transparent: true, opacity: 0.85, blending: add, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }); this.noOutline(circleMat);
-    const circle = new THREE.Mesh(new THREE.CircleGeometry(4.2, 64), circleMat);
     // 경사진 지형에 반쯤 묻히지 않도록 마법진 범위 안 최고 높이 위에 깐다
     let hMax = y0;
-    for (let i = 0; i < 16; i++) for (const rr of [2, 4.2]) { const a = (i / 16) * Math.PI * 2; hMax = Math.max(hMax, this.terrainHeight(x + Math.cos(a) * rr, z + Math.sin(a) * rr)); }
-    circle.rotation.x = -Math.PI / 2; circle.position.y = hMax - y0 + 0.08; root.add(circle);
+    for (let i = 0; i < 20; i++) for (const rr of [2, 4.2, 5.4]) { const a = (i / 20) * TAU; hMax = Math.max(hMax, this.terrainHeight(x + Math.cos(a) * rr, z + Math.sin(a) * rr)); }
+    const hg = hMax - y0 + 0.08;
 
-    // 2) 빛기둥(위로 갈수록 사라지는 원통) + 바닥 광채
-    const beamMat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: add, side: THREE.DoubleSide,
-      uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(0xa46bff) } },
-      vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-      fragmentShader: "uniform float uTime; uniform vec3 uColor; varying vec2 vUv; void main(){ float fade = pow(1.0 - vUv.y, 2.2); float streak = 0.55 + 0.45 * sin(vUv.x * 40.0 + uTime * 3.0 + vUv.y * 6.0); gl_FragColor = vec4(uColor * 1.4, fade * streak * 0.26); }",
-    }); this.noOutline(beamMat);
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.9, 18, 40, 1, true), beamMat);
-    beam.position.y = 9; root.add(beam);
+    // 1) 바닥 룬 마법진 2장(바깥: 보라, 안쪽: 청백 — 서로 반대로 회전) — 1024px 캔버스로 선명하게
+    const runeTex = (draw: (g: CanvasRenderingContext2D, C: number) => void) => {
+      const cv = document.createElement("canvas"); cv.width = cv.height = 1024;
+      const g = cv.getContext("2d")!; draw(g, 512);
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; return tex;
+    };
+    const ring = (g: CanvasRenderingContext2D, C: number, r: number, w: number, al = 1) => { g.globalAlpha = al; g.lineWidth = w; g.beginPath(); g.arc(C, C, r, 0, TAU); g.stroke(); g.globalAlpha = 1; };
+    const poly = (g: CanvasRenderingContext2D, C: number, r: number, nv: number, step: number, off: number) => { g.beginPath(); for (let i = 0; i <= nv; i++) { const a = off + ((i * step) / nv) * TAU - Math.PI / 2; const px = C + Math.cos(a) * r, py = C + Math.sin(a) * r; if (i) g.lineTo(px, py); else g.moveTo(px, py); } g.stroke(); };
+    const glyphBand = (g: CanvasRenderingContext2D, C: number, r: number, text: string, size: number) => {
+      g.font = `bold ${size}px serif`; g.textAlign = "center"; g.textBaseline = "middle";
+      for (let i = 0; i < text.length; i++) { const a = (i / text.length) * TAU; g.save(); g.translate(C + Math.cos(a) * r, C + Math.sin(a) * r); g.rotate(a + Math.PI / 2); g.fillText(text[i], 0, 0); g.restore(); }
+    };
+    const outerTex = runeTex((g, C) => {
+      g.strokeStyle = g.fillStyle = "#ead6ff"; g.shadowColor = "#a46bff"; g.shadowBlur = 22;
+      ring(g, C, 496, 3, 0.7); ring(g, C, 474, 2); ring(g, C, 398, 6); ring(g, C, 380, 2); ring(g, C, 300, 3); ring(g, C, 142, 5); ring(g, C, 96, 2);
+      for (let i = 0; i < 144; i++) { const a = (i / 144) * TAU, l = i % 6 === 0 ? 22 : 10; g.lineWidth = i % 6 === 0 ? 3 : 1.5; g.beginPath(); g.moveTo(C + Math.cos(a) * 474, C + Math.sin(a) * 474); g.lineTo(C + Math.cos(a) * (474 + l), C + Math.sin(a) * (474 + l)); g.stroke(); }
+      glyphBand(g, C, 436, "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ", 40);
+      g.lineWidth = 4; poly(g, C, 380, 3, 1, 0); poly(g, C, 380, 3, 1, Math.PI / 3); // 육망성
+      g.lineWidth = 2.5; poly(g, C, 300, 4, 1, 0); poly(g, C, 300, 4, 1, Math.PI / 4); // 팔망성
+      for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU - Math.PI / 2, px = C + Math.cos(a) * 380, py = C + Math.sin(a) * 380; g.lineWidth = 3; g.beginPath(); g.arc(px, py, 30, 0, TAU); g.stroke(); g.beginPath(); g.arc(px, py, 9, 0, TAU); g.fill(); }
+      for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU; g.lineWidth = i % 2 ? 1.5 : 3; g.beginPath(); g.moveTo(C + Math.cos(a) * 96, C + Math.sin(a) * 96); g.lineTo(C + Math.cos(a) * (i % 2 ? 128 : 142), C + Math.sin(a) * (i % 2 ? 128 : 142)); g.stroke(); }
+      g.beginPath(); g.arc(C, C, 30, 0, TAU); g.fill();
+    });
+    const innerTex = runeTex((g, C) => {
+      g.strokeStyle = g.fillStyle = "#d4f6ff"; g.shadowColor = "#4fd0ff"; g.shadowBlur = 20;
+      ring(g, C, 500, 4); ring(g, C, 478, 1.5); ring(g, C, 370, 3); ring(g, C, 250, 2);
+      glyphBand(g, C, 428, "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ✦ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ✦", 38);
+      g.lineWidth = 6; for (let i = 0; i < 12; i++) { const a0 = (i / 12) * TAU; g.beginPath(); g.arc(C, C, 320, a0 + 0.06, a0 + TAU / 12 - 0.06); g.stroke(); } // 끊긴 호
+      g.lineWidth = 3; poly(g, C, 370, 3, 1, Math.PI); poly(g, C, 250, 5, 2, 0); // 역삼각 + 오망성
+    });
+    const circleMat = new THREE.MeshBasicMaterial({ map: outerTex, transparent: true, opacity: 0.95, blending: add, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }); this.noOutline(circleMat);
+    const circle = new THREE.Mesh(new THREE.CircleGeometry(4.4, 96), circleMat);
+    circle.rotation.x = -Math.PI / 2; circle.position.y = hg; root.add(circle);
+    const circle2Mat = new THREE.MeshBasicMaterial({ map: innerTex, transparent: true, opacity: 0.9, blending: add, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }); this.noOutline(circle2Mat);
+    const circle2 = new THREE.Mesh(new THREE.CircleGeometry(2.5, 96), circle2Mat);
+    circle2.rotation.x = -Math.PI / 2; circle2.position.y = hg + 0.02; root.add(circle2);
+    // 바닥 광휘(퍼져 나가는 물결)
+    const groundGlow = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: add, polygonOffset: true, polygonOffsetFactor: -1,
+      uniforms: { uTime: { value: 0 }, uOpen: { value: 0 } },
+      vertexShader: VS_UV,
+      fragmentShader: "uniform float uTime; uniform float uOpen; varying vec2 vUv; void main(){ vec2 p = vUv - 0.5; float r = length(p) * 2.0; if (r > 1.0) discard; float glow = pow(max(1.0 - r, 0.0), 1.8); float wv = 0.5 + 0.5 * sin(r * 26.0 - uTime * 4.0); vec3 col = mix(vec3(0.75, 0.55, 1.0), vec3(0.35, 0.8, 1.0), smoothstep(0.2, 0.9, r)); gl_FragColor = vec4(col, clamp(glow * (0.32 + 0.22 * wv) * uOpen, 0.0, 1.0)); }",
+    }); this.noOutline(groundGlow);
+    const glowDisc = new THREE.Mesh(new THREE.CircleGeometry(5.6, 64), groundGlow);
+    glowDisc.rotation.x = -Math.PI / 2; glowDisc.position.y = hg - 0.02; root.add(glowDisc);
 
-    // 3) 문(카메라를 향해 회전하는 그룹) — 돌 고리 + 발광 테두리 + 소용돌이 막
-    const gate = new THREE.Group(); gate.position.y = 3.0; root.add(gate);
-    const stone = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.34, 12, 48), new THREE.MeshStandardMaterial({ color: 0x3a3440, roughness: 0.9, metalness: 0.1, flatShading: true }));
-    gate.add(stone);
-    // 돌 고리에 박힌 룬 돌기 8개
-    for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; const k = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.62, 0.5), new THREE.MeshStandardMaterial({ color: 0x2c2733, roughness: 0.85, flatShading: true })); k.position.set(Math.cos(a) * 2.35, Math.sin(a) * 2.35, 0); k.rotation.z = a; gate.add(k); const rune = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.34), glowMat(0xd9b8ff, 0.95)); rune.position.set(Math.cos(a) * 2.35, Math.sin(a) * 2.35, 0.26); rune.rotation.z = a; gate.add(rune); }
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.07, 8, 64), glowMat(0xc79bff)); gate.add(rim);
+    // 2) 이중 빛기둥(넓은 외피 + 가는 심) — 위로 흐르는 줄무늬, 등장 순간 살짝 밝아짐
+    // (양면 가산 블렌딩이라 겹이 쌓이므로 섬광·세기를 낮게 — 높으면 Bloom 과 합쳐 화면을 하얗게 덮는다)
+    const beamMats: THREE.ShaderMaterial[] = [];
+    for (const [r0, r1, hh, col, str] of [[2.7, 3.1, 20, 0xa46bff, 0.12], [0.55, 0.95, 26, 0xe0ccff, 0.2]] as const) {
+      const m = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, blending: add, side: THREE.DoubleSide,
+        uniforms: { uTime: { value: 0 }, uOpen: { value: 0 }, uFlash: { value: 1 }, uStr: { value: str }, uColor: { value: new THREE.Color(col) } },
+        vertexShader: VS_UV,
+        fragmentShader: "uniform float uTime; uniform float uOpen; uniform float uFlash; uniform float uStr; uniform vec3 uColor; varying vec2 vUv; void main(){ float fade = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.6); float streak = 0.5 + 0.5 * sin(vUv.x * 6.2832 * 12.0 + vUv.y * 8.0 - uTime * 4.0); float flow = 0.6 + 0.4 * sin(vUv.y * 30.0 - uTime * 6.0 + vUv.x * 6.2832 * 3.0); float a = fade * (uStr * streak * flow * uOpen + uFlash * 0.1); gl_FragColor = vec4(mix(uColor * 1.3, vec3(1.0), uFlash * 0.2), clamp(a, 0.0, 1.0)); }",
+      }); this.noOutline(m); beamMats.push(m);
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, hh, 48, 1, true), m); beam.position.y = hg + hh / 2; root.add(beam);
+    }
+
+    // 3) 문(카메라를 향해 회전하는 그룹) — 금테 돌 고리 + 룬 돌기 + 왕관 보석 + 날개 가시 + 소용돌이 막
+    const gy = hg + 3.3;
+    const gate = new THREE.Group(); gate.position.y = gy; root.add(gate);
+    const stoneM = new THREE.MeshStandardMaterial({ color: 0x3a3440, roughness: 0.9, metalness: 0.1, flatShading: true });
+    const darkM = new THREE.MeshStandardMaterial({ color: 0x2a2531, roughness: 0.85, flatShading: true });
+    const goldM = new THREE.MeshStandardMaterial({ color: 0xd8b25a, emissive: 0x4a3208, emissiveIntensity: 0.6, roughness: 0.35, metalness: 0.75, flatShading: true });
+    gate.add(new THREE.Mesh(new THREE.TorusGeometry(2.42, 0.32, 14, 64), stoneM));
+    gate.add(new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.09, 8, 80), goldM));   // 바깥 금테
+    gate.add(new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.07, 8, 80), goldM));   // 안쪽 금테
+    const pulse: THREE.MeshBasicMaterial[] = [];
+    for (let i = 0; i < 12; i++) { // 룬 돌기 12개(꼭대기는 왕관 자리라 비움) — 앞·뒤 양면 룬이 차례로 맥동
+      const a = (i / 12) * TAU + Math.PI / 12; const cx = Math.cos(a) * 2.42, cy = Math.sin(a) * 2.42;
+      const k = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.46, 0.78), darkM); k.position.set(cx, cy, 0); k.rotation.z = a; gate.add(k);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.82), goldM); cap.position.set(Math.cos(a) * 2.8, Math.sin(a) * 2.8, 0); cap.rotation.z = a; gate.add(cap);
+      const rm = glowMat(0xe2c8ff, 0.9); pulse.push(rm);
+      for (const sz of [1, -1]) { const rune = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.26), rm); rune.position.set(cx, cy, sz * 0.4); rune.rotation.z = a; gate.add(rune); }
+    }
+    for (const a of [0.32, -0.32, Math.PI - 0.32, Math.PI + 0.32]) { // 좌우 날개 가시
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.2, 1.3, 4), darkM); sp.position.set(Math.cos(a) * 3.3, Math.sin(a) * 3.3, 0); sp.rotation.z = a - Math.PI / 2; gate.add(sp);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.4, 4), goldM); tip.position.set(Math.cos(a) * 3.95, Math.sin(a) * 3.95, 0); tip.rotation.z = a - Math.PI / 2; gate.add(tip);
+    }
+    // 왕관(꼭대기 쐐기돌 + 떠 있는 보석)
+    const key = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 0.9, 6), stoneM); key.position.set(0, 2.85, 0); gate.add(key);
+    const keyRim = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.06, 6, 24), goldM); keyRim.position.set(0, 3.25, 0); keyRim.rotation.x = Math.PI / 2; gate.add(keyRim);
+    for (const sx of [-1, 1]) { const horn = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.8, 4), goldM); horn.position.set(sx * 0.45, 3.55, 0); horn.rotation.z = -sx * 0.45; gate.add(horn); }
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), glowMat(0xd8f4ff)); gem.scale.y = 1.6; gem.position.set(0, 3.85, 0); gate.add(gem);
+    const gemHalo = new THREE.Mesh(new THREE.OctahedronGeometry(0.5, 0), glowMat(0x9a6bff, 0.35)); gem.add(gemHalo); // 보석의 세로 늘림을 그대로 물려받음
+
+    // 소용돌이 막: 도메인 워핑 fbm 나선 + 사건의 지평선(어두운 고리) + 하얀 핵 + 별 반짝임 + 다색 테두리
     const vortexMat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      uniforms: { uTime: { value: 0 }, uOpen: { value: 0 } },
-      vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      uniforms: { uTime: { value: 0 }, uOpen: { value: 0 }, uNear: { value: 0 }, uVis: { value: 1 } },
+      vertexShader: VS_UV,
       fragmentShader: [
-        "uniform float uTime; uniform float uOpen; varying vec2 vUv;",
-        "float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }",
-        "float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }",
+        "uniform float uTime; uniform float uOpen; uniform float uNear; uniform float uVis; varying vec2 vUv;",
+        NOISE,
         "void main(){",
         "  vec2 p = vUv - 0.5; float r = length(p) * 2.0; if (r > uOpen) discard;",
         "  float a = atan(p.y, p.x);",
-        "  float sw = a + 3.2 / (r + 0.25) - uTime * 1.6;", // 안으로 빨려드는 나선
-        "  float f = n(vec2(sw * 2.2, r * 5.0 - uTime * 1.2)) * 0.6 + n(vec2(sw * 5.0, r * 11.0)) * 0.4;",
-        "  float arms = 0.5 + 0.5 * sin(sw * 3.0 + f * 3.0);",
-        "  vec3 deep = vec3(0.10, 0.02, 0.22), mid = vec3(0.55, 0.22, 1.0), hot = vec3(1.0, 0.92, 1.0);",
-        "  vec3 col = mix(deep, mid, arms * (0.4 + f * 0.8));",
-        "  col = mix(col, hot, smoothstep(0.35, 0.0, r) * 0.9);",          // 중심의 하얀 핵
-        "  col += mid * smoothstep(uOpen - 0.18, uOpen, r) * 1.6;",          // 가장자리 발광
-        "  float alpha = smoothstep(uOpen, uOpen - 0.06, r) * 0.95;",
-        "  gl_FragColor = vec4(col * 1.35, alpha);",
+        "  float sw = a + 3.6 / (r + 0.22) - uTime * (1.4 + uNear * 1.4);",
+        "  vec2 c = vec2(cos(sw), sin(sw));",
+        "  float f = fbm(c * (r * 3.0 + 1.0) * 1.3 + vec2(0.0, -uTime * 0.6));",
+        "  float g = fbm(c * (2.0 + r * 4.0) + vec2(-uTime * 0.9, uTime * 0.4) + f * 1.5);",
+        "  float arms = pow(clamp(0.5 + 0.5 * sin(sw * 4.0 + g * 4.0), 0.0, 1.0), 2.0);",
+        "  vec3 deep = vec3(0.04, 0.0, 0.12), vio = vec3(0.45, 0.12, 0.95), mag = vec3(0.95, 0.3, 0.95), cyan = vec3(0.35, 0.85, 1.0), hot = vec3(1.0, 0.95, 1.0);",
+        "  vec3 col = mix(deep, vio, smoothstep(0.2, 0.9, g));",
+        "  col = mix(col, mag, arms * 0.6 * g);",
+        "  col += cyan * pow(clamp(f, 0.0, 1.0), 3.0) * 1.1 * (1.0 - r);",
+        "  float hole = smoothstep(0.1, 0.2, r) * smoothstep(0.42, 0.24, r);",
+        "  col = mix(col, deep * 0.3, hole * 0.6);",
+        "  col = mix(col, hot, smoothstep(0.24, 0.0, r) * (0.85 + 0.15 * sin(uTime * 6.0)));",
+        "  vec2 sp = vec2(fract(sw / 6.2832) * 40.0, r * 14.0 - uTime * 2.5);",
+        "  col += hot * step(0.975, h(floor(sp))) * smoothstep(0.5, 0.0, length(fract(sp) - 0.5)) * 1.6;",
+        "  float rim = smoothstep(uOpen - 0.24, uOpen, r);",
+        "  col += mix(vio, cyan, 0.5 + 0.5 * sin(a * 3.0 + uTime * 2.0)) * rim * (1.8 + uNear);",
+        "  gl_FragColor = vec4(clamp(col * (1.25 + uNear * 0.35), 0.0, 6.0), clamp(smoothstep(uOpen, uOpen - 0.04, r) * uVis, 0.0, 1.0));",
         "}",
       ].join("\n"),
     }); this.noOutline(vortexMat);
-    const vortex = new THREE.Mesh(new THREE.CircleGeometry(2.05, 64), vortexMat); gate.add(vortex);
+    gate.add(new THREE.Mesh(new THREE.CircleGeometry(2.08, 96), vortexMat));
+    // 에너지 테두리: 돌 고리 안쪽에서 소용돌이로 핥아 들어오는 불꽃 혀
+    const rimMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: add, side: THREE.DoubleSide,
+      uniforms: { uTime: { value: 0 }, uOpen: { value: 0 } },
+      vertexShader: "varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      fragmentShader: [
+        "uniform float uTime; uniform float uOpen; varying vec2 vP;",
+        NOISE,
+        "void main(){",
+        "  float r = length(vP); float a = atan(vP.y, vP.x); vec2 c = vec2(cos(a), sin(a));",
+        "  float d = 2.1 - r;",
+        "  float nz = n(c * 5.0 + vec2(uTime * 0.7, -uTime * 1.3)) * 0.65 + n(c * 11.0 - vec2(uTime * 1.9, uTime * 0.4)) * 0.35;",
+        "  float len = 0.08 + nz * nz * 0.75;",
+        "  float I = smoothstep(len, 0.0, d) * step(0.0, d) + smoothstep(0.06, 0.0, abs(d)) * 0.8;",
+        "  vec3 col = mix(vec3(0.55, 0.2, 1.0), vec3(0.97, 0.9, 1.0), smoothstep(0.2, 0.0, abs(d)));",
+        "  col = mix(col, vec3(0.4, 0.9, 1.0), 0.4 * n(c * 3.0 + uTime * 0.5));",
+        "  gl_FragColor = vec4(clamp(col * 1.6, 0.0, 6.0), clamp(I * 0.9 * uOpen, 0.0, 1.0));",
+        "}",
+      ].join("\n"),
+    }); this.noOutline(rimMat);
+    const rimFx = new THREE.Mesh(new THREE.RingGeometry(1.2, 2.2, 128, 1), rimMat); rimFx.position.z = 0.03; gate.add(rimFx);
 
-    // 4) 고리를 도는 룬 결정 6개
-    const shards: THREE.Mesh[] = [];
-    for (let i = 0; i < 6; i++) { const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), glowMat(0xe2c8ff)); s.scale.y = 1.8; root.add(s); shards.push(s); }
+    // 번개 아크: 테두리를 따라 달리거나 중심으로 내리꽂는 지그재그 선(주기적으로 다시 그림)
+    const boltMat = new THREE.LineBasicMaterial({ color: 0xf0e0ff, transparent: true, opacity: 0, blending: add, depthWrite: false }); this.noOutline(boltMat);
+    const boltGeo = new THREE.BufferGeometry(); boltGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6 * 8 * 2 * 3), 3));
+    const bolts = new THREE.LineSegments(boltGeo, boltMat); bolts.frustumCulled = false; gate.add(bolts);
 
-    // 5) 상승하는 빛 입자
-    const PN = 90, pos = new Float32Array(PN * 3), spd = new Float32Array(PN);
-    for (let i = 0; i < PN; i++) { const a = Math.random() * Math.PI * 2, r = Math.random() * 2.6; pos[i * 3] = Math.cos(a) * r; pos[i * 3 + 1] = Math.random() * 9; pos[i * 3 + 2] = Math.sin(a) * r; spd[i] = 1.2 + Math.random() * 2.2; }
+    // 부드러운 점 텍스처(입자용)
+    const dcv = document.createElement("canvas"); dcv.width = dcv.height = 64; const dg = dcv.getContext("2d")!;
+    const grd = dg.createRadialGradient(32, 32, 0, 32, 32, 32); grd.addColorStop(0, "rgba(255,255,255,1)"); grd.addColorStop(0.25, "rgba(255,255,255,0.85)"); grd.addColorStop(1, "rgba(255,255,255,0)");
+    dg.fillStyle = grd; dg.fillRect(0, 0, 64, 64); const dotTex = new THREE.CanvasTexture(dcv);
+
+    // 빨려드는 입자(문 평면 안에서 나선을 그리며 중심으로)
+    const SN = 160, sPos = new Float32Array(SN * 3), swirlD = new Float32Array(SN * 2);
+    for (let i = 0; i < SN; i++) { swirlD[i * 2] = Math.random() * TAU; swirlD[i * 2 + 1] = 0.2 + Math.random() * 2.3; }
+    const sGeo = new THREE.BufferGeometry(); sGeo.setAttribute("position", new THREE.BufferAttribute(sPos, 3));
+    const swirlMat = new THREE.PointsMaterial({ map: dotTex, color: 0xf2e4ff, size: 0.2, transparent: true, opacity: 0, blending: add, depthWrite: false }); this.noOutline(swirlMat);
+    const swirl = new THREE.Points(sGeo, swirlMat); swirl.frustumCulled = false; gate.add(swirl);
+
+    // 4) 문 주위를 도는 룬 결정 6개(밝은 심 + 반투명 외피)
+    const shards: THREE.Object3D[] = [];
+    for (let i = 0; i < 6; i++) {
+      const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), glowMat(i % 2 ? 0xd8f4ff : 0xf0dcff)); s.scale.y = 1.9;
+      s.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), glowMat(i % 2 ? 0x4fb8ff : 0x9a6bff, 0.3)));
+      root.add(s); shards.push(s);
+    }
+
+    // 5) 마법진 네 모서리의 오벨리스크(땅에서 솟아오름) + 떠 있는 발광 끝
+    const obelisks: { obj: THREE.Object3D; y: number; tip: THREE.Mesh }[] = [];
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI / 4 + (i / 4) * TAU, ox = Math.cos(a) * 5.0, oz = Math.sin(a) * 5.0;
+      const ob = new THREE.Group(); const oy = this.terrainHeight(x + ox, z + oz) - y0 - 0.15; ob.position.set(ox, oy - 3, oz); ob.rotation.y = -a;
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.38, 2.4, 4), stoneM); body.position.y = 1.2; body.rotation.y = Math.PI / 4; ob.add(body);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.62, 0.3, 4), darkM); base.position.y = 0.15; base.rotation.y = Math.PI / 4; ob.add(base);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.33, 0.12, 4), goldM); band.position.y = 1.7; band.rotation.y = Math.PI / 4; ob.add(band);
+      const bm = glowMat(0xe2c8ff, 0.9); pulse.push(bm);
+      for (const s of [1, -1]) { const rn = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.8), bm); rn.position.set(s * 0.31, 1.0, 0); rn.rotation.y = Math.PI / 2; ob.add(rn); }
+      const tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), glowMat(0xd8f4ff)); tip.scale.y = 1.7; tip.position.y = 2.85; ob.add(tip);
+      root.add(ob); obelisks.push({ obj: ob, y: oy, tip });
+    }
+
+    // 6) 나선을 그리며 상승하는 빛 입자
+    const PN = 130, pos = new Float32Array(PN * 3), moteD = new Float32Array(PN * 3);
+    for (let i = 0; i < PN; i++) { moteD[i * 3] = Math.random() * TAU; moteD[i * 3 + 1] = 0.4 + Math.random() * 3.6; moteD[i * 3 + 2] = 1.2 + Math.random() * 2.4; pos[i * 3 + 1] = hg + Math.random() * 12; }
     const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    const pMat = new THREE.PointsMaterial({ color: 0xe6d2ff, size: 0.16, transparent: true, opacity: 0.9, blending: add, depthWrite: false }); this.noOutline(pMat);
-    const motes = new THREE.Points(pGeo, pMat); root.add(motes);
+    const pMat = new THREE.PointsMaterial({ map: dotTex, color: 0xe6d2ff, size: 0.22, transparent: true, opacity: 0.9, blending: add, depthWrite: false }); this.noOutline(pMat);
+    const motes = new THREE.Points(pGeo, pMat); motes.frustumCulled = false; root.add(motes);
 
-
-    this.toonify(gate); // 돌 고리·룬 돌기만 툰 재질로(발광 재질은 Basic/Shader 라 그대로)
-    root.scale.setScalar(0.01);
+    this.toonify(root); stoneM.dispose(); darkM.dispose(); goldM.dispose(); // 돌·금 장식만 툰 재질로(발광 재질은 Basic/Shader/Points 라 그대로)
+    gate.scale.setScalar(0.001);
+    const ground = [circle, circle2, glowDisc]; for (const g of ground) g.scale.setScalar(0.001);
     this.scene.add(root);
-    this.portal = { group: root, x, z, t: 0, gate, circle, beamMat, vortexMat, shards, motes, spd };
-    this.spawnBurst(new THREE.Vector3(x, y0 + 3, z), 0xb37bff, 60, 10);
-    this.spawnBurst(new THREE.Vector3(x, y0 + 0.3, z), 0xe6d2ff, 30, 6);
+    this.portal = {
+      group: root, x, z, t: 0, gy, hg, gate, ground, circle, circle2, gem,
+      beamMats, vortexMat, rimMat, glowMat: groundGlow, pulse, shards, obelisks,
+      motes, moteD, swirl, swirlD, swirlMat, bolts, boltMat, boltT: 0, vis: 1,
+    };
+    // 개방 연출: 빛기둥 섬광 + 충격파 + 화면 흔들림
+    // (거대 빛기둥 섬광은 보스 사망 폭발과 겹쳐 화면을 하얗게 덮어서 뺐다 — 바닥 충격파 + 소량 입자만)
+    this.vfx.shockwave(x, y0 + hg, z, 9, 0xb37bff, { hot: 0xe6d2ff, life: 0.9, int: 1.4 });
+    this.camShake = Math.min(1.2, this.camShake + 0.2);
+    this.spawnBurst(new THREE.Vector3(x, y0 + gy, z), 0xb37bff, 26, 9);
+    this.spawnBurst(new THREE.Vector3(x, y0 + hg + 0.3, z), 0x9fe6ff, 14, 6);
     this.sfx.play("teleport", { vol: 0.9 });
+  }
+  private regenPortalBolts() {
+    const p = this.portal; if (!p) return;
+    const arr = p.bolts.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const S = 8, pts: [number, number][] = [];
+    for (let b = 0; b < 6; b++) {
+      pts.length = 0;
+      const radial = Math.random() < 0.35, a0 = Math.random() * TAU, span = 0.5 + Math.random() * 0.7;
+      for (let s = 0; s <= S; s++) {
+        const k = s / S, j = s === 0 || s === S ? 0 : (Math.random() - 0.5);
+        if (radial) { const r = 2.08 - k * (1.5 + Math.random() * 0.2), a = a0 + k * 0.6 + j * 0.3; pts.push([Math.cos(a) * r, Math.sin(a) * r]); }
+        else { const r = 2.08 + j * 0.28, a = a0 + k * span; pts.push([Math.cos(a) * r, Math.sin(a) * r]); }
+      }
+      for (let s = 0; s < S; s++) { const o = (b * S + s) * 6; arr.setXYZ(o / 3, pts[s][0], pts[s][1], 0.08); arr.setXYZ(o / 3 + 1, pts[s + 1][0], pts[s + 1][1], 0.08); }
+    }
+    arr.needsUpdate = true;
   }
   private updatePortal(dt: number) {
     const p = this.portal; if (!p) return;
-    p.t += dt;
-    // 열림: 0.9초 동안 탄성 있게 커짐 + 소용돌이 막이 중심에서 퍼짐
-    const k = Math.min(1, p.t / 0.9), ease = 1 - Math.pow(1 - k, 3) * Math.cos(k * Math.PI * 1.5) * (1 - k);
-    p.group.scale.setScalar(Math.max(0.01, ease));
-    p.vortexMat.uniforms.uTime.value = p.t; p.vortexMat.uniforms.uOpen.value = Math.min(1, Math.max(0, (p.t - 0.25) / 0.7));
-    p.beamMat.uniforms.uTime.value = p.t;
-    // 문은 카메라를 향해(수평 회전만), 살짝 위아래로 떠오름
-    const cam = this.camera.position; p.gate.rotation.y = Math.atan2(cam.x - p.x, cam.z - p.z);
-    p.gate.position.y = 3.0 + Math.sin(p.t * 1.6) * 0.12;
-    p.gate.children[0].rotation.z += dt * 0.15;
-    p.circle.rotation.z += dt * 0.35;
-    p.shards.forEach((s, i) => { const a = p.t * 0.9 + (i / p.shards.length) * Math.PI * 2; s.position.set(Math.cos(a) * 3.3, 3.0 + Math.sin(p.t * 2 + i) * 0.5, Math.sin(a) * 3.3); s.rotation.y += dt * 2.5; });
-    const arr = (p.motes.geometry.getAttribute("position") as THREE.BufferAttribute);
-    for (let i = 0; i < p.spd.length; i++) { let y = arr.getY(i) + p.spd[i] * dt; if (y > 10) y = 0; arr.setY(i, y); }
-    arr.needsUpdate = true;
+    p.t += dt; const t = p.t;
+    const cl = (v: number) => Math.min(1, Math.max(0, v));
+    const back = (k: number) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2); };
+    const elastic = (k: number) => k <= 0 ? 0 : k >= 1 ? 1 : Math.pow(2, -10 * k) * Math.sin((k * 10 - 0.75) * (TAU / 3)) + 1;
+    const out3 = (k: number) => 1 - Math.pow(1 - k, 3);
+    // 단계: 마법진(0~0.55s) → 오벨리스크 상승 → 문 탄성 등장(0.3~1.2s) → 소용돌이 개방(0.55~1.2s)
+    const kG = cl(t / 0.55), kGate = cl((t - 0.3) / 0.9), open = out3(cl((t - 0.55) / 0.65));
     const d = Math.hypot(this.player.position.x - p.x, this.player.position.z - p.z);
-    if (d < 2.6 && p.t > 0.6) this.advanceChapter();
+    const near = cl(1 - (d - 2.5) / 8); // 가까이 갈수록 소용돌이가 빨라지고 밝아짐
+    for (const g of p.ground) g.scale.setScalar(Math.max(0.001, back(kG)));
+    p.gate.scale.setScalar(Math.max(0.001, elastic(kGate)));
+    p.gate.position.y = p.hg + 0.6 + (p.gy - p.hg - 0.6) * out3(kGate) + Math.sin(t * 1.6) * 0.12 * open;
+    const cam = this.camera.position; p.gate.rotation.y = Math.atan2(cam.x - p.x, cam.z - p.z); // 문은 카메라를 향해(수평 회전만)
+    // 플레이어가 문 뒤(카메라 반대편)에 있으면 소용돌이 막이 캐릭터를 가리므로 반투명하게
+    { const cx = cam.x - p.x, cz = cam.z - p.z, cl2 = Math.hypot(cx, cz) || 1, vx = this.player.position.x - p.x, vz = this.player.position.z - p.z;
+      const along = (vx * cx + vz * cz) / cl2, lat = Math.abs(vx * cz - vz * cx) / cl2;
+      const hidden = along < 0.5 && along > -7 && lat < 3.6;
+      p.vis += ((hidden ? 0.28 : 1) - p.vis) * Math.min(1, dt * 8); }
+    p.vortexMat.uniforms.uTime.value = t; p.vortexMat.uniforms.uOpen.value = open; p.vortexMat.uniforms.uNear.value = near; p.vortexMat.uniforms.uVis.value = p.vis;
+    p.rimMat.uniforms.uTime.value = t; p.rimMat.uniforms.uOpen.value = open;
+    p.glowMat.uniforms.uTime.value = t; p.glowMat.uniforms.uOpen.value = kG;
+    const flash = Math.pow(Math.max(0, 1 - t / 0.9), 2);
+    for (const m of p.beamMats) { m.uniforms.uTime.value = t; m.uniforms.uOpen.value = cl(t / 0.5); m.uniforms.uFlash.value = flash; }
+    p.circle.rotation.z += dt * 0.22 * (1 + near); p.circle2.rotation.z -= dt * 0.45 * (1 + near);
+    p.gem.position.y = 3.85 + Math.sin(t * 2.2) * 0.1; p.gem.rotation.y += dt * 1.6;
+    const fade = cl(t / 0.8);
+    p.pulse.forEach((m, i) => { m.opacity = fade * (0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * 4 - i * 0.55))); });
+    p.shards.forEach((s, i) => {
+      const a = t * 0.9 + (i / p.shards.length) * TAU;
+      s.position.set(Math.cos(a) * 3.9, p.gy + Math.sin(t * 2 + i) * 0.6, Math.sin(a) * 3.9);
+      const ks = Math.max(0.001, kGate); s.rotation.y += dt * 2.5; s.scale.set(ks, ks * 1.9, ks);
+    });
+    p.obelisks.forEach((o, i) => {
+      o.obj.position.y = o.y - 3 * (1 - out3(cl((t - 0.1 - i * 0.08) / 0.7)));
+      o.tip.position.y = 2.85 + Math.sin(t * 2.4 + i) * 0.12; o.tip.rotation.y += dt * 2;
+    });
+    // 상승 입자(나선)
+    const ma = p.motes.geometry.getAttribute("position") as THREE.BufferAttribute, md = p.moteD;
+    for (let i = 0; i < ma.count; i++) {
+      let y = ma.getY(i) + md[i * 3 + 2] * dt; if (y > p.hg + 12) { y = p.hg; md[i * 3] = Math.random() * TAU; }
+      md[i * 3] += dt * 0.7; const r = md[i * 3 + 1] * (1 - (y - p.hg) / 30);
+      ma.setXYZ(i, Math.cos(md[i * 3]) * r, y, Math.sin(md[i * 3]) * r);
+    }
+    ma.needsUpdate = true;
+    // 빨려드는 입자
+    const sa = p.swirl.geometry.getAttribute("position") as THREE.BufferAttribute, sd = p.swirlD, sp = 1 + near * 0.8;
+    for (let i = 0; i < sa.count; i++) {
+      let r = sd[i * 2 + 1]; r -= dt * (0.35 + (2.6 - r) * 0.55) * sp; sd[i * 2] += dt * (1.1 + 1.8 / (r + 0.3)) * sp;
+      if (r < 0.1) { r = 2.0 + Math.random() * 0.6; sd[i * 2] = Math.random() * TAU; }
+      sd[i * 2 + 1] = r; sa.setXYZ(i, Math.cos(sd[i * 2]) * r, Math.sin(sd[i * 2]) * r, 0.06);
+    }
+    sa.needsUpdate = true; p.swirlMat.opacity = open * 0.95 * p.vis;
+    // 번개 아크(깜빡이며 다시 그림)
+    p.boltT -= dt;
+    if (p.boltT <= 0) { this.regenPortalBolts(); p.boltT = 0.05 + Math.random() * 0.09; p.boltMat.opacity = open * (0.35 + Math.random() * 0.65) * (0.7 + near * 0.3); }
+    if (d < 2.6 && t > 1.1) this.advanceChapter();
   }
   private disposePortal() {
     const p = this.portal; if (!p) return;
