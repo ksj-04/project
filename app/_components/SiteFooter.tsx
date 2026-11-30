@@ -16,6 +16,9 @@ const GAME_FACTS = [
   { href: "/traits", label: "특성 Lv8 각성" }, { href: "/runes", label: "룬 성장" },
 ];
 
+// 제작에 사용한 도구(푸터 브랜드 칸 한 줄) — 고유명사라 번역하지 않음
+const MADE_WITH = ["Next.js", "React", "Three.js", "Tailwind CSS", "Tripo", "Mixamo", "Blender", "Unity Hub"];
+
 // plain: 박스·테두리 없이 배경 위에 바로 얹는 형태(로그인 화면)
 // intro: 푸터 첫 단에 게임 소개 + 안내 페이지 바로가기(로그인 화면 전용 — 가입 전 방문자·검색엔진이 읽는 내용)
 // 서버에서도 렌더링되므로(로그인 확인 전 화면·안내 페이지) 전역 t() 대신 useT() 로 번역
@@ -66,6 +69,9 @@ export default function SiteFooter({ className = "", variant = "full", plain = f
             )}
             <p className={`mt-1.5 text-[11px] font-semibold ${sub}`}>
               {tj("문의 : {email}", { email: <a href={`mailto:${OWNER_EMAIL}`} className="transition-colors hover:text-amber-300">{OWNER_EMAIL}</a> })}
+            </p>
+            <p className={`mt-1 text-[11px] font-semibold ${sub}`}>
+              {t("제작 도구 : {tools}", { tools: MADE_WITH.join(" · ") })}
             </p>
           </div>
 
