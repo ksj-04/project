@@ -3265,6 +3265,17 @@ export class Engine3D {
     this.composer.setSize(w, h);
     this.composer.addPass(new OutlineRenderPass(this.outline, this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.72, 0.6, 0.78); // strength, radius, threshold
+    // NaN/Inf 방화벽: 어떤 셰이더든 픽셀 하나라도 NaN(음수의 pow/sqrt, 0 벡터 normalize 등)을 내면
+    // 블룸의 밉 블러가 그 값을 화면 전체로 번지게 해 3D 화면이 통째로 사라진다(컨테이너 배경만 보임 — 카메라를 돌리거나 줌해
+    // 그 픽셀이 화면 밖으로 나가야 돌아옴). 블룸 입력(고휘도 추출) 단계에서 NaN/Inf 를 0 으로 걸러 번짐을 원천 차단한다.
+    // (isnan 은 ANGLE 이 최적화에 지워지지 않게 에뮬레이션하고, clamp 는 D3D 에서 NaN→0 이라 이중 안전장치)
+    {
+      const hp = this.bloom.materialHighPassFilter, src = "vec4 texel = texture2D( tDiffuse, vUv );";
+      if (hp.fragmentShader.includes(src)) {
+        hp.fragmentShader = hp.fragmentShader.replace(src, src + "\n\t\t\ttexel = ( any( isnan( texel ) ) || any( isinf( texel ) ) ) ? vec4( 0.0 ) : clamp( texel, 0.0, 65000.0 );");
+        hp.needsUpdate = true;
+      } else console.warn("[bloom] 고휘도 추출 셰이더 형식이 바뀌어 NaN 방화벽을 넣지 못함 — three 업데이트 확인 필요");
+    }
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     if (this.realm) this.composer.addPass(new ShaderPass(GradeShader)); // 대형 맵: 시네마틱 그레이딩
