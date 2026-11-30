@@ -3,11 +3,11 @@ import Link from "next/link";
 import InfoPage from "../_components/InfoPage";
 import { SITE_NAME } from "@/lib/site";
 import { CHARACTERS } from "@/lib/game/content3d";
-import { RUNES, RUNE_MAX, RUNE_RATE, HERO_RUNES, HERO_RUNE_MAX, HERO_RUNE_RATE, HERO_STAT, runeCost } from "@/lib/game/progress3d";
+import { RUNES, RUNE_MAX, RUNE_RATE, RUNE_SKILL_LV, HERO_RUNES, HERO_RUNE_MAX, HERO_RUNE_RATE, HERO_STAT, runeCost } from "@/lib/game/progress3d";
 
 export const metadata: Metadata = {
   title: `룬 성장 | ${SITE_NAME}`,
-  description: "팬더스의 공용 룬 6종과 캐릭터 전용 룬 10종, 강화 확률과 장인의 기운, 룬 조각 모으는 방법을 정리했습니다.",
+  description: "팬더스의 공용 룬 6종과 룬 스킬, 캐릭터 전용 룬 10종, 강화 확률과 장인의 기운, 룬 조각 모으는 방법을 정리했습니다.",
 };
 
 export default function RunesPage() {
@@ -24,6 +24,20 @@ export default function RunesPage() {
       <p>모든 캐릭터에게 똑같이 적용되는 룬이에요. 각각 최대 Lv{RUNE_MAX}까지 올릴 수 있습니다.</p>
       <ul>
         {RUNES.map((r) => <li key={r.id}>{r.name} — {r.stat} 레벨당 {r.fmt(r.per)} (최대 {r.fmt(r.per * RUNE_MAX)}). {r.desc}</li>)}
+      </ul>
+
+      <h2>룬 스킬</h2>
+      <p>
+        공용 룬은 레벨마다 능력치가 쌓이는 것과 별개로, Lv{RUNE_SKILL_LV[0]}이 되면 그 룬만의 스킬이 깨어나요. 스킬은 체력이 낮을 때나
+        적을 처치했을 때처럼 조건이 맞아야 발동하고, Lv{RUNE_SKILL_LV[1]}과 Lv{RUNE_SKILL_LV[2]}에서 한 단계씩 더 강해집니다.
+        전투 중에는 체력 바 아래에 스킬 상태(준비·충전·중첩)가 표시돼요.
+      </p>
+      <ul>
+        {RUNES.map((r) => (
+          <li key={r.id}>
+            {r.name} — 「{r.skill.name}」: {r.skill.text(r.skill.tiers[0])}. <small>단계별 {r.skill.tiers.map((v, i) => `Lv${RUNE_SKILL_LV[i]} ${r.skill.short(v)}`).join(" → ")}</small>
+          </li>
+        ))}
       </ul>
 
       <h2>캐릭터 전용 룬</h2>

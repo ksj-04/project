@@ -5,11 +5,11 @@
 - **skiskel(군인)**: 3.5초마다 근처 적에게 **수류탄**(playerBlast + 화염 patch). (구 얼음자취 교체)
 - **void(종말의 현신)**: voidGauge 25 → 블랙홀.
 - **rift(차원파쇄자)**: 패시브 **시공간 균열**(공격 궤적에 균열, 8개 쌓이면 `shatterRifts` 연쇄폭발+경직) / 액티브 **차원 붕괴**(30킬 게이지→`dimensionCollapse`: 흑백 화면균열 연출 + 전장 소멸). HUD 보라 게이지(`ult`).
-- **onepunch(원펀맨)**: 아래 전용 시스템 참조.
+- **onepunch(일격의 지배자, 구 원펀맨)**: 아래 전용 시스템 참조.
 - 기타: knight/herb/spirit/pyro/plague/frost/mechanic/chrono/paladin/bloodmage/assassin/brawler 각자 효과.
 - 능력 보조: `damageEnemy()`(암살자 치명타, 격투가 저체력보정, 원펀맨 삭제, bloodmage 흡혈), `killEnemy()`(게이지 충전).
 
-## 원펀맨 전용 (onepunch) — 특성 레벨/진화/궁극기
+## 일격의 지배자 전용 (onepunch) — 특성 레벨/진화/궁극기
 - **특성 레벨 추적** `opTraitLevels`: 공용 스탯 3종(damage/attack_speed/jump) 최대 **10**(`traitCap`).
 - 공격 속도가 10 도달 시 **초속공**으로 전환(`grantTraitLegend`, 지속효과 `updateOnepunchLegends`). (이동속도/체력/획득/넉백/발사체 스탯과 그 전설 전환은 삭제됨)
 - **모델**: `public/models/onepunch/model.glb` = Tripo 리깅 GLB(클립 `strong one punch`/`run`/`걷기`/`wait` + 서술형 액션 1개). 펀치 클립은 0.9~2.3초만 실제 동작이라 `modelLoader.ts CLIP_TUNE`으로 구간을 잘라 1.7배속 반복. 서술형 액션은 스킬 시전 모션(`triggerSkill`)으로 사용. 점프 클립은 없음.
@@ -93,4 +93,10 @@ bolt/spread/orbit/laser/flame/melee. 근접(melee)은 **항상 스윙**(계속 �
 - **천장** (content3d): 레전드 이상 `PITY_LEG`=80회째 확정, `PITY_SOFT`=66회째부터 회당 +6%p / 신화 `PITY_MYTH`=300회째 확정. `save3d.rollPityGrade`. 20,000회 시뮬레이션: 레전드 이상 최대 간격 74, 신화 300.
 - **화면**: `QuestScenes.tsx`(출석부 `AttendanceScene` · 임무 게시판 `MissionScene` · 메인 메뉴 왼쪽 `QuickMenu` + 받을 보상 알림 보석), `SummonRecords.tsx`(뽑기 화면 중앙 `PityBoard` = 천장 게이지 + 누적 소환 보상 트랙, 기록 창 `SummonHistory`), 공용 부품 `questUi.tsx`(재화 아이콘 = HUD 아트 크롭, 밀랍 인장, 쇠띠 궤짝, 각인 아이콘, 진행 홈). 구 이미지 보상 바(`rb-*.png`) 미사용.
 - **QA**: `/uidev?s=attend|missions|menuquick|gacha` — 가짜 계정으로 실제 수령/뽑기 로직 동작(gacha는 65회 미리 소환, dev에선 `window.__pull`·`__simReset`).
+
+## 룬 스킬 — 공용 룬 = 스택 + 스킬 (2026-11-30)
+- **구조**: 공용 룬 6종은 레벨마다 스탯이 쌓이고(`RuneDef.per`), 각인 Lv 4·7·10(`RUNE_SKILL_LV`)에서 조건부 스킬이 I·II·III단계로 깨어난다. 저장 데이터·각인 규칙·비용은 그대로(레벨에서 단계 계산 `runeSkillTier`). 영웅 전용 룬은 변경 없음.
+- **스킬**(수치 `progress3d RUNES[].skill.tiers` · 발동 조건 `lib/game/runeSkills.ts RS`): 힘 「처형자」 체력 30% 이하 적 피해 +20/35/50% · 생명 「불굴의 의지」 쓰러질 때 판당 1회 체력 30/45/60% + 2초 무적(영웅 부활 `tryRewind`가 먼저) · 신속 「궁지의 질주」 내 체력 35% 이하 이동 속도 +20/30/40% · 광폭 「전투 광란」 처치마다 공속 +4% 중첩(최대 5/8/10, 마지막 처치 후 3초) · 수호 「수호 결계」 15/11/8초마다 피해 1회 무효(암살자 회피가 먼저) · 재생 「응급 치유」 체력 40% 이하가 되는 순간 최대 체력 20/30/40% 회복(45초, `healMult` 적용).
+- **경로**: `applyRunes` → `EngineOptions.runeSkills` → 엔진 `rs`. 훅: `damageEnemy`(처형자) · `killEnemy`(광란) · `hurtPlayer`(`runeAegisBlock`/`runeAfterHurt`) · `updatePlayer` 이동 속도(`rushMul`) · 무기 간격(`aspd()`) · `updateRuneSkills`(타이머). 주간 도전은 `applyRunes`를 거치지 않아 미적용.
+- **표시**: HUD 유닛 프레임 아래 `RuneSkillHud`(`Hud3D.runes` — 불굴·질주·광란·결계·응급 상태/충전), 일시정지 능력치에 스킬 상태, 룬 각인소 상세 `RuneSkillInfo`(단계표) · 목록 4·7·10 눈금 · 각인 성공 배너에 해금/강화 문구, `/runes` 안내 페이지. 미리보기 `/uidev?s=runes`, 엔진 확인 `/uidev?s=game-runes`(전 스킬 III단계, `window.__eng`).
 - **영웅 사본 경제** (content3d `GRADE_META.copiesToUnlock` · `upgradeCopyCost`): 해금 일반 10 · 에픽 15 · 레전드 5 · 신화 2 / 최대 강화(1→10) 합계 일반·에픽 90 · 레전드 25 · 신화 15. 기준 = 주당 소환 약 80회(출석·임무). 실측(새 계정 5회): 일반 31~59회, 에픽 70~152회, 레전드 92~486회, 신화 120~405회에 해금. 기준을 넘는 사본을 가진 기존 계정은 `normalizeSave`가 자동 해금. 주간 완주 보상은 지정 선택권 대신 뽑기권 60 + 룬 조각 30.

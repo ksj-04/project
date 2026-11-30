@@ -36,7 +36,8 @@ export function charLook(a: string, playerColor?: number): CharLook {
     brawler:   { skin: 0xd09050, cloth: 0xe0773a, cloth2: 0x8a3a1a, accent: 0xffcf4d, hair: 0x2a1a10, build: "muscle", head: "hair", item: "none", glove: 0x8a3a1a, boot: 0x2a1a10 },
     mechanic:  { skin: 0xc7cfd8, cloth: 0x8a94a0, cloth2: 0x4a525c, accent: 0x33c9ff, hair: 0x2a2d33, build: "slim", head: "helmet_visor", item: "wrench", metal: 0.6, glove: 0x4a525c, boot: 0x3a414a },
     chrono:    { cloth: 0x9b8cff, cloth2: 0x5b4bd0, accent: 0xbfb0ff, hair: 0x6a5acd, build: "mage", head: "hood", item: "staff", boot: 0x5b4bd0 },
-    onepunch:  { skin: 0xf3cda0, cloth: 0xffd21e, cloth2: 0xe6b400, accent: 0xf4c430, hair: 0xf3cda0, build: "muscle", head: "bald", item: "none", cape: 0xf5f3ee, glove: 0xd4342a, boot: 0xc62828, metal: 0.08 },
+    // 일격의 지배자 — 엠블럼(불꽃 가시 건틀릿)에 맞춘 흑갈색 가죽 격투복 + 청동 건틀릿 + 불씨색 장식(망토 없음)
+    onepunch:  { skin: 0xd8a074, cloth: 0x3b2a22, cloth2: 0x221813, accent: 0xff8a2a, hair: 0x17110d, build: "muscle", head: "hair", item: "none", glove: 0xb8873a, boot: 0x2a1d16, metal: 0.12 },
     bloodmage: { skin: 0xc98f8f, cloth: 0x6b2b3a, cloth2: 0x3a1420, accent: 0xff2a4a, hair: 0x1a1016, build: "mage", head: "hood", item: "staff", boot: 0x3a1420 },
     void:      { skin: 0x5a4a7a, cloth: 0x6b3bff, cloth2: 0x2a1060, accent: 0xcbb3ff, hair: 0x1a0a2a, build: "mage", head: "crown", item: "staff", glove: 0x2a1060 },
     rift:      { skin: 0xcdbce0, cloth: 0x5a2b8a, cloth2: 0x2a1046, accent: 0xffd34d, hair: 0x2a0a3a, build: "muscle", head: "crown", item: "sword", cape: 0x7b2bff, metal: 0.45, glove: 0x2a1046, boot: 0x2a1046 },

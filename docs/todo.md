@@ -4,7 +4,7 @@
 - (없음)
 
 ## 🧭 진행 예정 (대형)
-- [ ] **나머지 캐릭터 3D 모델** — spirit/miner/assassin/frost/paladin/plague/pyro/brawler/mechanic/chrono/onepunch/bloodmage/void/rift. 사용자가 Mixamo로 받으면 변환·배치. (원펀맨=대머리+노란수트라 Mixamo 기본엔 없음 → 커스텀/Blender 필요)
+- [ ] **나머지 캐릭터 3D 모델** — spirit/miner/assassin/frost/paladin/plague/pyro/brawler/mechanic/chrono/onepunch/bloodmage/void/rift. 사용자가 Mixamo로 받으면 변환·배치. (onepunch=일격의 지배자 — 흑갈색 가죽 격투복 + 청동 건틀릿, `charModel.ts` 대체 모형과 같은 톤)
 - [ ] **맵 성능 최적화(필요 시)** — 프롭 390 clone이 저사양에서 무거우면 InstancedMesh 전환 or 밀도↓.
 - [ ] **적 3D화 확대(선택)** — 엘리트/보스 위주. 떼 잡몹은 성능상 도형 유지.
 

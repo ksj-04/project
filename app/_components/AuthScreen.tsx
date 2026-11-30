@@ -23,8 +23,9 @@ const LOGIN_BG = "/login-castle.webp";
 // ── 검증 결과 ──
 type Status = { kind: "ok" | "err"; msg: string } | null;
 
-export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser, save: unknown, progress: unknown, recovery?: { code: string; reason: "signup" | "reset" }) => void }) {
-  const [mode, setMode] = useState<"login" | "signup" | "recover">("login");
+// initialMode: 처음 보여 줄 탭(체험판 결과 창의 「회원가입」이면 signup) · onTrial: 「가입 없이 한 판 해보기」(비회원 체험판)
+export default function AuthScreen({ onAuth, initialMode = "login", onTrial }: { onAuth: (user: SessionUser, save: unknown, progress: unknown, recovery?: { code: string; reason: "signup" | "reset" }) => void; initialMode?: "login" | "signup"; onTrial?: () => void }) {
+  const [mode, setMode] = useState<"login" | "signup" | "recover">(initialMode);
   // 계정 찾기
   const [rcode, setRcode] = useState("");
   const [foundId, setFoundId] = useState("");
@@ -263,6 +264,16 @@ export default function AuthScreen({ onAuth }: { onAuth: (user: SessionUser, sav
             </button>
           </form>
         </AuthPanel>
+      )}
+
+      {/* 비회원 체험 — 가입 전에 1스테이지를 한 판 해 볼 수 있게(체험 기록은 저장되지 않음) */}
+      {onTrial && mode !== "recover" && (
+        <button
+          type="button" onClick={onTrial}
+          className="relative z-[1] -mt-2 cursor-pointer rounded-full border border-amber-300/40 bg-black/45 px-5 py-2 text-[0.85rem] font-bold text-amber-100 shadow-[0_4px_14px_rgba(0,0,0,0.5)] backdrop-blur-sm transition hover:border-amber-200/70 hover:bg-black/60 hover:text-amber-50"
+        >
+          가입 없이 한 판 해보기 <span className="text-amber-300">→</span>
+        </button>
       )}
 
       <SiteFooter plain intro className="relative z-[1] mb-4 mt-6 px-4" />

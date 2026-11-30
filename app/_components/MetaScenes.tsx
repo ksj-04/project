@@ -5,9 +5,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { menuAudio } from "@/lib/game/menuAudio";
 import {
-  RUNES, RUNE_MAX, RUNE_BY_ID, BOARDS, HERO_RUNES, HERO_RUNE_MAX, HERO_RUNE_BY_CHAR, HERO_STAT, SURV_TIERS,
-  runeCost, heroRuneCost, runeTotal, runeChance, leaderboard, boardValue, loadRanking, fetchRanking, runePower, tierOf,
-  type Progress, type RuneId, type Board, type RankRecord,
+  RUNES, RUNE_MAX, RUNE_BY_ID, BOARDS, HERO_RUNES, HERO_RUNE_MAX, HERO_RUNE_BY_CHAR, HERO_STAT, SURV_TIERS, RUNE_SKILL_LV,
+  runeCost, heroRuneCost, runeTotal, runeChance, leaderboard, boardValue, loadRanking, fetchRanking, runePower, tierOf, runeSkillTier,
+  type Progress, type RuneId, type RuneDef, type Board, type RankRecord,
 } from "@/lib/game/progress3d";
 import type { SaveData } from "@/lib/game/save3d";
 import { upgradeRune, claimTier } from "@/lib/game/actions";
@@ -44,6 +44,13 @@ const COMMON_RARITY = (lv: number) => lv >= 10 ? { n: "전설", c: "#e0b862" } :
 const HERO_RARITY = (lv: number) => lv >= 5 ? { n: "신화", c: "#e07a78" } : lv >= 3 ? { n: "전설", c: "#e0b862" } : lv >= 1 ? { n: "영웅", c: "#b79be0" } : { n: "미각인", c: UI.faint };
 
 type Pick = { kind: "common"; id: RuneId } | { kind: "hero"; id: string };
+const ROMAN = ["I", "II", "III", "IV", "V"];
+/** 공용 룬이 lv 에 막 도달했을 때 스킬 변화 문구(해금·강화) — 아니면 "" */
+function skillNote(id: RuneId, lv: number): string {
+  const t = runeSkillTier(lv); if (!t || runeSkillTier(lv - 1) === t) return "";
+  const s = RUNE_BY_ID[id].skill;
+  return `「${s.name}」 ${t === 1 ? "해금" : `${ROMAN[t - 1]}단계`}`;
+}
 
 export function RuneScene({ progress, save, onChange, onBack }: { progress: Progress; save: SaveData; onChange: (p: Progress, s: SaveData) => void; onBack: () => void }) {
   const [tab, setTab] = useState<"common" | "hero">("common");
@@ -65,8 +72,9 @@ export function RuneScene({ progress, save, onChange, onBack }: { progress: Prog
     if (!out.ok) { setFx((f) => ({ ...f, err: out.reason, ek: f.ek + 1 })); return; }
     // 결과는 이미 정해졌지만(저장 완료), 화면 반영은 기운 모으기 연출 뒤에 — 결과를 미리 보여주지 않기 위해
     const n = fx.n + 1, color = pickColor;
+    const note = pick.kind === "common" && out.success ? skillNote(pick.id, out.level) : ""; // 각인 Lv 4·7·10 — 룬 스킬 해금·강화
     setFx((f) => ({ ...f, err: "" }));
-    setForge({ phase: "charge", n, color, level: out.level, chance: out.chance, pity: out.pityGained });
+    setForge({ phase: "charge", n, color, level: out.level, chance: out.chance, pity: out.pityGained, note });
     menuAudio.ui("charge");
     timers.current.push(window.setTimeout(() => {
       onChange(out.progress, out.save);
@@ -82,7 +90,7 @@ export function RuneScene({ progress, save, onChange, onBack }: { progress: Prog
     <section className="relative z-10 flex w-full max-w-[1280px] flex-1 flex-col items-center gap-4 pb-4">
       <UiStyles />
       <SceneBackdrop img="/ui/gacha-bg.jpg" />
-      <SceneTitle title="룬 각인소" desc="룬 조각과 골드로 룬을 새겨 모든 영웅의 능력치를 영구히 올립니다." />
+      <SceneTitle title="룬 각인소" desc="룬 조각과 골드로 룬을 새겨 모든 영웅의 능력치를 영구히 올립니다. 각인 Lv 4·7·10에서 룬 스킬이 깨어납니다." />
 
       <div className="relative z-10 w-full">
         {/* 탭 + 재화 */}
@@ -107,7 +115,7 @@ export function RuneScene({ progress, save, onChange, onBack }: { progress: Prog
                         <span className="w-9 shrink-0"><RuneGem color={r.color} glyph={r.glyph} level={lv} max={RUNE_MAX} small /></span>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[13px] font-bold" style={{ color: lv ? rar.c : UI.dim }}>{r.name}</span>
-                          <Pips n={lv} max={RUNE_MAX} />
+                          <Pips n={lv} max={RUNE_MAX} marks={RUNE_SKILL_LV} />
                         </span>
                         <span className="text-[12px] font-bold tabular-nums" style={{ color: UI.dim }}>{lv}/{RUNE_MAX}</span>
                       </ListRow>
@@ -119,6 +127,18 @@ export function RuneScene({ progress, save, onChange, onBack }: { progress: Prog
                   {RUNES.map((x) => (
                     <div key={x.id} className="flex justify-between px-1 py-[3px]"><span style={{ color: UI.dim }}>{x.stat}</span><span className="tabular-nums" style={{ color: progress.runes[x.id] ? UI.good : UI.faint }}>{progress.runes[x.id] ? x.fmt(runeTotal(progress, x.id)) : "-"}</span></div>
                   ))}
+                </div>
+                <SubHead className="!mt-4">룬 스킬</SubHead>
+                <div className="grid grid-cols-1 gap-px text-[12px] font-bold">
+                  {RUNES.map((x) => {
+                    const t = runeSkillTier(progress.runes[x.id]);
+                    return (
+                      <div key={x.id} className="flex justify-between gap-2 px-1 py-[3px]">
+                        <span className="truncate" style={{ color: t ? x.color : UI.faint }}>{x.skill.name}</span>
+                        <span className="shrink-0 tabular-nums" style={{ color: t ? UI.good : UI.faint }}>{t ? `${ROMAN[t - 1]} · ${x.skill.short(x.skill.tiers[t - 1])}` : `Lv.${RUNE_SKILL_LV[0]} 해금`}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </Panel>
               <div className={`relative order-1 flex items-center justify-center lg:order-2 ${forgeShake(forge)}`}>
@@ -169,7 +189,7 @@ export function RuneScene({ progress, save, onChange, onBack }: { progress: Prog
 }
 
 // ───────────────────────── 각인 연출 ─────────────────────────
-type ForgeState = { phase: "charge" | "success" | "fail"; n: number; color: string; level: number; chance: number; pity: number };
+type ForgeState = { phase: "charge" | "success" | "fail"; n: number; color: string; level: number; chance: number; pity: number; note?: string };
 /** 연출 단계별로 각인석(원판/초상) 전체를 흔드는 클래스 */
 const forgeShake = (f: ForgeState | null) => (!f ? "" : f.phase === "charge" ? "forgeTremble" : f.phase === "fail" ? "forgeShakeHard" : "forgeBump");
 
@@ -201,7 +221,7 @@ function ForgeFx({ state, cy = "50%" }: { state: ForgeState; cy?: string }) {
           </span>
         ))}
         {parts.map((p, i) => <span key={i} className="forgeSpark absolute rounded-full" style={{ ...center, width: p.s, height: p.s, background: "#fff6d8", boxShadow: `0 0 10px 3px ${C}`, ["--a" as string]: `${p.a}deg`, ["--r" as string]: `${150 + p.d * 130}px`, animationDelay: `${p.t * 0.5}s` }} />)}
-        <ForgeBanner title="각인 성공" sub={`Lv.${state.level - 1} → Lv.${state.level}`} tone="success" cy={cy} />
+        <ForgeBanner title="각인 성공" sub={`Lv.${state.level - 1} → Lv.${state.level}${state.note ? ` · ${state.note}` : ""}`} tone="success" cy={cy} />
       </>}
 
       {state.phase === "fail" && <>
@@ -306,8 +326,16 @@ function ListRow({ on, onClick, title, children }: { on: boolean; onClick: () =>
     </button>
   );
 }
-function Pips({ n, max }: { n: number; max: number }) {
-  return <span className="mt-1 flex gap-[2px]">{Array.from({ length: max }, (_, i) => <span key={i} className="h-[3px] flex-1" style={{ background: i < n ? "#b8955a" : "rgba(255,255,255,0.08)" }} />)}</span>;
+// marks: 룬 스킬이 깨어나는 레벨(4·7·10) 칸은 조금 높게, 닿으면 금색
+function Pips({ n, max, marks }: { n: number; max: number; marks?: readonly number[] }) {
+  return (
+    <span className="mt-1 flex items-end gap-[2px]">
+      {Array.from({ length: max }, (_, i) => {
+        const mk = !!marks?.includes(i + 1), on = i < n;
+        return <span key={i} className={`flex-1 ${mk ? "h-[6px]" : "h-[3px]"}`} style={{ background: on ? (mk ? UI.gold : "#b8955a") : mk ? "rgba(214,183,122,0.22)" : "rgba(255,255,255,0.08)" }} />;
+      })}
+    </span>
+  );
 }
 
 /** 각인석 — 정적인 돌 원판에 소켓 6개. 선택한 룬만 은은하게 밝힌다 */
@@ -448,7 +476,7 @@ function RuneTooltip({ pick, progress, save, onUpgrade, err, errKey, forge }: { 
           <div className="text-[11px] font-bold" style={{ color: rar.c }}>{rar.n} · 각인 {lv}/{max}</div>
         </div>
       </div>
-      <div className="mt-3"><Pips n={lv} max={max} /></div>
+      <div className="mt-3"><Pips n={lv} max={max} marks={pick.kind === "common" ? RUNE_SKILL_LV : undefined} /></div>
       <SubHead>각인 효과</SubHead>
       <div className="space-y-1">
         {lines.map((l) => (
@@ -460,6 +488,7 @@ function RuneTooltip({ pick, progress, save, onUpgrade, err, errKey, forge }: { 
           </div>
         ))}
       </div>
+      {pick.kind === "common" && <RuneSkillInfo rune={RUNE_BY_ID[pick.id]} lv={lv} />}
       <p className="mt-3 text-[12px] italic leading-5" style={{ color: "#bfae8a" }}>“{lore}”</p>
       {!maxed && <ChanceBar base={ch.base} bonus={ch.bonus} />}
       <SubHead>각인 비용</SubHead>
@@ -476,11 +505,39 @@ function RuneTooltip({ pick, progress, save, onUpgrade, err, errKey, forge }: { 
       </Btn>
       <div className="mt-2 h-5 text-center text-[13px] font-bold">
         {err ? <span key={errKey} className="uiToast" style={{ color: UI.bad }}>{err}</span>
-          : forge?.phase === "success" ? <span key={`ok${forge.n}`} className="uiToast" style={{ color: UI.gold }}>각인 성공 — Lv.{forge.level} 달성</span>
+          : forge?.phase === "success" ? <span key={`ok${forge.n}`} className="uiToast" style={{ color: UI.gold }}>각인 성공 — Lv.{forge.level} 달성{forge.note ? ` · ${forge.note}` : ""}</span>
           : forge?.phase === "fail" ? <span key={`ng${forge.n}`} className="uiToast" style={{ color: UI.bad }}>각인 실패 — 재료가 소모되었습니다</span> : null}
       </div>
       {pick.kind === "common" && <p className="mt-1 text-[11px] leading-4" style={{ color: UI.faint }}>룬 조각은 게임이 끝날 때 생존 시간·처치 수에 비례해 지급되며, 오래 생존하기에서 더 많이 얻습니다.</p>}
     </Panel>
+  );
+}
+/** 룬 스킬 — 각인 Lv 4·7·10 에서 깨어나 강해지는 조건부 효과(I·II·III 단계) */
+function RuneSkillInfo({ rune, lv }: { rune: RuneDef; lv: number }) {
+  const s = rune.skill, tier = runeSkillTier(lv);
+  return (
+    <>
+      <SubHead>룬 스킬</SubHead>
+      <div className="rounded-[2px] px-2.5 py-2" style={{ border: `1px solid ${tier ? `${rune.color}66` : "#3a3022"}`, background: tier ? `linear-gradient(90deg, ${rune.color}1f, transparent 75%)` : "rgba(10,9,8,0.5)" }}>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[14px] font-bold" style={{ color: tier ? rune.color : UI.dim, fontFamily: TITLE_FONT }}>{s.name}</span>
+          <span className="shrink-0 text-[11px] font-bold" style={{ color: tier ? UI.gold : UI.faint }}>{tier ? `${ROMAN[tier - 1]}단계` : `Lv.${RUNE_SKILL_LV[0]}에 해금`}</span>
+        </div>
+        <p className="mt-1 text-[12px] leading-[18px]" style={{ color: tier ? UI.text : UI.dim }}>{s.text(s.tiers[Math.max(0, tier - 1)])}</p>
+      </div>
+      {/* 단계표 — 닿은 단계는 금테, 다음 단계는 옅은 테 */}
+      <div className="mt-1.5 grid grid-cols-3 gap-1">
+        {RUNE_SKILL_LV.map((need, i) => {
+          const on = tier > i, next = tier === i;
+          return (
+            <div key={need} className="rounded-[2px] px-1 py-1 text-center" style={{ border: `1px solid ${on ? "#8a6a3a" : next ? "#5a4a32" : "#2e271c"}`, background: on ? "rgba(60,48,32,0.75)" : "rgba(10,9,8,0.6)" }}>
+              <div className="text-[10px] font-bold" style={{ color: on ? UI.gold : next ? UI.dim : UI.faint }}>{ROMAN[i]} · Lv.{need}</div>
+              <div className="text-[12px] font-bold tabular-nums" style={{ color: on ? UI.good : next ? UI.text : UI.faint }}>{s.short(s.tiers[i])}</div>
+            </div>
+          );
+        })}
+      </div>
+    </>
   );
 }
 function CostLine({ icon, label, have, need }: { icon: React.ReactNode; label: string; have: number; need: number }) {

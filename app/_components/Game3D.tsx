@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Engine3D, type BuffInfo, type BuildInfo, type EngineOptions, type GameResult3D, type Hud3D, type ShopItem, type Upgrade3D } from "@/lib/game/engine3d";
+import { Engine3D, type BuffInfo, type BuildInfo, type EngineOptions, type GameResult3D, type Hud3D, type RuneHud, type ShopItem, type Upgrade3D } from "@/lib/game/engine3d";
+import { RUNE_SKILL_NAME, type RuneSkillKey } from "@/lib/game/runeSkills";
 import { isAdminActive } from "@/lib/game/save3d";
 import type { WeeklyChallenge } from "@/lib/game/weekly";
 import { TrialHud } from "./WeeklyScenes";
@@ -9,7 +10,7 @@ import LoadingScreen, { waitLoadArt, type LoadInfo } from "./LoadingScreen";
 import { UI, SceneTitle, Panel, SubHead, Btn, Slot, UiStyles, ShardIcon, TITLE_FONT } from "./mmoUi";
 import { chamfer } from "./questUi";
 import { SURV_EVENT_BY_ID, type EventHud, type SurvEventKind } from "@/lib/game/mobs";
-import type { RunReward } from "@/lib/game/progress3d";
+import { shardsForRun, RUNE_BY_SKILL, type RunReward } from "@/lib/game/progress3d";
 import { UpgradeCard, RerollButton } from "./UpgradeCards";
 import { BuffIcon, hasBuffIcon } from "./BuffIcons";
 import { TraitArt, hasTraitArt } from "./TraitIcons";
@@ -27,7 +28,8 @@ function fmtTime(s: number) {
 const REROLL_MAX = 3; // 강화 선택 새로고침: 한 게임당 총 횟수(엔진 REROLLS_PER_GAME 과 동일)
 const TUT_FOCUS_LABEL: Record<TutFocus, string> = { frame: "체력 · 경험치 · 스태미나", minimap: "미니맵", stats: "처치 · 금화 · 열쇠 · 시간" };
 
-export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStart, onStageClear, onMiniKill, onResult, onAbandon, onTutorialEnd }: { opts?: EngineOptions; challenge?: WeeklyChallenge | null; rankLabel?: string; loadInfo?: LoadInfo; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStart?: () => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => Promise<RunReward | null> | RunReward | null; onAbandon?: (s: { kills: number; time: number; survival: boolean }) => void; onTutorialEnd?: (completed: boolean) => void }) {
+// guest: 비회원 체험판 — 서버 기록 없이 한 판. 건너뛰기·나가기·판 종료 후 버튼이 onAuth 로 로그인/회원가입 화면을 연다(다시하기 없음)
+export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, onEarnedSilver, sensitivity = 1, onSensitivity, onStart, onStageClear, onMiniKill, onResult, onAbandon, onTutorialEnd, guest }: { opts?: EngineOptions; challenge?: WeeklyChallenge | null; rankLabel?: string; loadInfo?: LoadInfo; onExit?: () => void; onEarnedSilver?: (n: number) => void; sensitivity?: number; onSensitivity?: (v: number) => void; onStart?: () => void; onStageClear?: () => void; onMiniKill?: () => void; onResult?: (r: GameResult3D) => Promise<RunReward | null> | RunReward | null; onAbandon?: (s: { kills: number; time: number; survival: boolean }) => void; onTutorialEnd?: (completed: boolean) => void; guest?: { onAuth: (mode: "login" | "signup") => void } }) {
   const tutorial = !!opts?.tutorial;
   const rootRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -422,6 +424,8 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
               </div>
             );
           })()}
+          {/* 룬 스킬 상태(불굴·질주·광란·결계·응급) */}
+          {hud.runes && <RuneSkillHud r={hud.runes} />}
           {/* 주간 도전: 이번 판에 걸린 시련(저주·축복) 표식 */}
           {challenge && <TrialHud ch={challenge} />}
           {/* 오래 생존하기: 전장 이벤트 추적 창 */}
@@ -546,9 +550,9 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
               <div className="mt-4 flex w-full flex-col gap-2.5">
                 <BarButton src="/ui/btn-resume.png" alt="계속하기" onClick={resume} />
                 <BarButton src="/ui/btn-shop.png" alt="상점" onClick={openShop} />
-                {/* 훈련장: 다시하기 없음 · 나가기 = 튜토리얼 건너뛰기(확인 창) */}
-                {!tutorial && <BarButton src="/ui/btn-restart.png" alt="다시하기" onClick={restart} />}
-                <BarButton src="/ui/btn-exit.png" alt={tutorial ? "튜토리얼 건너뛰기" : "나가기"} onClick={() => { if (tutorial) { setSkipAsk(true); return; } abandon(); onExit?.(); }} />
+                {/* 훈련장: 다시하기 없음 · 나가기 = 튜토리얼 건너뛰기(확인 창) / 체험판: 다시하기 없음 · 나가기 = 로그인 화면 */}
+                {!tutorial && !guest && <BarButton src="/ui/btn-restart.png" alt="다시하기" onClick={restart} />}
+                <BarButton src="/ui/btn-exit.png" alt={tutorial ? "튜토리얼 건너뛰기" : guest ? "체험 끝내고 로그인" : "나가기"} onClick={() => { if (tutorial) { setSkipAsk(true); return; } if (guest) { guest.onAuth("login"); return; } abandon(); onExit?.(); }} />
               </div>
 
               <OrnateDivider className="my-5" />
@@ -589,11 +593,40 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
         </>
       )}
 
+      {/* 비회원 체험 — 건너뛰기(→ 로그인 화면). 로딩 화면(z-60) 위에도 떠서 맵을 다 받기 전에도 건너뛸 수 있다 */}
+      {guest && phase === "playing" && <TutSkipButton label="건너뛰고 로그인" z="z-[70]" onClick={() => guest.onAuth("login")} />}
+
       {/* 게임 오버 */}
-      {phase === "over" && result &&<GameOverPanel result={result} gold={countSilver} reward={reward} rankLabel={rankLabel} trial={challenge?.title} onRestart={restart} onExit={() => onExit?.()} />}
+      {phase === "over" && result &&<GameOverPanel result={result} gold={countSilver} reward={reward} rankLabel={rankLabel} trial={challenge?.title} onRestart={restart} onExit={() => onExit?.()} guest={guest} />}
       {!veilGone && (loadInfo
         ? <LoadingScreen info={loadInfo} progress={load.p} label={load.label} done={ready} />
         : <LoadingVeil done={ready} tip={LOAD_TIPS[runId % LOAD_TIPS.length]} trial={challenge?.title} />)}
+    </div>
+  );
+}
+
+/** 룬 스킬 표식 — 유닛 프레임 아래 작은 각인 칩(가진 스킬만). 룬 색으로 밝으면 지금 쓸 수 있음/발동 중, 아래 가는 막대 = 충전·중첩 */
+function RuneSkillHud({ r }: { r: RuneHud }) {
+  const items: { k: RuneSkillKey; on: boolean; fill?: number; tag: string }[] = [];
+  if (r.undying != null) items.push({ k: "undying", on: r.undying, tag: r.undying ? "대기" : "사용함" });
+  if (r.rush != null) items.push({ k: "desperate", on: r.rush, tag: r.rush ? "발동" : "대기" });
+  if (r.frenzy) items.push({ k: "frenzy", on: r.frenzy.n > 0, fill: r.frenzy.n / r.frenzy.max, tag: `×${r.frenzy.n}` });
+  if (r.aegis != null) items.push({ k: "aegis", on: r.aegis >= 1, fill: r.aegis, tag: r.aegis >= 1 ? "준비" : "충전" });
+  if (r.firstAid != null) items.push({ k: "firstAid", on: r.firstAid >= 1, fill: r.firstAid, tag: r.firstAid >= 1 ? "준비" : "충전" });
+  return (
+    <div className="mt-1 flex flex-wrap gap-1 px-1">
+      {items.map((it) => {
+        const def = RUNE_BY_SKILL[it.k];
+        return (
+          <div key={it.k} className={`relative flex items-center gap-1 overflow-hidden rounded-[3px] py-[3px] pl-1 pr-1.5 ${it.k === "desperate" && it.on ? "animate-pulse" : ""}`}
+            style={{ background: "rgba(10,9,8,0.82)", border: `1px solid ${it.on ? def.color : "#4a3c28"}`, boxShadow: it.on ? `0 0 8px ${def.glow}` : "none", opacity: it.on ? 1 : 0.72 }}>
+            <span className="text-[12px] font-black leading-none" style={{ color: it.on ? def.color : "#7a7265", textShadow: "0 1px 1px #000" }}>{def.glyph}</span>
+            <span className="hidden text-[10px] font-bold leading-none text-slate-100 [text-shadow:_0_1px_1px_#000] sm:inline">{RUNE_SKILL_NAME[it.k]}</span>
+            <span className="text-[9px] font-black leading-none tabular-nums" style={{ color: it.on ? def.color : "#8a8276" }}>{it.tag}</span>
+            {it.fill != null && <span className="absolute bottom-0 left-0 h-[2px]" style={{ width: `${Math.min(1, it.fill) * 100}%`, background: def.color, opacity: 0.85 }} />}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -889,7 +922,7 @@ function LoadingVeil({ done, tip, trial }: { done: boolean; tip: string; trial?:
 }
 
 // 게임 오버 — 메타 화면(룬·랭킹·생존)과 같은 "석판 제목 + 흑철 창" 톤. 불씨·회전 광선·날개 연출 없음.
-export function GameOverPanel({ result, gold, reward, rankLabel, trial, onRestart, onExit }: { result: GameResult3D; gold: number; reward: RunReward | null; rankLabel?: string; trial?: string; onRestart: () => void; onExit: () => void }) {
+export function GameOverPanel({ result, gold, reward, rankLabel, trial, onRestart, onExit, guest }: { result: GameResult3D; gold: number; reward: RunReward | null; rankLabel?: string; trial?: string; onRestart: () => void; onExit: () => void; guest?: { onAuth: (mode: "login" | "signup") => void } }) {
   const stats: [string, string][] = [
     [result.survival ? "웨이브" : "챕터", String(result.chapter)],
     ["레벨", String(result.level)],
@@ -920,14 +953,16 @@ export function GameOverPanel({ result, gold, reward, rankLabel, trial, onRestar
             ))}
           </div>
 
-          {/* 획득 보상 — 전리품 목록 형식 */}
-          <SubHead className="!mt-5">획득 보상</SubHead>
+          {/* 획득 보상 — 전리품 목록 형식. 체험판은 회원이었다면 받았을 양을 보여 주되 "저장 안 됨" 표시 */}
+          <SubHead className="!mt-5">{guest ? "이번 판 전리품" : "획득 보상"}</SubHead>
           <div className="space-y-1.5">
-            <LootRow icon={<CoinIcon className="h-7 w-7" />} name="골드" value={`+${gold.toLocaleString()}`} color="#e8c77a" />
-            {reward && <LootRow icon={<ShardIcon className="h-7 w-7" />} name="룬 조각" value={`+${reward.shards}`} color="#c9b2e6" />}
+            <LootRow icon={<CoinIcon className="h-7 w-7" />} name="골드" value={`+${gold.toLocaleString()}`} color="#e8c77a" note={guest ? "저장 안 됨" : undefined} />
+            {guest
+              ? <LootRow icon={<ShardIcon className="h-7 w-7" />} name="룬 조각" value={`+${shardsForRun(result)}`} color="#c9b2e6" note="저장 안 됨" />
+              : reward && <LootRow icon={<ShardIcon className="h-7 w-7" />} name="룬 조각" value={`+${reward.shards}`} color="#c9b2e6" />}
           </div>
 
-          {reward && (
+          {reward && !guest && (
             <>
               <SubHead>기록</SubHead>
               <div className="flex items-center justify-between text-[13px]">
@@ -941,21 +976,38 @@ export function GameOverPanel({ result, gold, reward, rankLabel, trial, onRestar
             </>
           )}
 
-          <div className="mt-5 grid grid-cols-2 gap-2">
-            <Btn onClick={onRestart} className="py-3 text-base">다시 도전</Btn>
-            <Btn variant="secondary" onClick={onExit} className="py-3 text-base">메뉴로</Btn>
-          </div>
+          {guest ? (
+            // 체험판 — 가입 권유 후 회원가입/로그인 화면으로(다시 도전 없음)
+            <div className="mt-5">
+              <div className="rounded-[3px] px-4 py-3 text-center" style={{ border: "1px solid rgba(214,183,122,0.45)", background: "linear-gradient(180deg,rgba(214,183,122,0.14),rgba(214,183,122,0.04))" }}>
+                <p className="text-[15px] font-bold leading-[23px]" style={{ color: "#f2dcaa", fontFamily: TITLE_FONT, textShadow: "0 1px 2px #000" }}>
+                  기록과 룬 조각을 저장하려면<br />가입해서 플레이를 더 즐겁게 즐기세요!
+                </p>
+                <p className="mt-1.5 text-[12px] leading-[18px]" style={{ color: UI.dim }}>가입하면 판 기록·랭킹·룬 조각·골드가 계정에 쌓이고, 영웅 소환과 룬 각인을 할 수 있어요.</p>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <Btn onClick={() => guest.onAuth("signup")} className="py-3 text-base">회원가입</Btn>
+                <Btn variant="secondary" onClick={() => guest.onAuth("login")} className="py-3 text-base">로그인</Btn>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <Btn onClick={onRestart} className="py-3 text-base">다시 도전</Btn>
+              <Btn variant="secondary" onClick={onExit} className="py-3 text-base">메뉴로</Btn>
+            </div>
+          )}
         </Panel>
       </div>
     </div>
   );
 }
 
-function LootRow({ icon, name, value, color }: { icon: React.ReactNode; name: string; value: string; color: string }) {
+function LootRow({ icon, name, value, color, note }: { icon: React.ReactNode; name: string; value: string; color: string; note?: string }) {
   return (
     <div className="flex items-center gap-3 rounded-[2px] px-1 py-1" style={{ background: "linear-gradient(90deg,rgba(214,183,122,0.08),transparent 70%)" }}>
       <Slot size={44}>{icon}</Slot>
       <span className="text-[14px] font-bold" style={{ color: UI.text }}>{name}</span>
+      {note && <span className="rounded-[2px] px-1.5 py-0.5 text-[10.5px] font-bold" style={{ color: UI.dim, border: `1px solid ${UI.line}` }}>{note}</span>}
       <span className="ml-auto pr-2 text-xl font-bold tabular-nums" style={{ color, textShadow: "0 1px 2px #000" }}>{value}</span>
     </div>
   );

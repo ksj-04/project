@@ -2,26 +2,52 @@
 // 진행 데이터를 바꾸는 처리(op*)는 서버가 실행한다. 클라이언트는 서버가 돌려준 값을 캐시에 넣어 보여 줄 뿐.
 import { isAdminActive, type Rng, type SaveData } from "./save3d";
 import type { EngineOptions, GameResult3D } from "./engine3d";
+import { RS, RUNE_SKILL_LV, RUNE_SKILL_NAME as SN, runeSkillTier, type RuneSkillKey, type RuneSkillOpts } from "./runeSkills";
 
 // ───────────────────────── 룬 ─────────────────────────
+// 공용 룬 = 스택 + 스킬: 레벨마다 스탯이 쌓이고(per), 각인 Lv 4·7·10(RUNE_SKILL_LV)에서 조건부 스킬이 깨어나 강해진다.
 export type RuneId = "might" | "life" | "swift" | "fury" | "ward" | "regen";
+/** 룬 스킬 — tiers = 스킬 I·II·III(각인 Lv 4·7·10) 수치, text = 그 수치의 효과 설명, short = 수치만 짧게(단계 표) */
+export interface RuneSkillDef { key: RuneSkillKey; name: string; tiers: readonly [number, number, number]; text: (v: number) => string; short: (v: number) => string; }
 export interface RuneDef {
   id: RuneId; name: string; stat: string; glyph: string;
-  per: number;               // 레벨당 증가량
+  per: number;               // 레벨당 증가량(스택)
   fmt: (v: number) => string; // 총 효과 표기
   color: string; glow: string; desc: string;
+  skill: RuneSkillDef;
 }
 export const RUNE_MAX = 10;
 const pct = (v: number) => `+${Math.round(v * 1000) / 10}%`;
+const p0 = (v: number) => `${Math.round(v * 100)}%`;
 export const RUNES: RuneDef[] = [
-  { id: "might", name: "힘의 룬",   stat: "공격력",       glyph: "ᚦ", per: 0.04,  fmt: pct, color: "#ff5a4a", glow: "rgba(255,90,74,0.7)",  desc: "모든 공격의 피해가 증가합니다." },
-  { id: "life",  name: "생명의 룬", stat: "최대 체력",    glyph: "ᛟ", per: 0.06,  fmt: pct, color: "#3fe08a", glow: "rgba(63,224,138,0.7)", desc: "최대 체력이 증가합니다." },
-  { id: "swift", name: "신속의 룬", stat: "이동 속도",    glyph: "ᚱ", per: 0.025, fmt: pct, color: "#5ad7ff", glow: "rgba(90,215,255,0.7)", desc: "이동 속도가 빨라집니다." },
-  { id: "fury",  name: "광폭의 룬", stat: "공격 속도",    glyph: "ᛉ", per: 0.03,  fmt: pct, color: "#ffb02e", glow: "rgba(255,176,46,0.7)", desc: "공격 속도가 빨라집니다." },
-  { id: "ward",  name: "수호의 룬", stat: "받는 피해",    glyph: "ᛞ", per: 0.025, fmt: (v) => `-${Math.round(v * 1000) / 10}%`, color: "#b48cff", glow: "rgba(180,140,255,0.7)", desc: "적에게 받는 피해가 감소합니다." },
-  { id: "regen", name: "재생의 룬", stat: "초당 회복",    glyph: "ᛚ", per: 0.4,   fmt: (v) => `+${Math.round(v * 10) / 10}/s`, color: "#ff6fb0", glow: "rgba(255,111,176,0.7)", desc: "매 초 체력이 자연 회복됩니다." },
+  { id: "might", name: "힘의 룬",   stat: "공격력",       glyph: "ᚦ", per: 0.04,  fmt: pct, color: "#ff5a4a", glow: "rgba(255,90,74,0.7)",  desc: "모든 공격의 피해가 증가합니다.",
+    skill: { key: "execute", name: SN.execute, tiers: [0.2, 0.35, 0.5], text: (v) => `체력이 ${p0(RS.executeHp)} 이하인 적에게 주는 피해 +${p0(v)}`, short: (v) => `+${p0(v)}` } },
+  { id: "life",  name: "생명의 룬", stat: "최대 체력",    glyph: "ᛟ", per: 0.06,  fmt: pct, color: "#3fe08a", glow: "rgba(63,224,138,0.7)", desc: "최대 체력이 증가합니다.",
+    skill: { key: "undying", name: SN.undying, tiers: [0.3, 0.45, 0.6], text: (v) => `쓰러질 피해를 받으면 판마다 1번, 체력 ${p0(v)}로 버티고 ${RS.undyingInvuln}초간 무적`, short: (v) => `체력 ${p0(v)}` } },
+  { id: "swift", name: "신속의 룬", stat: "이동 속도",    glyph: "ᚱ", per: 0.025, fmt: pct, color: "#5ad7ff", glow: "rgba(90,215,255,0.7)", desc: "이동 속도가 빨라집니다.",
+    skill: { key: "desperate", name: SN.desperate, tiers: [0.2, 0.3, 0.4], text: (v) => `내 체력이 ${p0(RS.desperateHp)} 이하일 때 이동 속도 +${p0(v)}`, short: (v) => `+${p0(v)}` } },
+  { id: "fury",  name: "광폭의 룬", stat: "공격 속도",    glyph: "ᛉ", per: 0.03,  fmt: pct, color: "#ffb02e", glow: "rgba(255,176,46,0.7)", desc: "공격 속도가 빨라집니다.",
+    skill: { key: "frenzy", name: SN.frenzy, tiers: [5, 8, 10], text: (v) => `적을 처치할 때마다 공격 속도 +${p0(RS.frenzyPer)} 중첩 (최대 ${v}중첩 = +${p0(v * RS.frenzyPer)} · 마지막 처치 후 ${RS.frenzyDur}초 유지)`, short: (v) => `${v}중첩` } },
+  { id: "ward",  name: "수호의 룬", stat: "받는 피해",    glyph: "ᛞ", per: 0.025, fmt: (v) => `-${Math.round(v * 1000) / 10}%`, color: "#b48cff", glow: "rgba(180,140,255,0.7)", desc: "적에게 받는 피해가 감소합니다.",
+    skill: { key: "aegis", name: SN.aegis, tiers: [15, 11, 8], text: (v) => `${v}초마다 피해를 한 번 완전히 막아 내는 결계가 생깁니다`, short: (v) => `${v}초` } },
+  { id: "regen", name: "재생의 룬", stat: "초당 회복",    glyph: "ᛚ", per: 0.4,   fmt: (v) => `+${Math.round(v * 10) / 10}/s`, color: "#ff6fb0", glow: "rgba(255,111,176,0.7)", desc: "매 초 체력이 자연 회복됩니다.",
+    skill: { key: "firstAid", name: SN.firstAid, tiers: [0.2, 0.3, 0.4], text: (v) => `체력이 ${p0(RS.firstAidHp)} 이하로 떨어지면 최대 체력의 ${p0(v)}를 즉시 회복 (재사용 ${RS.firstAidCd}초)`, short: (v) => `${p0(v)} 회복` } },
 ];
 export const RUNE_BY_ID = Object.fromEntries(RUNES.map((r) => [r.id, r])) as Record<RuneId, RuneDef>;
+/** 스킬 키 → 룬(엔진 HUD·빌드 화면에서 이름·색을 찾을 때) */
+export const RUNE_BY_SKILL = Object.fromEntries(RUNES.map((r) => [r.skill.key, r])) as Record<RuneSkillKey, RuneDef>;
+export { RUNE_SKILL_LV, runeSkillTier };
+/** 각인 레벨에서의 스킬 수치(잠겨 있으면 0) */
+export function runeSkillValue(id: RuneId, lv: number): number {
+  const t = runeSkillTier(lv);
+  return t ? RUNE_BY_ID[id].skill.tiers[t - 1] : 0;
+}
+/** 진행 데이터 → 엔진에 넘길 룬 스킬(깨어난 것만) */
+export function runeSkillOpts(p: Progress): RuneSkillOpts {
+  const out: RuneSkillOpts = {};
+  for (const r of RUNES) { const v = runeSkillValue(r.id, p.runes[r.id]); if (v) out[r.skill.key] = v; }
+  return out;
+}
 
 /** 현재 레벨 → 다음 레벨 강화 비용 */
 export function runeCost(lv: number): { shards: number; gold: number } {
@@ -187,7 +213,7 @@ export function runePower(p: Progress, charId?: string): number {
   return base + hero;
 }
 
-/** 엔진 옵션에 룬 효과 적용(공용 룬 + 해당 영웅의 전용 룬) */
+/** 엔진 옵션에 룬 효과 적용(공용 룬 스탯·스킬 + 해당 영웅의 전용 룬) */
 export function applyRunes(o: EngineOptions, p: Progress = loadProgress()): EngineOptions {
   const h = o.charId ? heroStatTotal(p, o.charId) : {};
   const g = (k: HeroStat) => h[k] ?? 0;
@@ -201,6 +227,7 @@ export function applyRunes(o: EngineOptions, p: Progress = loadProgress()): Engi
     regenPerSec: runeTotal(p, "regen") + g("regen"),
     critChance: g("crit"), lifesteal: g("lifesteal"), killHeal: g("killHeal"),
     skillDmgMult: 1 + g("skill"), cooldownMult: Math.max(0.5, 1 - g("cdr")), xpMult: 1 + g("xp"), bossDmgMult: 1 + g("boss"),
+    runeSkills: runeSkillOpts(p),
   };
 }
 

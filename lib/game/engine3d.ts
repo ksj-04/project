@@ -45,6 +45,7 @@ import { buildStageWorld } from "./stageLandmarks";
 import { buildTrialWorld, trialHeight, TRIAL_ARENA, TRIAL_NAME, TRIAL_PRESET, TRIAL_SUN_DIR } from "./trialWorld";
 import { SPECIALS, SPECIAL_BY_ID, AFFIXES, AFFIX_BY_ID, SURV_EVENTS, SURV_EVENT_BY_ID, type SpecialKind, type AffixId, type SurvEventKind, type EventHud } from "./mobs";
 import { TUT_STEPS } from "./tutorial";
+import { RS, RUNE_SKILL_NAME, type RuneSkillOpts } from "./runeSkills";
 
 // 툰 외곽선(OutlineEffect)으로 씬을 렌더해 컴포저 버퍼에 쓰는 커스텀 패스.
 // 이후 UnrealBloomPass가 발광을 합성한다.
@@ -82,7 +83,10 @@ export interface Hud3D {
   minimap: { px: number; pz: number; r: number; yaw: number; dots: MiniDot[] };
   event: EventHud | null; // 오래 생존하기 전장 이벤트(추적 창)
   tut: { i: number; prog: number; done: boolean } | null; // 튜토리얼 단계(lib/game/tutorial.ts TUT_STEPS 번호) · 목표 진행 · 달성 여부
+  runes: RuneHud | null; // 룬 스킬 상태(HUD 표식) — 상태가 있는 스킬을 하나도 안 가졌으면 null
 }
+/** 룬 스킬 HUD — 가진 스킬만 채운다. aegis·firstAid = 충전 0~1(1 = 준비됨) */
+export interface RuneHud { undying?: boolean; rush?: boolean; frenzy?: { n: number; max: number }; aegis?: number; firstAid?: number; }
 export interface Upgrade3D { id: string; title: string; description: string; icon: string; rarity: Rarity; }
 export interface ShopItem { id: string; title: string; description: string; icon: string; cost: number; level: number; maxLevel: number; }
 /** 일시정지 화면 '보유 버프' 항목 — stacks=중첩(레벨) 수, max=최대(0이면 무제한) */
@@ -126,6 +130,7 @@ export interface EngineOptions {
   cooldownMult?: number;     // 캐릭터 스킬 재사용 대기시간 배율
   xpMult?: number;           // 경험치 획득 배율
   bossDmgMult?: number;      // 보스·중간보스 대상 피해 배율
+  runeSkills?: RuneSkillOpts; // 공용 룬 스킬(각인 Lv 4·7·10에서 깨어남) — lib/game/runeSkills.ts
   // 주간 도전(시련) 보정 — lib/game/weekly.ts
   enemyHpMult?: number;      // 적 체력 배율(보스 포함)
   enemyDmgMult?: number;     // 적 공격력 배율(보스 포함)
@@ -456,6 +461,13 @@ export class Engine3D {
   private nextBossTime = 300; private boss: Enemy | null = null;
   private survival = false; private dmgTakenMult = 1; private regen = 0; private regenHudT = 0;
   private critBonus = 0; private lifesteal = 0; private killHeal = 0; private xpMult = 1; private bossDmgMult = 1;
+  // 공용 룬 스킬(lib/game/runeSkills.ts) — rs = 깨어난 스킬 수치, 나머지는 판 동안의 상태
+  private rs: RuneSkillOpts = {};
+  private rsUndyingUsed = false;            // 불굴의 의지: 이번 판에 썼는지
+  private rsRushOn = false;                 // 궁지의 질주: 지금 발동 중인지(켜지는 순간 알림)
+  private rsFrenzy = 0; private rsFrenzyT = 0; // 전투 광란: 중첩 수 · 남은 유지 시간
+  private rsAegisT = 0;                     // 수호 결계: 다시 차오르기까지 남은 시간(0 = 준비됨)
+  private rsFirstAidT = 0;                  // 응급 치유: 재사용 대기 남은 시간(0 = 준비됨)
   private chapter = 1; private themeIndex = 0; private enemyUid = 1;
 
   private portal: {
@@ -583,6 +595,7 @@ export class Engine3D {
     this.dmgTakenMult = opts.damageTakenMult ?? 1; this.regen = opts.regenPerSec ?? 0;
     this.critBonus = opts.critChance ?? 0; this.lifesteal = opts.lifesteal ?? 0; this.killHeal = opts.killHeal ?? 0;
     this.xpMult = opts.xpMult ?? 1; this.bossDmgMult = opts.bossDmgMult ?? 1;
+    this.rs = { ...(opts.runeSkills ?? {}) };
     this.themeIndex = opts.startTheme != null ? ((opts.startTheme % THEMES.length) + THEMES.length) % THEMES.length : Math.floor(Math.random() * THEMES.length);
     // 오래 생존하기: 전용 대형 맵 「태초의 왕국」 — 초원(높이맵) 파이프라인 위에 반경 220의 광역 월드 + 왕국 랜드마크
     if (this.survival) { this.themeIndex = 0; this.realm = true; this.arena = REALM_ARENA; this.hmN = 400; }
@@ -3394,7 +3407,7 @@ export class Engine3D {
     const stats: StatInfo[] = [
       { key: "hp", label: "체력", value: `${Math.max(0, Math.round(this.hp))} / ${this.maxHp}`, up: this.maxHp > 100 },
       { key: "dmg", label: "공격력", value: pct(this.damageMult), up: this.damageMult > 1.001 },
-      { key: "aspd", label: "공격 속도", value: pct(this.fireRateMult), up: this.fireRateMult > 1.001 },
+      { key: "aspd", label: "공격 속도", value: pct(this.aspd()), up: this.aspd() > 1.001 },
       { key: "skill", label: "스킬 피해", value: pct(this.skills.skillMul), up: this.skills.skillMul > 1.001 },
       { key: "crit", label: "치명타 확률", value: `${Math.round(crit * 100)}%`, up: crit > 0 },
       { key: "cd", label: "재사용 대기", value: pct(this.skills.cdMul), up: this.skills.cdMul < 0.999 },
@@ -3411,6 +3424,14 @@ export class Engine3D {
     if (this.bossDmgMult > 1.001) stats.push({ key: "boss", label: "보스 피해", value: pct(this.bossDmgMult), up: true });
     if (m.pierce > 0) stats.push({ key: "pierce", label: "관통", value: `+${m.pierce}`, up: true });
     if (m.ricochet > 0) stats.push({ key: "rico", label: "도탄", value: `+${m.ricochet}`, up: true });
+    // 공용 룬 스킬(깨어난 것만) — 지금 상태(준비·재사용 대기·중첩)
+    const rs = this.rs, N = RUNE_SKILL_NAME, ready = (t: number) => (t > 0 ? `${Math.ceil(t)}초` : "준비");
+    if (rs.execute) stats.push({ key: "rs_ex", label: N.execute, value: `+${pct(rs.execute)}`, up: true });
+    if (rs.undying) stats.push({ key: "rs_un", label: N.undying, value: this.rsUndyingUsed ? "사용함" : "대기", up: !this.rsUndyingUsed });
+    if (rs.desperate) stats.push({ key: "rs_de", label: N.desperate, value: `+${pct(rs.desperate)}`, up: this.rsRushOn });
+    if (rs.frenzy) stats.push({ key: "rs_fr", label: N.frenzy, value: `${this.rsFrenzy}/${rs.frenzy}중첩`, up: this.rsFrenzy > 0 });
+    if (rs.aegis) stats.push({ key: "rs_ae", label: N.aegis, value: ready(this.rsAegisT), up: this.rsAegisT <= 0 });
+    if (rs.firstAid) stats.push({ key: "rs_fa", label: N.firstAid, value: ready(this.rsFirstAidT), up: this.rsFirstAidT <= 0 });
     return { buffs, stats };
   }
   buyShopItem(id: string): boolean { const it = this.shop.find((s) => s.id === id); if (!it || it.level >= it.max) return false; const cost = Math.round(it.base * (it.level + 1)); if (this.gold < cost) return false; this.gold -= cost; it.level++; it.apply(); this.sfx.play("coin"); this.pushHud(); return true; }
@@ -3486,6 +3507,7 @@ export class Engine3D {
       this.hp = Math.min(this.maxHp, this.hp + this.regen * this.mod.heal * dt);
       if ((this.regenHudT -= dt) <= 0) { this.regenHudT = 0.5; this.pushHud(); }
     }
+    this.updateRuneSkills(dt);
     if (this.demo || this.autopilot) this.demoPilot(dt);
     this.updatePlayer(dt); this.updateCoverLod(dt); this.updateSpawns(dt); this.updateWeapons(dt);
     this.updateProjectiles(dt); this.updateEnemies(dt); this.updateShocks(dt); this.updateBossFx(dt); this.updatePickups(dt);
@@ -3504,6 +3526,58 @@ export class Engine3D {
     if (this.tutorial) this.updateTutorial(dt);
     if (this.hp <= 0 && !this.demo && !this.tutorial) this.endGame();
   }
+  // ----- 공용 룬 스킬(lib/game/runeSkills.ts) -----
+  /** 궁지의 질주: 체력이 낮으면 이동 속도 배율 */
+  private rushMul(): number { const v = this.rs.desperate; return v && this.hp > 0 && this.hp <= this.maxHp * RS.desperateHp ? 1 + v : 1; }
+  /** 실제 공격 속도 = 기본·강화 배율 × 전투 광란 중첩 */
+  private aspd(): number { return this.fireRateMult * (1 + this.rsFrenzy * RS.frenzyPer); }
+  private updateRuneSkills(dt: number) {
+    if (this.rsFrenzyT > 0 && (this.rsFrenzyT -= dt) <= 0) this.rsFrenzy = 0; // 전투 광란: 마지막 처치 후 유지 시간이 끝나면 중첩 소멸
+    if (this.rsAegisT > 0 && (this.rsAegisT -= dt) <= 0) { // 수호 결계: 다시 차오름
+      const p = this.player.position; this.vfx.shockwave(p.x, p.y + 0.15, p.z, 1.6, 0xb48cff, { life: 0.45 });
+    }
+    if (this.rsFirstAidT > 0) this.rsFirstAidT -= dt;
+    if (this.rs.desperate) { // 궁지의 질주: 켜지는 순간 알림 + 발동 중엔 발밑 잔상
+      const on = this.rushMul() > 1, p = this.player.position;
+      if (on && !this.rsRushOn) { this.spawnHitText(p.clone(), `${RUNE_SKILL_NAME.desperate}!`, "#5ad7ff"); this.pushHud(); }
+      else if (!on && this.rsRushOn) this.pushHud();
+      this.rsRushOn = on;
+      if (on && this.movingNow && Math.random() < 0.6) this.vfx.emit(p.x + (Math.random() - 0.5) * 0.6, p.y + 0.25, p.z + (Math.random() - 0.5) * 0.6, 0, 0.6, 0, { life: 0.45, size: 0.26, size1: 0.02, color: 0x5ad7ff, color1: 0x1a5aff, hdr: 1.8 });
+    }
+  }
+  /** 수호 결계: 차 있으면 이번 피해를 막고 true */
+  private runeAegisBlock(): boolean {
+    if (!this.rs.aegis || this.rsAegisT > 0) return false;
+    this.rsAegisT = this.rs.aegis; this.invuln = 0.5;
+    const p = this.player.position;
+    this.spawnHitText(p.clone(), "결계!", "#c8a8ff"); this.vfx.shockwave(p.x, p.y + 1, p.z, 2.6, 0xb48cff, { hot: 0xffffff, life: 0.5 });
+    this.sfx.blip(980, 0.1, "triangle", 0.05); this.pushHud();
+    return true;
+  }
+  /** 피해를 받은 직후 — 불굴의 의지(쓰러짐 방지) → 응급 치유(위험 체력 즉시 회복) */
+  private runeAfterHurt() {
+    const p = this.player.position;
+    if (this.hp <= 0 && this.rs.undying && !this.rsUndyingUsed && !this.tutorial) {
+      this.rsUndyingUsed = true; this.hp = this.maxHp * this.rs.undying; this.invuln = RS.undyingInvuln;
+      this.announce(RUNE_SKILL_NAME.undying, "#3fe08a"); this.vfx.pillar(p.x, p.y, p.z, 1.4, 5, 0x3fe08a, { hot: 0xeaffef, life: 0.9 });
+    }
+    if (this.hp > 0 && this.rs.firstAid && this.rsFirstAidT <= 0 && this.hp <= this.maxHp * RS.firstAidHp && this.mod.heal > 0) {
+      this.rsFirstAidT = RS.firstAidCd;
+      this.hp = Math.min(this.maxHp, this.hp + this.maxHp * this.rs.firstAid * this.mod.heal);
+      this.spawnHitText(p.clone(), `${RUNE_SKILL_NAME.firstAid}!`, "#ff8fc4"); this.vfx.circle(p.x, p.y + 0.1, p.z, 2.2, 0xff6fb0, { hot: 0xffe0ef, life: 0.7 });
+    }
+  }
+  /** HUD 표식용 상태 — 상태가 있는 스킬(불굴·질주·광란·결계·응급)만 */
+  private runeHud(): RuneHud | null {
+    const s = this.rs, h: RuneHud = {};
+    if (s.undying) h.undying = !this.rsUndyingUsed;
+    if (s.desperate) h.rush = this.rsRushOn;
+    if (s.frenzy) h.frenzy = { n: this.rsFrenzy, max: s.frenzy };
+    if (s.aegis) h.aegis = this.rsAegisT > 0 ? 1 - this.rsAegisT / s.aegis : 1;
+    if (s.firstAid) h.firstAid = this.rsFirstAidT > 0 ? 1 - this.rsFirstAidT / RS.firstAidCd : 1;
+    return Object.keys(h).length ? h : null;
+  }
+
   // 데모(메뉴 배경) 자동 조종: 천천히 배회 + 카메라 회전 + 무적
   private demoPilot(dt: number) {
     this.camYaw += dt * 0.18;
@@ -3530,7 +3604,7 @@ export class Engine3D {
     this.sprinting = this.sprintHeld && moving && this.stamina > 0.02;
     if (this.sprinting) this.stamina = Math.max(0, this.stamina - dt * 0.5);
     else this.stamina = Math.min(1, this.stamina + dt * 0.35);
-    const spd = this.moveSpeed * (this.sprinting ? 1.7 : 1) * (this.playerSlowT > 0 ? 0.55 : 1); // 보스 빙결 시 감속
+    const spd = this.moveSpeed * (this.sprinting ? 1.7 : 1) * (this.playerSlowT > 0 ? 0.55 : 1) * this.rushMul(); // 보스 빙결 시 감속 · 궁지의 질주(룬)
     if (moving) {
       move.normalize();
       let step = spd * dt;
@@ -4770,7 +4844,7 @@ export class Engine3D {
       if (w.type === "melee") { this.updateMelee(w, dt); continue; }
       w.timer -= dt; if (w.timer > 0) continue;
       const target = this.nearestEnemy(this.detectRange); if (!target) { w.timer = 0.05; continue; }
-      const st = this.weaponStats(w.type, w.level); w.timer = st.interval / this.fireRateMult;
+      const st = this.weaponStats(w.type, w.level); w.timer = st.interval / this.aspd();
       const base = new THREE.Vector3().subVectors(target.obj.position, this.player.position); base.y = 0; base.normalize();
       const count = st.count + this.extraProjectiles; const start = -st.arc * (count - 1) * 0.5;
       for (let i = 0; i < count; i++) this.fire(w.type, base.clone().applyAxisAngle(UP, start + st.arc * i), st.damage, st.speed, st.life, st.pierce);
@@ -4838,7 +4912,7 @@ export class Engine3D {
   private updateMelee(w: Weapon, dt: number) {
     w.timer -= dt; if (w.timer > 0) return;
     const interval = Math.max(0.35, 0.82 - w.level * 0.04);
-    w.timer = interval / this.fireRateMult;
+    w.timer = interval / this.aspd();
     const range = 4.0 + w.level * 0.25 + this.skills.mods.meleeRange, dmg = (16 + w.level * 7) * this.damageMult;
     const x = this.player.position.x, z = this.player.position.z;
     // 가장 가까운 적을 향해 회전(정지 중일 때)
@@ -5399,6 +5473,7 @@ export class Engine3D {
     let d = dmg; let crit = false;
     if (!quiet) { d = this.skills.modifyDamage(e, d); const cc = this.skills.mods.crit + this.critBonus; if (cc > 0 && Math.random() < cc) { d *= 2; crit = true; } }
     if (e.isBoss || e.isMini) d *= this.bossDmgMult; // 영웅 룬: 보스 피해
+    if (this.rs.execute && e.hp <= e.maxHp * RS.executeHp) d *= 1 + this.rs.execute; // 힘의 룬 스킬: 처형자
     if (this.ability === "assassin" && Math.random() < 0.28) { d *= 2.8; crit = true; } // 그림자 암살자 치명타
     if (this.ability === "brawler") d *= 1 + (1 - this.hp / this.maxHp) * 1.4; // 격투가: 체력 낮을수록 강함
     if (this.ability === "onepunch" && !e.isBoss) { d = e.maxHp + 99999; crit = true; knock.multiplyScalar(2.6); } // 원펀맨: 펀치로 공중에 날려 삭제
@@ -7227,6 +7302,7 @@ export class Engine3D {
     if (e.special === "bomber" && e.aiS !== 2) this.bomberBlast(e, false); // 먼저 쓰러뜨리면 그 자리에서 터져 주변 몬스터만 다침
     if (e.special === "treasure") this.goldShower(e.obj.position.x, e.obj.position.z, 14, 5 + this.chapter * 2); // 보물 고블린: 금화 더미(+열쇠는 dropsKey)
     if (this.killHeal > 0) this.hp = Math.min(this.maxHp, this.hp + this.killHeal); // 영웅 룬: 처치 회복
+    if (this.rs.frenzy) { this.rsFrenzy = Math.min(this.rs.frenzy, this.rsFrenzy + 1); this.rsFrenzyT = RS.frenzyDur; } // 광폭의 룬 스킬: 전투 광란
     if (this.ability === "void" && !e.isBoss) this.voidGauge++; // 블랙홀 게이지 충전
     if (this.ability === "rift" && !e.isBoss) this.collapseGauge++; // 차원 붕괴 게이지 충전
     if (this.ability === "onepunch" && this.opEvolved && this.opUltTimer <= 0 && !e.isBoss) this.opUltGauge++; // 멸망의 주먹 게이지 충전(궁극기 중에는 정지)
@@ -7247,10 +7323,12 @@ export class Engine3D {
     // 성기사: 보호막이 피해를 막고 신성 폭발
     if (this.shield > 0) { this.shield = 0; this.invuln = 0.6; this.playerBlast(this.player.position.x, this.player.position.z, 6, 30 * this.damageMult, 0xffe6a3); this.spawnHitText(this.player.position.clone(), "방어!", "#ffe6a3"); this.abTimerA = 4; return; }
     if (this.ability === "assassin" && Math.random() < 0.24) { this.spawnHitText(this.player.position.clone(), "회피!", "#9fe6ff"); this.invuln = 0.25; return; } // 그림자 암살자 회피
+    if (this.runeAegisBlock()) return; // 수호의 룬 스킬: 수호 결계(회피가 먼저 — 회피한 공격엔 결계를 쓰지 않음)
     dmg = this.skills.onHurt(dmg) * this.dmgTakenMult; // 철벽(피해 감소·반격) + 수호의 룬
     this.hp -= dmg; this.invuln = 0.3;
     if (this.tutorial) this.hp = Math.max(this.hp, this.maxHp * 0.3); // 훈련장: 맞아도 쓰러지지 않음(아픈 건 보여 줌)
     if (this.hp <= 0) { const rw = this.skills.tryRewind(); if (rw > 0) { this.hp = this.maxHp * rw; this.invuln = 2; this.announce(this.skills.reviveLabel, this.skills.reviveLabel === "되감기" ? "#b9a8ff" : "#ff4a6a"); } }
+    this.runeAfterHurt(); // 생명의 룬 스킬: 불굴의 의지(영웅 부활이 먼저) · 재생의 룬 스킬: 응급 치유
     this.spawnBurst(new THREE.Vector3(this.player.position.x, this.player.position.y + 1, this.player.position.z), 0xff4444, 6, 4); this.sfx.play("hurt");
     this.pushHud();
   }
@@ -7710,6 +7788,7 @@ export class Engine3D {
       minimap: { px: this.player.position.x, pz: this.player.position.z, r: this.arena, yaw: this.camYaw, dots },
       event: this.evHud(),
       tut: this.tutorial ? { i: this.tutI, prog: this.tutProg, done: this.tutDone } : null,
+      runes: this.runeHud(),
     });
   }
 

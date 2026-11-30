@@ -178,15 +178,15 @@ export function TutorialGuide({ index, prog, done, compact, touch, onNext, onFin
   );
 }
 
-/** 화면 위 가운데 「튜토리얼 건너뛰기」 */
-export function TutSkipButton({ onClick }: { onClick: () => void }) {
+/** 화면 위 가운데 「튜토리얼 건너뛰기」 — 비회원 체험판도 같은 모양(label·z 만 바꿔서) 쓴다 */
+export function TutSkipButton({ onClick, label = "튜토리얼 건너뛰기", z = "z-30" }: { onClick: () => void; label?: string; z?: "z-30" | "z-[70]" }) {
   return (
     <button type="button" onClick={onClick}
       // 좁은·중간 화면: 왼쪽 위 유닛 프레임 바로 아래 / 넓은 화면(lg): 위 가운데
-      className="pointer-events-auto absolute left-1.5 top-[92px] z-30 p-[1px] transition hover:brightness-125 sm:left-3 sm:top-[136px] lg:left-1/2 lg:top-3 lg:-translate-x-1/2"
+      className={`pointer-events-auto absolute left-1.5 top-[92px] ${z} p-[1px] transition hover:brightness-125 sm:left-3 sm:top-[136px] lg:left-1/2 lg:top-3 lg:-translate-x-1/2`}
       style={{ clipPath: chamfer(6), background: "linear-gradient(180deg,#7a6440,#2a1d0e)" }}>
       <span className="flex items-center gap-2 px-3.5 py-1.5 text-[12.5px] font-bold tracking-[0.1em]" style={{ clipPath: chamfer(5), background: "rgba(14,11,8,0.88)", color: "#e0cfa6", fontFamily: TITLE_FONT }}>
-        튜토리얼 건너뛰기
+        {label}
         <svg viewBox="0 0 14 10" className="h-2.5 w-3.5" aria-hidden><path d="M1 1l4.5 4L1 9zM7 1l4.5 4L7 9z" fill="#b89a66" /><path d="M12.6 1v8" stroke="#b89a66" strokeWidth="1.4" /></svg>
       </span>
     </button>

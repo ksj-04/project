@@ -58,6 +58,12 @@ const GRADE: Record<Grade, { label: string; ring: string; text: string; plate: s
 
 const emptySave = (): SaveData => defaultSave();
 
+// 비회원 체험판 — 처음 온 방문자는 가입 없이 1스테이지를 한 판. 체험을 마쳤거나(판 종료·건너뛰기) 로그인한 적이 있으면
+// 다음 방문부터는 바로 로그인 화면(로그인 화면의 「가입 없이 한 판 해보기」로 다시 할 수 있음)
+const TRIAL_SEEN_KEY = "pandus_trial_seen";
+function trialSeen(): boolean { try { return window.localStorage.getItem(TRIAL_SEEN_KEY) === "1"; } catch { return false; } }
+function markTrialSeen() { try { window.localStorage.setItem(TRIAL_SEEN_KEY, "1"); } catch { /* 저장 불가(사생활 보호 모드 등) — 다음 방문에 다시 체험 */ } }
+
 export default function Home() {
   const [save, setSave] = useState<SaveData>(emptySave);
   const [screen, setScreen] = useState<Screen>("menu");
@@ -68,6 +74,10 @@ export default function Home() {
   const [pullMilestones, setPullMilestones] = useState<number[]>([]);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  // 비회원 체험판 진행 중 여부 · 체험 후 로그인 화면이 열 탭
+  const [guestPlay, setGuestPlay] = useState(false);
+  const [guestKey, setGuestKey] = useState(0);
+  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
   const [progress, setProgress] = useState<Progress | null>(null);
   // 이번 판 종류 — stage: 스테이지 / survival: 오래 생존하기 / challenge: 주간 도전(시련 조건은 시작 시점에 고정)
   const [runMode, setRunMode] = useState<"stage" | "survival" | "challenge">("stage");
@@ -83,6 +93,7 @@ export default function Home() {
   const [recovery, setRecovery] = useState<{ code: string; reason: "signup" | "reset" | "issue" | "first" } | null>(null);
   // 서버에서 받은 계정 데이터로 게임 상태 구성(로그인·세션 복원 공통)
   const enter = (u: SessionUser, serverSave: unknown, serverProgress: unknown) => {
+    markTrialSeen(); setGuestPlay(false); setAuthMode("login"); // 로그인한 적이 있으면 로그아웃 뒤에도 체험판 대신 로그인 화면
     setActiveUser(u.username, u.isAdmin, serverSave);
     setProgressCache(serverProgress);
     setExpired(false);
@@ -153,12 +164,21 @@ export default function Home() {
   useEffect(() => {
     purgeLegacyLocalData();
     let alive = true;
-    void fetchMe().then((me) => { if (!alive) return; if (me) enter(me.user, me.save, me.progress); setAuthReady(true); });
+    void fetchMe().then((me) => {
+      if (!alive) return;
+      if (me) enter(me.user, me.save, me.progress);
+      // 로그인 전 첫 방문 → 가입 요구 대신 체험판부터(#signup 링크로 온 사람은 가입 화면으로)
+      else if (!trialSeen() && window.location.hash !== "#signup") setGuestPlay(true);
+      setAuthReady(true);
+    });
     return () => { alive = false; };
   }, []);
   // 사이트 음악/메뉴 효과음 — 게임 플레이 중엔 음악을 내리고, 메뉴로 돌아오면 다시 재생
   useEffect(() => { menuAudio.install(); }, []);
-  useEffect(() => { menuAudio.setScene(screen !== "game" && screen !== "tutorial"); }, [screen]);
+  useEffect(() => { menuAudio.setScene(screen !== "game" && screen !== "tutorial" && !guestPlay); }, [screen, guestPlay]);
+  // 체험판 시작(로그인 화면의 「가입 없이 한 판 해보기」) / 끝(건너뛰기·판 종료 후 회원가입·로그인 버튼) → 해당 탭의 로그인 화면
+  const startTrial = () => { setGuestKey((n) => n + 1); setGuestPlay(true); };
+  const endTrial = (mode: "login" | "signup") => { markTrialSeen(); setAuthMode(mode); setGuestPlay(false); };
   const startRun = (mode: "stage" | "survival" | "challenge") => {
     setRunMode(mode); setRunCh(mode === "challenge" ? challengeFor(weekKey()) : null);
     setRunKey((n) => n + 1); setScreen("game");
@@ -190,7 +210,22 @@ export default function Home() {
       <SiteFooter plain intro className="relative z-[1] mb-4 mt-[20vh] px-4" />
     </main>
   );
-  if (!user) return <><AuthScreen onAuth={handleAuth} /><div className="fixed right-3 top-3 z-50"><SoundToggle /></div></>;
+  if (!user) {
+    // 비회원 체험판 — 1스테이지(초원 평원) · 기본 영웅 Lv1 · 룬 없음. 서버(판 기록·랭킹·보상)는 부르지 않는다(로그인 전이라 401)
+    if (guestPlay) {
+      const char = getCharacter(STARTER_ID), first = STAGES[0];
+      return (
+        <Game3D
+          key={`guest-${guestKey}`}
+          opts={{ ...applyRunes(buildEngineOptions(char, 1)), startTheme: first.theme, startChapter: first.startChapter }}
+          loadInfo={{ mode: "stage", artId: first.id, kicker: "체험 플레이 · 제 1 전장", title: first.name, desc: "가입 없이 한 판 — 영웅이 쓰러질 때까지 싸워 보세요. 체험 기록은 저장되지 않습니다.", danger: first.difficulty, heroId: char.id, heroLevel: 1 }}
+          onResult={() => { markTrialSeen(); return null; }} // 한 판을 끝까지 했으면 결과 창에서 탭을 닫아도 다음엔 로그인 화면
+          guest={{ onAuth: endTrial }}
+        />
+      );
+    }
+    return <><AuthScreen initialMode={authMode} onAuth={handleAuth} onTrial={startTrial} /><div className="fixed right-3 top-3 z-50"><SoundToggle /></div></>;
+  }
 
   // 훈련장(튜토리얼) — 주간 도전 투기장 맵에서 교관이 조작·기능을 하나씩. 판 기록(서버 run)은 남기지 않는다
   if (screen === "tutorial") {

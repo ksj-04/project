@@ -1328,7 +1328,7 @@ export class SkillRuntime {
     }
   }
 
-  // ========================= 원펀맨 =========================
+  // ========================= 일격의 지배자(onepunch) =========================
   private upOnepunch(dt: number, px: number, py: number, pz: number, gy: number) {
     const v = this.h.vfx, P = this.P;
     let n = this.L("op_barrage");
@@ -1399,7 +1399,7 @@ export class SkillRuntime {
       }
     }
     // ----- 전설 -----
-    n = this.L("op_l_one"); // 원 펀치: 보스 최대 체력 비례 — 하늘이 갈라지는 일격
+    n = this.L("op_l_one"); // 절대 일격: 보스 최대 체력 비례 — 하늘이 갈라지는 일격
     if (n && this.tick("op_l_one", 12 - 2 * n, dt)) {
       let tg: SkEnemy | null = null, best = -1;
       for (const e of this.h.enemies()) { const dx = e.obj.position.x - px, dz = e.obj.position.z - pz, d2 = dx * dx + dz * dz; if (d2 > 18 * 18) continue; const sc = (e.isBoss ? 1e9 : 0) + e.maxHp; if (sc > best) { best = sc; tg = e; } }
@@ -1426,7 +1426,7 @@ export class SkillRuntime {
         });
       }
     }
-    n = this.L("op_l_flurry"); // 진심 연속 펀치: 전방 초고속 주먹 세례
+    n = this.L("op_l_flurry"); // 패왕 연권: 전방 초고속 주먹 세례
     if (n && this.tick("op_l_flurry", 6.2 - 0.8 * n, dt)) {
       if (!this.near(22)) this.retry("op_l_flurry");
       else {
@@ -1446,7 +1446,7 @@ export class SkillRuntime {
         v.circle(px, gy, pz, 4, P.c, { hot: 0xffffff, life: 1.5, spin: 10, int: 2.2 });
       }
     }
-    n = this.L("op_l_flip"); // 대지 뒤집기
+    n = this.L("op_l_flip"); // 지각 붕괴
     if (n && this.tick("op_l_flip", 10.5 - n, dt)) {
       const R = 18 + 2 * n; if (!this.near(R)) this.retry("op_l_flip");
       else {
@@ -2153,7 +2153,7 @@ export class SkillRuntime {
         }
         break;
       }
-      // ───────────── 원펀맨 ─────────────
+      // ───────────── 일격의 지배자(onepunch) ─────────────
       case "onepunch": {
         n = this.L("op_l_meteor"); // 유성 낙하 정권
         if (n && this.tick("op_l_meteor", 11 - n, dt)) {
@@ -2184,7 +2184,7 @@ export class SkillRuntime {
             }
           }
         }
-        n = this.L("op_l_clap"); // 천지 박수
+        n = this.L("op_l_clap"); // 쌍장 파천
         if (n && this.tick("op_l_clap", 10 - n, dt)) {
           if (!this.near(24)) this.retry("op_l_clap");
           else {

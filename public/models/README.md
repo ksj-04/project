@@ -34,7 +34,7 @@ public/models/<캐릭터id>/death.fbx    ← 선택 (추후 게임오버 연출�
 | brawler | 격투가 |
 | mechanic | 기계공학자 |
 | chrono | 시공의 방랑자 |
-| onepunch | 원펀맨 |
+| onepunch | 일격의 지배자 |
 | bloodmage | 혈마법사 |
 | void | 종말의 현신 |
 | rift | 차원파쇄자 |

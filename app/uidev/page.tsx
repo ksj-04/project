@@ -112,6 +112,7 @@ function UiDevInner() {
   if (s === "game") return <Game3D opts={{ preview: "monsters", charId: "knight", ability: "knight", startTheme: 0, maxHp: 999999 }} />;
   if (s === "load") return <LoadDemo />;
   if (s === "game-surv") return <Game3D opts={{ charId: "knight", ability: "knight", survival: true, maxHp: 999999 }} />; // 오래 생존하기 HUD(전장 이벤트 추적 창) 확인용
+  if (s === "game-runes") return <Game3D opts={{ charId: "knight", ability: "knight", startTheme: 0, runeSkills: { execute: 0.5, undying: 0.6, desperate: 0.4, frenzy: 10, aegis: 8, firstAid: 0.4 } }} />; // 룬 스킬 III단계 전부 — HUD 표식·발동 확인용(window.__eng)
   if (s === "game-load") return <Game3D loadInfo={{ mode: "stage", artId: "lava", kicker: "제 8 전장", title: "용암 지옥", desc: "작열하는 마그마의 최종 전장", danger: 4, heroId: "knight", heroLevel: 3 }} opts={{ charId: "knight", ability: "knight", startTheme: 3, startChapter: 8, maxHp: 999999 }} />;
   if (s === "game-tut") return <Game3D loadInfo={{ mode: "tutorial", artId: "trial", kicker: "기초 훈련", title: "훈련장", desc: "훈련 교관과 함께 이동 · 전투 · 성장의 기본을 하나씩 익힙니다.", danger: 0, heroId: "knight", heroLevel: 1 }} opts={{ charId: "knight", ability: "knight", tutorial: true }} onTutorialEnd={(c) => { (window as unknown as { __tutEnd?: boolean }).__tutEnd = c; }} />; // 튜토리얼(훈련장)
   if (s === "tour") return <TourDemo />; // 메뉴 안내(코치 마크)
