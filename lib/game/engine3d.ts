@@ -476,7 +476,7 @@ export class Engine3D {
     beamMats: THREE.ShaderMaterial[]; vortexMat: THREE.ShaderMaterial; rimMat: THREE.ShaderMaterial; glowMat: THREE.ShaderMaterial;
     pulse: THREE.MeshBasicMaterial[]; shards: THREE.Object3D[]; obelisks: { obj: THREE.Object3D; y: number; tip: THREE.Mesh }[];
     motes: THREE.Points; moteD: Float32Array; swirl: THREE.Points; swirlD: Float32Array; swirlMat: THREE.PointsMaterial;
-    bolts: THREE.LineSegments; boltMat: THREE.LineBasicMaterial; boltT: number;
+    bolts: THREE.LineSegments; boltMat: THREE.LineBasicMaterial; boltT: number; vis: number;
   } | null = null;
 
   private enemies: Enemy[] = []; private projectiles: Projectile[] = []; private pickups: Pickup[] = [];
@@ -7427,14 +7427,15 @@ export class Engine3D {
     const glowDisc = new THREE.Mesh(new THREE.CircleGeometry(5.6, 64), groundGlow);
     glowDisc.rotation.x = -Math.PI / 2; glowDisc.position.y = hg - 0.02; root.add(glowDisc);
 
-    // 2) 이중 빛기둥(넓은 외피 + 가는 심) — 위로 흐르는 줄무늬, 등장 순간 강한 섬광
+    // 2) 이중 빛기둥(넓은 외피 + 가는 심) — 위로 흐르는 줄무늬, 등장 순간 살짝 밝아짐
+    // (양면 가산 블렌딩이라 겹이 쌓이므로 섬광·세기를 낮게 — 높으면 Bloom 과 합쳐 화면을 하얗게 덮는다)
     const beamMats: THREE.ShaderMaterial[] = [];
-    for (const [r0, r1, hh, col, str] of [[2.7, 3.1, 20, 0xa46bff, 0.2], [0.55, 0.95, 26, 0xe0ccff, 0.34]] as const) {
+    for (const [r0, r1, hh, col, str] of [[2.7, 3.1, 20, 0xa46bff, 0.12], [0.55, 0.95, 26, 0xe0ccff, 0.2]] as const) {
       const m = new THREE.ShaderMaterial({
         transparent: true, depthWrite: false, blending: add, side: THREE.DoubleSide,
         uniforms: { uTime: { value: 0 }, uOpen: { value: 0 }, uFlash: { value: 1 }, uStr: { value: str }, uColor: { value: new THREE.Color(col) } },
         vertexShader: VS_UV,
-        fragmentShader: "uniform float uTime; uniform float uOpen; uniform float uFlash; uniform float uStr; uniform vec3 uColor; varying vec2 vUv; void main(){ float fade = pow(1.0 - vUv.y, 1.6); float streak = 0.5 + 0.5 * sin(vUv.x * 6.2832 * 12.0 + vUv.y * 8.0 - uTime * 4.0); float flow = 0.6 + 0.4 * sin(vUv.y * 30.0 - uTime * 6.0 + vUv.x * 6.2832 * 3.0); float a = fade * (uStr * streak * flow * uOpen + uFlash * 0.7); gl_FragColor = vec4(mix(uColor * 1.5, vec3(1.0), uFlash * 0.6), a); }",
+        fragmentShader: "uniform float uTime; uniform float uOpen; uniform float uFlash; uniform float uStr; uniform vec3 uColor; varying vec2 vUv; void main(){ float fade = pow(1.0 - vUv.y, 1.6); float streak = 0.5 + 0.5 * sin(vUv.x * 6.2832 * 12.0 + vUv.y * 8.0 - uTime * 4.0); float flow = 0.6 + 0.4 * sin(vUv.y * 30.0 - uTime * 6.0 + vUv.x * 6.2832 * 3.0); float a = fade * (uStr * streak * flow * uOpen + uFlash * 0.1); gl_FragColor = vec4(mix(uColor * 1.3, vec3(1.0), uFlash * 0.2), a); }",
       }); this.noOutline(m); beamMats.push(m);
       const beam = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, hh, 48, 1, true), m); beam.position.y = hg + hh / 2; root.add(beam);
     }
@@ -7470,10 +7471,10 @@ export class Engine3D {
     // 소용돌이 막: 도메인 워핑 fbm 나선 + 사건의 지평선(어두운 고리) + 하얀 핵 + 별 반짝임 + 다색 테두리
     const vortexMat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      uniforms: { uTime: { value: 0 }, uOpen: { value: 0 }, uNear: { value: 0 } },
+      uniforms: { uTime: { value: 0 }, uOpen: { value: 0 }, uNear: { value: 0 }, uVis: { value: 1 } },
       vertexShader: VS_UV,
       fragmentShader: [
-        "uniform float uTime; uniform float uOpen; uniform float uNear; varying vec2 vUv;",
+        "uniform float uTime; uniform float uOpen; uniform float uNear; uniform float uVis; varying vec2 vUv;",
         NOISE,
         "void main(){",
         "  vec2 p = vUv - 0.5; float r = length(p) * 2.0; if (r > uOpen) discard;",
@@ -7494,7 +7495,7 @@ export class Engine3D {
         "  col += hot * step(0.975, h(floor(sp))) * smoothstep(0.5, 0.0, length(fract(sp) - 0.5)) * 1.6;",
         "  float rim = smoothstep(uOpen - 0.24, uOpen, r);",
         "  col += mix(vio, cyan, 0.5 + 0.5 * sin(a * 3.0 + uTime * 2.0)) * rim * (1.8 + uNear);",
-        "  gl_FragColor = vec4(col * (1.25 + uNear * 0.35), smoothstep(uOpen, uOpen - 0.04, r));",
+        "  gl_FragColor = vec4(col * (1.25 + uNear * 0.35), smoothstep(uOpen, uOpen - 0.04, r) * uVis);",
         "}",
       ].join("\n"),
     }); this.noOutline(vortexMat);
@@ -7574,14 +7575,14 @@ export class Engine3D {
     this.portal = {
       group: root, x, z, t: 0, gy, hg, gate, ground, circle, circle2, gem,
       beamMats, vortexMat, rimMat, glowMat: groundGlow, pulse, shards, obelisks,
-      motes, moteD, swirl, swirlD, swirlMat, bolts, boltMat, boltT: 0,
+      motes, moteD, swirl, swirlD, swirlMat, bolts, boltMat, boltT: 0, vis: 1,
     };
     // 개방 연출: 빛기둥 섬광 + 충격파 + 화면 흔들림
-    this.vfx.pillar(x, y0 + hg, z, 3.4, 28, 0xa46bff, { hot: 0xffffff, life: 1.2 });
-    this.vfx.shockwave(x, y0 + hg, z, 10, 0xb37bff, { hot: 0xe6d2ff, life: 0.9 });
-    this.camShake = Math.min(1.2, this.camShake + 0.45);
-    this.spawnBurst(new THREE.Vector3(x, y0 + gy, z), 0xb37bff, 70, 11);
-    this.spawnBurst(new THREE.Vector3(x, y0 + hg + 0.3, z), 0x9fe6ff, 36, 7);
+    // (거대 빛기둥 섬광은 보스 사망 폭발과 겹쳐 화면을 하얗게 덮어서 뺐다 — 바닥 충격파 + 소량 입자만)
+    this.vfx.shockwave(x, y0 + hg, z, 9, 0xb37bff, { hot: 0xe6d2ff, life: 0.9, int: 1.4 });
+    this.camShake = Math.min(1.2, this.camShake + 0.2);
+    this.spawnBurst(new THREE.Vector3(x, y0 + gy, z), 0xb37bff, 26, 9);
+    this.spawnBurst(new THREE.Vector3(x, y0 + hg + 0.3, z), 0x9fe6ff, 14, 6);
     this.sfx.play("teleport", { vol: 0.9 });
   }
   private regenPortalBolts() {
@@ -7615,7 +7616,12 @@ export class Engine3D {
     p.gate.scale.setScalar(Math.max(0.001, elastic(kGate)));
     p.gate.position.y = p.hg + 0.6 + (p.gy - p.hg - 0.6) * out3(kGate) + Math.sin(t * 1.6) * 0.12 * open;
     const cam = this.camera.position; p.gate.rotation.y = Math.atan2(cam.x - p.x, cam.z - p.z); // 문은 카메라를 향해(수평 회전만)
-    p.vortexMat.uniforms.uTime.value = t; p.vortexMat.uniforms.uOpen.value = open; p.vortexMat.uniforms.uNear.value = near;
+    // 플레이어가 문 뒤(카메라 반대편)에 있으면 소용돌이 막이 캐릭터를 가리므로 반투명하게
+    { const cx = cam.x - p.x, cz = cam.z - p.z, cl2 = Math.hypot(cx, cz) || 1, vx = this.player.position.x - p.x, vz = this.player.position.z - p.z;
+      const along = (vx * cx + vz * cz) / cl2, lat = Math.abs(vx * cz - vz * cx) / cl2;
+      const hidden = along < 0.5 && along > -7 && lat < 3.6;
+      p.vis += ((hidden ? 0.28 : 1) - p.vis) * Math.min(1, dt * 8); }
+    p.vortexMat.uniforms.uTime.value = t; p.vortexMat.uniforms.uOpen.value = open; p.vortexMat.uniforms.uNear.value = near; p.vortexMat.uniforms.uVis.value = p.vis;
     p.rimMat.uniforms.uTime.value = t; p.rimMat.uniforms.uOpen.value = open;
     p.glowMat.uniforms.uTime.value = t; p.glowMat.uniforms.uOpen.value = kG;
     const flash = Math.pow(Math.max(0, 1 - t / 0.9), 2);
@@ -7648,7 +7654,7 @@ export class Engine3D {
       if (r < 0.1) { r = 2.0 + Math.random() * 0.6; sd[i * 2] = Math.random() * TAU; }
       sd[i * 2 + 1] = r; sa.setXYZ(i, Math.cos(sd[i * 2]) * r, Math.sin(sd[i * 2]) * r, 0.06);
     }
-    sa.needsUpdate = true; p.swirlMat.opacity = open * 0.95;
+    sa.needsUpdate = true; p.swirlMat.opacity = open * 0.95 * p.vis;
     // 번개 아크(깜빡이며 다시 그림)
     p.boltT -= dt;
     if (p.boltT <= 0) { this.regenPortalBolts(); p.boltT = 0.05 + Math.random() * 0.09; p.boltMat.opacity = open * (0.35 + Math.random() * 0.65) * (0.7 + near * 0.3); }
