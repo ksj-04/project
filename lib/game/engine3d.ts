@@ -3994,7 +3994,7 @@ export class Engine3D {
       this.wardMat = new THREE.ShaderMaterial({
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uT: { value: 0 } },
         vertexShader: "varying vec3 vN; varying vec3 vV; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vN = normalize(mat3(modelMatrix) * normal); vV = normalize(cameraPosition - w.xyz); gl_Position = projectionMatrix * viewMatrix * w; }",
-        fragmentShader: "uniform float uT; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.2); float a = 0.08 + f * 0.85; gl_FragColor = vec4(vec3(0.35, 0.72, 1.6) * a * (0.85 + 0.15 * sin(uT * 4.0)), a); }",
+        fragmentShader: "uniform float uT; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(max(1.0 - abs(dot(normalize(vN), normalize(vV))), 0.0), 2.2); float a = 0.08 + f * 0.85; gl_FragColor = vec4(vec3(0.35, 0.72, 1.6) * a * (0.85 + 0.15 * sin(uT * 4.0)), a); }",
       });
       this.noOutline(this.wardMat);
     }
@@ -7422,7 +7422,7 @@ export class Engine3D {
       transparent: true, depthWrite: false, blending: add, polygonOffset: true, polygonOffsetFactor: -1,
       uniforms: { uTime: { value: 0 }, uOpen: { value: 0 } },
       vertexShader: VS_UV,
-      fragmentShader: "uniform float uTime; uniform float uOpen; varying vec2 vUv; void main(){ vec2 p = vUv - 0.5; float r = length(p) * 2.0; if (r > 1.0) discard; float glow = pow(1.0 - r, 1.8); float wv = 0.5 + 0.5 * sin(r * 26.0 - uTime * 4.0); vec3 col = mix(vec3(0.75, 0.55, 1.0), vec3(0.35, 0.8, 1.0), smoothstep(0.2, 0.9, r)); gl_FragColor = vec4(col, glow * (0.32 + 0.22 * wv) * uOpen); }",
+      fragmentShader: "uniform float uTime; uniform float uOpen; varying vec2 vUv; void main(){ vec2 p = vUv - 0.5; float r = length(p) * 2.0; if (r > 1.0) discard; float glow = pow(max(1.0 - r, 0.0), 1.8); float wv = 0.5 + 0.5 * sin(r * 26.0 - uTime * 4.0); vec3 col = mix(vec3(0.75, 0.55, 1.0), vec3(0.35, 0.8, 1.0), smoothstep(0.2, 0.9, r)); gl_FragColor = vec4(col, clamp(glow * (0.32 + 0.22 * wv) * uOpen, 0.0, 1.0)); }",
     }); this.noOutline(groundGlow);
     const glowDisc = new THREE.Mesh(new THREE.CircleGeometry(5.6, 64), groundGlow);
     glowDisc.rotation.x = -Math.PI / 2; glowDisc.position.y = hg - 0.02; root.add(glowDisc);
@@ -7435,7 +7435,7 @@ export class Engine3D {
         transparent: true, depthWrite: false, blending: add, side: THREE.DoubleSide,
         uniforms: { uTime: { value: 0 }, uOpen: { value: 0 }, uFlash: { value: 1 }, uStr: { value: str }, uColor: { value: new THREE.Color(col) } },
         vertexShader: VS_UV,
-        fragmentShader: "uniform float uTime; uniform float uOpen; uniform float uFlash; uniform float uStr; uniform vec3 uColor; varying vec2 vUv; void main(){ float fade = pow(1.0 - vUv.y, 1.6); float streak = 0.5 + 0.5 * sin(vUv.x * 6.2832 * 12.0 + vUv.y * 8.0 - uTime * 4.0); float flow = 0.6 + 0.4 * sin(vUv.y * 30.0 - uTime * 6.0 + vUv.x * 6.2832 * 3.0); float a = fade * (uStr * streak * flow * uOpen + uFlash * 0.1); gl_FragColor = vec4(mix(uColor * 1.3, vec3(1.0), uFlash * 0.2), a); }",
+        fragmentShader: "uniform float uTime; uniform float uOpen; uniform float uFlash; uniform float uStr; uniform vec3 uColor; varying vec2 vUv; void main(){ float fade = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.6); float streak = 0.5 + 0.5 * sin(vUv.x * 6.2832 * 12.0 + vUv.y * 8.0 - uTime * 4.0); float flow = 0.6 + 0.4 * sin(vUv.y * 30.0 - uTime * 6.0 + vUv.x * 6.2832 * 3.0); float a = fade * (uStr * streak * flow * uOpen + uFlash * 0.1); gl_FragColor = vec4(mix(uColor * 1.3, vec3(1.0), uFlash * 0.2), clamp(a, 0.0, 1.0)); }",
       }); this.noOutline(m); beamMats.push(m);
       const beam = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, hh, 48, 1, true), m); beam.position.y = hg + hh / 2; root.add(beam);
     }
@@ -7483,11 +7483,11 @@ export class Engine3D {
         "  vec2 c = vec2(cos(sw), sin(sw));",
         "  float f = fbm(c * (r * 3.0 + 1.0) * 1.3 + vec2(0.0, -uTime * 0.6));",
         "  float g = fbm(c * (2.0 + r * 4.0) + vec2(-uTime * 0.9, uTime * 0.4) + f * 1.5);",
-        "  float arms = pow(0.5 + 0.5 * sin(sw * 4.0 + g * 4.0), 2.0);",
+        "  float arms = pow(clamp(0.5 + 0.5 * sin(sw * 4.0 + g * 4.0), 0.0, 1.0), 2.0);",
         "  vec3 deep = vec3(0.04, 0.0, 0.12), vio = vec3(0.45, 0.12, 0.95), mag = vec3(0.95, 0.3, 0.95), cyan = vec3(0.35, 0.85, 1.0), hot = vec3(1.0, 0.95, 1.0);",
         "  vec3 col = mix(deep, vio, smoothstep(0.2, 0.9, g));",
         "  col = mix(col, mag, arms * 0.6 * g);",
-        "  col += cyan * pow(f, 3.0) * 1.1 * (1.0 - r);",
+        "  col += cyan * pow(clamp(f, 0.0, 1.0), 3.0) * 1.1 * (1.0 - r);",
         "  float hole = smoothstep(0.1, 0.2, r) * smoothstep(0.42, 0.24, r);",
         "  col = mix(col, deep * 0.3, hole * 0.6);",
         "  col = mix(col, hot, smoothstep(0.24, 0.0, r) * (0.85 + 0.15 * sin(uTime * 6.0)));",
@@ -7495,7 +7495,7 @@ export class Engine3D {
         "  col += hot * step(0.975, h(floor(sp))) * smoothstep(0.5, 0.0, length(fract(sp) - 0.5)) * 1.6;",
         "  float rim = smoothstep(uOpen - 0.24, uOpen, r);",
         "  col += mix(vio, cyan, 0.5 + 0.5 * sin(a * 3.0 + uTime * 2.0)) * rim * (1.8 + uNear);",
-        "  gl_FragColor = vec4(col * (1.25 + uNear * 0.35), smoothstep(uOpen, uOpen - 0.04, r) * uVis);",
+        "  gl_FragColor = vec4(clamp(col * (1.25 + uNear * 0.35), 0.0, 6.0), clamp(smoothstep(uOpen, uOpen - 0.04, r) * uVis, 0.0, 1.0));",
         "}",
       ].join("\n"),
     }); this.noOutline(vortexMat);
@@ -7516,7 +7516,7 @@ export class Engine3D {
         "  float I = smoothstep(len, 0.0, d) * step(0.0, d) + smoothstep(0.06, 0.0, abs(d)) * 0.8;",
         "  vec3 col = mix(vec3(0.55, 0.2, 1.0), vec3(0.97, 0.9, 1.0), smoothstep(0.2, 0.0, abs(d)));",
         "  col = mix(col, vec3(0.4, 0.9, 1.0), 0.4 * n(c * 3.0 + uTime * 0.5));",
-        "  gl_FragColor = vec4(col * 1.6, I * 0.9 * uOpen);",
+        "  gl_FragColor = vec4(clamp(col * 1.6, 0.0, 6.0), clamp(I * 0.9 * uOpen, 0.0, 1.0));",
         "}",
       ].join("\n"),
     }); this.noOutline(rimMat);
