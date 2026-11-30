@@ -1,6 +1,7 @@
 // 룬 스킬 — 공용 룬(progress3d RUNES)은 레벨마다 스탯이 쌓이고(스택), 각인 Lv 4·7·10 에서 조건부 스킬이 깨어나 강해진다.
 // 엔진(engine3d)과 화면·안내(progress3d · MetaScenes · /runes)가 같은 수치를 쓰도록 발동 조건은 여기 한 곳에 둔다.
 // 의존성 없는 작은 모듈 — 서버 번들(rules → progress3d)에도 들어가므로 엔진·three 를 import 하지 않는다.
+import { t } from "@/lib/i18n";
 
 /** 엔진에 넘기는 룬 스킬 수치(없으면 그 스킬 없음) — 값의 뜻은 각 스킬 설명(progress3d RUNES[].skill) 참고 */
 export interface RuneSkillOpts {
@@ -12,9 +13,9 @@ export interface RuneSkillOpts {
   firstAid?: number;  // 재생 · 응급 치유: 즉시 회복량(최대 체력 비율)
 }
 export type RuneSkillKey = keyof RuneSkillOpts;
-/** 스킬 이름 — 룬 각인소·안내 페이지·전투 알림이 같이 쓴다 */
+/** 스킬 이름 — 룬 각인소·안내 페이지·전투 알림이 같이 쓴다(표시 전용 · 번역됨. 서버에서는 한국어 → 안내 페이지가 표시할 때 t()) */
 export const RUNE_SKILL_NAME = {
-  execute: "처형자", undying: "불굴의 의지", desperate: "궁지의 질주", frenzy: "전투 광란", aegis: "수호 결계", firstAid: "응급 치유",
+  execute: t("처형자"), undying: t("불굴의 의지"), desperate: t("궁지의 질주"), frenzy: t("전투 광란"), aegis: t("수호 결계"), firstAid: t("응급 치유"),
 } as const satisfies Record<RuneSkillKey, string>;
 
 /** 스킬이 깨어나고(I) 강해지는(II·III) 각인 레벨 */

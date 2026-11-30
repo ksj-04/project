@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { t } from "@/lib/i18n";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 소환 시네마틱 — 절차적 텍스처(캔버스 생성, 다운로드 없음)
@@ -280,11 +281,14 @@ export function makeCardFront(name: string, grade: Grade, isNew: boolean): CardF
     const pl = x.createLinearGradient(0, py, 0, py + ph); pl.addColorStop(0, "#1c1d24"); pl.addColorStop(1, "#0b0c10"); x.fillStyle = pl; chamferPath(x, 42, py, W - 84, ph, 16); x.fill();
     metalFrame(x, 42, py, W - 84, ph, 16, 4, grade);
     x.textAlign = "center"; x.textBaseline = "middle";
-    x.font = `800 22px ${FONT}`; x.fillStyle = m.css; x.fillText(`${m.name}`, W / 2, py + 30);
+    // 표시 글자는 번역(등급명·캐릭터명 = 용어집 키). 길어진 번역은 아래 measureText 루프로 줄여 맞춘다
+    const gradeLabel = t(m.name), label = t(name);
+    let gs = 22; x.font = `800 ${gs}px ${FONT}`; while (x.measureText(gradeLabel).width > W - 130 && gs > 14) { gs -= 1; x.font = `800 ${gs}px ${FONT}`; }
+    x.fillStyle = m.css; x.fillText(gradeLabel, W / 2, py + 30);
     for (let i = 0; i <= m.rank; i++) { const gx = W / 2 + (i - m.rank / 2) * 22; gem(x, gx, py + 56, 8, m.css); gem(e, gx, py + 56, 8, "#ffffff"); }
-    let fs = 44; x.font = `900 ${fs}px ${FONT}`; while (x.measureText(name).width > W - 130 && fs > 22) { fs -= 2; x.font = `900 ${fs}px ${FONT}`; }
+    let fs = 44; x.font = `900 ${fs}px ${FONT}`; while (x.measureText(label).width > W - 130 && fs > 22) { fs -= 2; x.font = `900 ${fs}px ${FONT}`; }
     const ng = x.createLinearGradient(0, py + 70, 0, py + 120); ng.addColorStop(0, "#ffffff"); ng.addColorStop(1, m.rank >= 2 ? m.metalHi : "#c9d2de");
-    x.shadowColor = "rgba(0,0,0,0.9)"; x.shadowBlur = 6; x.shadowOffsetY = 2; x.fillStyle = ng; x.fillText(name, W / 2, py + 96); x.shadowColor = "transparent"; x.shadowBlur = 0; x.shadowOffsetY = 0;
+    x.shadowColor = "rgba(0,0,0,0.9)"; x.shadowBlur = 6; x.shadowOffsetY = 2; x.fillStyle = ng; x.fillText(label, W / 2, py + 96); x.shadowColor = "transparent"; x.shadowBlur = 0; x.shadowOffsetY = 0;
     x.restore();
     // 바깥 테두리 + 모서리 장식 + 상단 보석
     metalFrame(x, 9, 9, W - 18, H - 18, CH - 6, 16, grade);

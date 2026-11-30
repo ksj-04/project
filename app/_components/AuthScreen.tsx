@@ -11,7 +11,9 @@ import {
   resetPassword,
   type SessionUser,
 } from "@/lib/game/auth3d";
+import { t } from "@/lib/i18n";
 import SiteFooter from "./SiteFooter";
+import LanguageSwitcher from "./LanguageSwitcher";
 
 // 로그인 = 아트(webp) + 완전 투명 컨트롤 그대로 유지.
 // 회원가입 = 배경 아트 위에 "선명한 라이브 HTML 패널"을 얹는다.
@@ -60,30 +62,30 @@ export default function AuthScreen({ onAuth, initialMode = "login", onTrial }: {
   const idV: Status = useMemo(() => {
     if (!id.trim()) return null;
     const e = validateUsername(id);
-    if (e) return { kind: "err", msg: e };
-    if (!checked) return { kind: "err", msg: "확인 중…" };
-    if (checked.u) return { kind: "err", msg: "이미 사용 중인 아이디입니다." };
-    return { kind: "ok", msg: "사용 가능한 아이디입니다!" };
+    if (e) return { kind: "err", msg: t(e) };
+    if (!checked) return { kind: "err", msg: t("확인 중…") };
+    if (checked.u) return { kind: "err", msg: t("이미 사용 중인 아이디입니다.") };
+    return { kind: "ok", msg: t("사용 가능한 아이디입니다!") };
   }, [id, checked]);
 
   const pwV: Status = useMemo(() => {
     if (!pw) return null;
     const e = validatePassword(pw);
-    if (e) return { kind: "err", msg: e };
-    return { kind: "ok", msg: "사용 가능한 비밀번호입니다." };
+    if (e) return { kind: "err", msg: t(e) };
+    return { kind: "ok", msg: t("사용 가능한 비밀번호입니다.") };
   }, [pw]);
 
   const pwcV: Status = useMemo(() => {
     if (!pwc) return null;
-    if (pw !== pwc) return { kind: "err", msg: "비밀번호가 일치하지 않습니다." };
-    return { kind: "ok", msg: "비밀번호가 일치합니다." };
+    if (pw !== pwc) return { kind: "err", msg: t("비밀번호가 일치하지 않습니다.") };
+    return { kind: "ok", msg: t("비밀번호가 일치합니다.") };
   }, [pw, pwc]);
 
   const nickV: Status = useMemo(() => {
     if (!nick.trim()) return null;
-    if (!checked) return { kind: "err", msg: "확인 중…" };
-    if (checked.n) return { kind: "err", msg: "이미 사용 중인 유저이름입니다." };
-    return { kind: "ok", msg: "사용 가능한 유저이름입니다!" };
+    if (!checked) return { kind: "err", msg: t("확인 중…") };
+    if (checked.n) return { kind: "err", msg: t("이미 사용 중인 유저이름입니다.") };
+    return { kind: "ok", msg: t("사용 가능한 유저이름입니다!") };
   }, [nick, checked]);
 
   const canSubmit =
@@ -92,19 +94,19 @@ export default function AuthScreen({ onAuth, initialMode = "login", onTrial }: {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (mode !== "login" && pw !== pwc) { setError("비밀번호가 일치하지 않습니다."); return; }
+    if (mode !== "login" && pw !== pwc) { setError(t("비밀번호가 일치하지 않습니다.")); return; }
     setBusy(true); setError("");
     void (async () => {
       const res = mode === "login" ? await login(id, pw) : mode === "signup" ? await register(id, pw, nick) : await resetPassword(rcode, pw);
       setBusy(false);
       if (res.ok) onAuth(res.user, res.save, res.progress, res.recoveryCode ? { code: res.recoveryCode, reason: mode === "signup" ? "signup" : "reset" } : undefined);
-      else setError(res.error);
+      else setError(t(res.error)); // 서버 오류 문구(한국어)는 사전으로 번역
     })();
   };
   const lookupId = () => {
     if (busy || !rcode.trim()) return;
     setBusy(true); setError(""); setFoundId("");
-    void findId(rcode).then((r) => { setBusy(false); if (r.ok) setFoundId(r.username); else setError(r.error); });
+    void findId(rcode).then((r) => { setBusy(false); if (r.ok) setFoundId(r.username); else setError(t(r.error)); });
   };
   const swap = (m: "login" | "signup" | "recover") => {
     if (m === mode) return;
@@ -151,37 +153,42 @@ export default function AuthScreen({ onAuth, initialMode = "login", onTrial }: {
       <img src={LOGIN_BG} alt="" aria-hidden className="fixed inset-0 h-full w-full select-none object-cover" draggable={false} />
       <div aria-hidden className="pointer-events-none fixed inset-0 bg-gradient-to-b from-[#05070d]/35 via-[#05070d]/25 to-[#05070d]/80" />
 
+      {/* 언어 선택 — 좌측 상단(우측 상단은 사운드 버튼) */}
+      <div className="fixed left-3 top-3 z-50">
+        <LanguageSwitcher />
+      </div>
+
       {mode === "login" ? (
         /* ── 로그인 ── */
         <AuthPanel
           frame="/login-frame.png" aspect="501 / 587" width="25rem"
-          title="로그인" subtitle="LOGIN" titleTop="14%" subtitleTop="20.5%"
+          title={t("로그인")} subtitle="LOGIN" titleTop="14%" subtitleTop="20.5%"
           hollow={{ top: "24.7%", left: "14.8%", right: "12.8%", bottom: "13.1%" }}
         >
           <form onSubmit={submit} className="flex flex-col gap-3">
             <Field
-              label="아이디" icon={<UserIcon />}
+              label={t("아이디")} icon={<UserIcon />}
               value={id} onChange={setId} autoFocus maxLength={16}
-              placeholder="아이디를 입력하세요." status={null} hideStatus
+              placeholder={t("아이디를 입력하세요.")} status={null} hideStatus
             />
             <Field
-              label="비밀번호" icon={<LockIcon />}
+              label={t("비밀번호")} icon={<LockIcon />}
               value={pw} onChange={setPw} type={showPw ? "text" : "password"}
-              placeholder="비밀번호를 입력하세요." status={null} hideStatus
+              placeholder={t("비밀번호를 입력하세요.")} status={null} hideStatus
               reveal={showPw} onReveal={() => setShowPw((v) => !v)}
             />
-            <SubmitButton label="로그인" disabled={busy} />
+            <SubmitButton label={t("로그인")} disabled={busy} />
             <button
               type="button" onClick={() => swap("signup")}
               className="mt-0.5 cursor-pointer text-center text-[0.85rem] font-semibold text-slate-300 transition hover:text-cyan-100"
             >
-              계정이 없으신가요? <span className="font-bold text-cyan-300">회원가입 →</span>
+              {t("계정이 없으신가요?")} <span className="font-bold text-cyan-300">{t("회원가입 →")}</span>
             </button>
             <button
               type="button" onClick={() => swap("recover")}
               className="-mt-1 cursor-pointer text-center text-[0.78rem] font-semibold text-slate-400 transition hover:text-cyan-100"
             >
-              아이디·비밀번호를 잊으셨나요?
+              {t("아이디·비밀번호를 잊으셨나요?")}
             </button>
           </form>
         </AuthPanel>
@@ -189,39 +196,39 @@ export default function AuthScreen({ onAuth, initialMode = "login", onTrial }: {
         /* ── 계정 찾기(복구 코드) ── */
         <AuthPanel
           frame="/signup-frame.png" aspect="516 / 630" width="32rem"
-          title="계정 찾기" subtitle="RECOVERY" titleTop="19%" subtitleTop="25.5%"
+          title={t("계정 찾기")} subtitle="RECOVERY" titleTop="19%" subtitleTop="25.5%"
           hollow={{ top: "29.4%", left: "14.3%", right: "15.5%", bottom: "13.5%" }}
         >
           <form onSubmit={submit} className="flex flex-col gap-1.5">
             <Field
-              label="복구 코드" icon={<KeyIcon />}
+              label={t("복구 코드")} icon={<KeyIcon />}
               value={rcode} onChange={(v) => { setRcode(v.toUpperCase()); setFoundId(""); }} autoFocus maxLength={16}
-              placeholder="XXXX-XXXX-XXXX" status={foundId ? { kind: "ok", msg: `아이디: ${foundId}` } : null}
+              placeholder="XXXX-XXXX-XXXX" status={foundId ? { kind: "ok", msg: t("아이디: {id}", { id: foundId }) } : null}
             />
             <button
               type="button" onClick={lookupId} disabled={busy || !codeOk}
               className="rounded-lg border border-cyan-300/40 bg-cyan-400/10 py-1.5 text-[0.85rem] font-bold text-cyan-100 transition hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {foundId ? `아이디는 「${foundId}」 입니다` : "아이디 확인"}
+              {foundId ? t("아이디는 「{id}」 입니다", { id: foundId }) : t("아이디 확인")}
             </button>
             <Field
-              label="새 비밀번호" icon={<LockIcon />}
+              label={t("새 비밀번호")} icon={<LockIcon />}
               value={pw} onChange={setPw} type={showPw ? "text" : "password"}
-              placeholder="새 비밀번호를 입력하세요." status={pwV}
+              placeholder={t("새 비밀번호를 입력하세요.")} status={pwV}
               reveal={showPw} onReveal={() => setShowPw((v) => !v)}
             />
             <Field
-              label="새 비밀번호 확인" icon={<LockIcon />}
+              label={t("새 비밀번호 확인")} icon={<LockIcon />}
               value={pwc} onChange={setPwc} type={showPwc ? "text" : "password"}
-              placeholder="새 비밀번호를 다시 입력하세요." status={pwcV}
+              placeholder={t("새 비밀번호를 다시 입력하세요.")} status={pwcV}
               reveal={showPwc} onReveal={() => setShowPwc((v) => !v)}
             />
-            <SubmitButton label="비밀번호 재설정" disabled={busy || !codeOk || pwV?.kind !== "ok" || pwcV?.kind !== "ok"} />
+            <SubmitButton label={t("비밀번호 재설정")} disabled={busy || !codeOk || pwV?.kind !== "ok" || pwcV?.kind !== "ok"} />
             <button
               type="button" onClick={() => swap("login")}
               className="mt-0.5 cursor-pointer text-center text-[0.85rem] font-semibold text-slate-300 transition hover:text-cyan-100"
             >
-              <span className="font-bold text-cyan-300">← 로그인으로</span>
+              <span className="font-bold text-cyan-300">{t("← 로그인으로")}</span>
             </button>
           </form>
         </AuthPanel>
@@ -229,38 +236,38 @@ export default function AuthScreen({ onAuth, initialMode = "login", onTrial }: {
         /* ── 회원가입 ── */
         <AuthPanel
           frame="/signup-frame.png" aspect="516 / 630" width="32rem"
-          title="회원가입" subtitle="SIGN UP" titleTop="19%" subtitleTop="25.5%"
+          title={t("회원가입")} subtitle="SIGN UP" titleTop="19%" subtitleTop="25.5%"
           hollow={{ top: "29.4%", left: "14.3%", right: "15.5%", bottom: "13.5%" }}
         >
           <form onSubmit={submit} className="flex flex-col gap-1.5">
             <Field
-              label="유저이름" icon={<UserIcon />}
+              label={t("유저이름")} icon={<UserIcon />}
               value={nick} onChange={setNick} autoFocus maxLength={16}
-              placeholder="이름을 입력하세요." status={nickV}
+              placeholder={t("이름을 입력하세요.")} status={nickV}
             />
             <Field
-              label="아이디" icon={<UserIcon />}
+              label={t("아이디")} icon={<UserIcon />}
               value={id} onChange={setId} maxLength={16}
-              placeholder="아이디를 입력하세요." status={idV}
+              placeholder={t("아이디를 입력하세요.")} status={idV}
             />
             <Field
-              label="비밀번호" icon={<LockIcon />}
+              label={t("비밀번호")} icon={<LockIcon />}
               value={pw} onChange={setPw} type={showPw ? "text" : "password"}
-              placeholder="비밀번호를 입력하세요." status={pwV}
+              placeholder={t("비밀번호를 입력하세요.")} status={pwV}
               reveal={showPw} onReveal={() => setShowPw((v) => !v)}
             />
             <Field
-              label="비밀번호 확인" icon={<LockIcon />}
+              label={t("비밀번호 확인")} icon={<LockIcon />}
               value={pwc} onChange={setPwc} type={showPwc ? "text" : "password"}
-              placeholder="비밀번호를 다시 입력하세요." status={pwcV}
+              placeholder={t("비밀번호를 다시 입력하세요.")} status={pwcV}
               reveal={showPwc} onReveal={() => setShowPwc((v) => !v)}
             />
-            <SubmitButton label="회원가입" disabled={busy || !canSubmit} />
+            <SubmitButton label={t("회원가입")} disabled={busy || !canSubmit} />
             <button
               type="button" onClick={() => swap("login")}
               className="mt-0.5 cursor-pointer text-center text-[0.85rem] font-semibold text-slate-300 transition hover:text-cyan-100"
             >
-              이미 계정이 있으신가요? <span className="font-bold text-cyan-300">로그인 →</span>
+              {t("이미 계정이 있으신가요?")} <span className="font-bold text-cyan-300">{t("로그인 →")}</span>
             </button>
           </form>
         </AuthPanel>
@@ -272,7 +279,7 @@ export default function AuthScreen({ onAuth, initialMode = "login", onTrial }: {
           type="button" onClick={onTrial}
           className="relative z-[1] -mt-2 cursor-pointer rounded-full border border-amber-300/40 bg-black/45 px-5 py-2 text-[0.85rem] font-bold text-amber-100 shadow-[0_4px_14px_rgba(0,0,0,0.5)] backdrop-blur-sm transition hover:border-amber-200/70 hover:bg-black/60 hover:text-amber-50"
         >
-          가입 없이 한 판 해보기 <span className="text-amber-300">→</span>
+          {t("가입 없이 한 판 해보기")} <span className="text-amber-300">→</span>
         </button>
       )}
 
@@ -347,7 +354,7 @@ function Field({
         {onReveal && (
           <button
             type="button" onClick={onReveal} tabIndex={-1}
-            aria-label={reveal ? "비밀번호 숨기기" : "비밀번호 보기"}
+            aria-label={reveal ? t("비밀번호 숨기기") : t("비밀번호 보기")}
             className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-slate-400 transition hover:text-cyan-200"
           >
             {reveal ? <EyeOffIcon /> : <EyeIcon />}

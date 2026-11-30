@@ -7,6 +7,7 @@ import { UI, TITLE_FONT, Btn, Tabs, Slot, EmblemArt } from "./mmoUi";
 import { NOISE, chamfer, RewardIcon, Glyph, WaxSeal } from "./questUi";
 import { GRADE_META, PITY_LEG, PITY_SOFT, PITY_MYTH, PULL_LOG_MAX, charEmblem, getCharacter, type Grade } from "@/lib/game/content3d";
 import type { PityState, PullLogEntry } from "@/lib/game/save3d";
+import { t, tj } from "@/lib/i18n";
 
 export const GRADE_COL: Record<Grade, string> = { common: "#c3ccd8", epic: "#b98cff", legendary: "#f0b445", mythic: "#ff5468" };
 const GRADE_RANK: Record<Grade, number> = { common: 1, epic: 2, legendary: 3, mythic: 4 };
@@ -37,7 +38,7 @@ function PityGauge({ label, value, max, soft, color, sub }: { label: string; val
       </div>
       <div className="mt-1 flex justify-between text-[11px] font-semibold" style={{ color: UI.faint }}>
         <span>{sub}</span>
-        <span style={{ color: inSoft ? "#f0b445" : UI.dim }}>{inSoft ? "확률 상승 중" : `확정까지 ${Math.max(0, max - value)}회`}</span>
+        <span style={{ color: inSoft ? "#f0b445" : UI.dim }}>{inSoft ? t("확률 상승 중") : t("확정까지 {n}회", { n: Math.max(0, max - value) })}</span>
       </div>
     </div>
   );
@@ -69,7 +70,7 @@ function MilestoneTrack({ pullTotal, milestones }: { pullTotal: number; mileston
               </span>
               {got && <span className="absolute -bottom-1 -right-2"><WaxSeal size={26} seed={m} style={{ transform: "rotate(-12deg)" }} /></span>}
             </span>
-            <span className="mt-1 whitespace-nowrap text-[11px] font-bold tabular-nums" style={{ color: got ? "#c9a8f2" : UI.dim }}>{m.toLocaleString()}회</span>
+            <span className="mt-1 whitespace-nowrap text-[11px] font-bold tabular-nums" style={{ color: got ? "#c9a8f2" : UI.dim }}>{t("{n}회", { n: m.toLocaleString() })}</span>
           </span>
         );
       })}
@@ -86,21 +87,21 @@ export function PityBoard({ pity, pullTotal, milestones, onHistory }: { pity: Pi
       <div className="relative m-[1.5px] px-4 pb-3 pt-3 sm:px-5" style={{ clipPath: chamfer(9), backgroundColor: "rgba(14,12,10,0.94)", backgroundImage: NOISE }}>
         <span aria-hidden className="pointer-events-none absolute inset-[5px]" style={{ clipPath: chamfer(6), boxShadow: "inset 0 0 0 1px rgba(214,183,122,0.18)" }} />
         <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
-          <PityGauge label="레전드 이상 확정" value={pity.leg} max={PITY_LEG} soft={PITY_SOFT} color="#f0b445" sub={`${PITY_SOFT}회부터 확률 상승`} />
-          <PityGauge label="신화 확정" value={pity.myth} max={PITY_MYTH} color="#ff5468" sub="신화 획득 시 초기화" />
+          <PityGauge label={t("레전드 이상 확정")} value={pity.leg} max={PITY_LEG} soft={PITY_SOFT} color="#f0b445" sub={t("{n}회부터 확률 상승", { n: PITY_SOFT })} />
+          <PityGauge label={t("신화 확정")} value={pity.myth} max={PITY_MYTH} color="#ff5468" sub={t("신화 획득 시 초기화")} />
         </div>
         <div className="mt-3 flex items-center gap-2">
           <span className="h-px flex-1" style={{ background: UI.line }} />
-          <span className="text-[12px] tracking-[0.1em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#c9b086" }}>누적 소환 보상 · 지정 선택권</span>
+          <span className="text-[12px] tracking-[0.1em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#c9b086" }}>{t("누적 소환 보상 · 지정 선택권")}</span>
           <span className="h-px flex-1" style={{ background: UI.line }} />
         </div>
         <MilestoneTrack pullTotal={pullTotal} milestones={milestones} />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[12px] font-bold" style={{ color: UI.dim }}>
-            누적 소환 <b className="tabular-nums" style={{ color: UI.text }}>{pullTotal.toLocaleString()}</b>회
-            {next != null ? <> · 다음 보상까지 <b className="tabular-nums" style={{ color: "#c9a8f2" }}>{(next - pullTotal).toLocaleString()}</b>회</> : <> · <b style={{ color: UI.good }}>모두 달성</b></>}
+            {tj("누적 소환 {n}회", { n: <b className="tabular-nums" style={{ color: UI.text }}>{pullTotal.toLocaleString()}</b> })}
+            {next != null ? <> · {tj("다음 보상까지 {n}회", { n: <b className="tabular-nums" style={{ color: "#c9a8f2" }}>{(next - pullTotal).toLocaleString()}</b> })}</> : <> · <b style={{ color: UI.good }}>{t("모두 달성")}</b></>}
           </span>
-          <Btn variant="secondary" className="h-9 px-4 text-[13px]" onClick={onHistory}><Glyph kind="book" className="h-4 w-4" />소환 기록</Btn>
+          <Btn variant="secondary" className="h-9 px-4 text-[13px]" onClick={onHistory}><Glyph kind="book" className="h-4 w-4" />{t("소환 기록")}</Btn>
         </div>
       </div>
     </div>
@@ -124,47 +125,47 @@ export function SummonHistory({ log, pity, pullTotal, onClose }: { log: PullLogE
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-3 backdrop-blur-[3px]" onClick={onClose}>
-      <div className="uiIn relative w-full max-w-[980px]" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="소환 기록" style={{ filter: "drop-shadow(0 24px 40px rgba(0,0,0,0.8))" }}>
+      <div className="uiIn relative w-full max-w-[980px]" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={t("소환 기록")} style={{ filter: "drop-shadow(0 24px 40px rgba(0,0,0,0.8))" }}>
         <span className="absolute inset-0" style={{ clipPath: chamfer(14), background: "linear-gradient(160deg,#c9a45c,#5a4022 35%,#1c150c 55%,#a88444)" }} />
         <div className="relative m-[2px] flex max-h-[88dvh] flex-col" style={{ clipPath: chamfer(13), backgroundColor: "#0f0d0b", backgroundImage: `${NOISE}, linear-gradient(180deg,#1d1914,#0b0a08)` }}>
           {/* 헤더 */}
           <div className="flex h-12 shrink-0 items-center gap-2 border-b px-5" style={{ borderColor: "#3f3322", background: "linear-gradient(180deg,rgba(52,43,31,0.9),rgba(24,20,15,0.9))" }}>
             <Glyph kind="book" className="h-5 w-5" />
-            <span className="text-[18px] tracking-[0.1em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#e7cf9c", textShadow: "0 1px 0 #000" }}>소환 기록</span>
-            <span className="ml-2 text-[11px] font-bold" style={{ color: UI.faint }}>최근 {PULL_LOG_MAX}회까지 보관</span>
-            <button type="button" onClick={onClose} aria-label="닫기" className="ml-auto grid h-8 w-8 place-items-center transition hover:brightness-125" style={{ clipPath: chamfer(5), background: "linear-gradient(180deg,#45423d,#201f1c)", boxShadow: "inset 0 0 0 1px #77705f" }}>
+            <span className="text-[18px] tracking-[0.1em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#e7cf9c", textShadow: "0 1px 0 #000" }}>{t("소환 기록")}</span>
+            <span className="ml-2 text-[11px] font-bold" style={{ color: UI.faint }}>{t("최근 {n}회까지 보관", { n: PULL_LOG_MAX })}</span>
+            <button type="button" onClick={onClose} aria-label={t("닫기")} className="ml-auto grid h-8 w-8 place-items-center transition hover:brightness-125" style={{ clipPath: chamfer(5), background: "linear-gradient(180deg,#45423d,#201f1c)", boxShadow: "inset 0 0 0 1px #77705f" }}>
               <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden><path d="M3 3l10 10M13 3L3 13" stroke="#e2dccd" strokeWidth="2" strokeLinecap="square" /></svg>
             </button>
           </div>
 
           {/* 통계 */}
           <div className="grid shrink-0 grid-cols-2 gap-2 px-5 pt-4 sm:grid-cols-4">
-            <Stat label="누적 소환" value={`${pullTotal.toLocaleString()}회`} />
-            <Stat label="레전드 획득" value={`${pity.legTotal.toLocaleString()}회`} color={GRADE_COL.legendary} />
-            <Stat label="신화 획득" value={`${pity.mythTotal.toLocaleString()}회`} color={GRADE_COL.mythic} />
-            <Stat label="현재 천장" value={`${pity.leg}/${PITY_LEG} · ${pity.myth}/${PITY_MYTH}`} small />
+            <Stat label={t("누적 소환")} value={t("{n}회", { n: pullTotal.toLocaleString() })} />
+            <Stat label={t("레전드 획득")} value={t("{n}회", { n: pity.legTotal.toLocaleString() })} color={GRADE_COL.legendary} />
+            <Stat label={t("신화 획득")} value={t("{n}회", { n: pity.mythTotal.toLocaleString() })} color={GRADE_COL.mythic} />
+            <Stat label={t("현재 천장")} value={`${pity.leg}/${PITY_LEG} · ${pity.myth}/${PITY_MYTH}`} small />
           </div>
 
           {/* 필터 */}
           <div className="mt-3 shrink-0 px-5">
             <Tabs<Filter> value={filter} onChange={set} tabs={[
-              { id: "all", label: `전체 ${log.length}` },
-              { id: "mythic", label: `신화 ${counts.mythic}` },
-              { id: "legendary", label: `레전드 ${counts.legendary}` },
-              { id: "epic", label: `에픽 ${counts.epic}` },
-              { id: "common", label: `일반 ${counts.common}` },
+              { id: "all", label: t("전체 {n}", { n: log.length }) },
+              { id: "mythic", label: `${GRADE_META.mythic.label} ${counts.mythic}` },
+              { id: "legendary", label: `${GRADE_META.legendary.label} ${counts.legendary}` },
+              { id: "epic", label: `${GRADE_META.epic.label} ${counts.epic}` },
+              { id: "common", label: `${GRADE_META.common.label} ${counts.common}` },
             ]} />
           </div>
 
           {/* 표 */}
           <div className="mx-5 min-h-0 flex-1 overflow-y-auto border" style={{ borderColor: "#3a3022", background: "rgba(8,7,6,0.7)" }}>
             <div className="sticky top-0 z-[1] grid grid-cols-[128px_minmax(0,1fr)_96px_100px_92px] items-center gap-2 border-b px-3 py-2 text-[11px] font-bold tracking-[0.14em] max-sm:grid-cols-[minmax(0,1fr)_84px_70px] max-sm:[&>*:first-child]:hidden max-sm:[&>*:nth-child(4)]:hidden" style={{ borderColor: "#3a3022", background: "#16130f", color: "#9a8460" }}>
-              <span>일시</span><span>영웅</span><span>등급</span><span>소환</span><span className="text-right">비고</span>
+              <span>{t("일시")}</span><span>{t("획득 영웅")}</span><span>{t("등급")}</span><span>{t("소환")}</span><span className="text-right">{t("비고")}</span>
             </div>
             {view.length === 0 ? (
               <div className="flex flex-col items-center gap-2 py-16">
                 <Glyph kind="book" className="h-10 w-10" color={UI.faint} />
-                <span className="text-[13px] font-bold" style={{ color: UI.faint }}>{log.length ? "이 등급의 기록이 없습니다." : "아직 소환 기록이 없습니다."}</span>
+                <span className="text-[13px] font-bold" style={{ color: UI.faint }}>{log.length ? t("이 등급의 기록이 없습니다.") : t("아직 소환 기록이 없습니다.")}</span>
               </div>
             ) : view.map((e, k) => {
               const c = getCharacter(e.i), hi = e.g === "legendary" || e.g === "mythic", key = `${e.b}:${e.t}`, size = batchSize.get(key) ?? 1;
@@ -182,11 +183,11 @@ export function SummonHistory({ log, pity, pullTotal, onClose }: { log: PullLogE
                   <GradeMark g={e.g} small />
                   <span className="flex items-center gap-1.5 text-[12px] font-bold" style={{ color: UI.dim }}>
                     <RewardIcon kind={e.c === "g" ? "gold" : "tickets"} size={18} />
-                    {grouped ? (firstOfBatch ? `${size}회 소환` : "") : "1회 소환"}
+                    {grouped ? (firstOfBatch ? t("{n}회 소환", { n: size }) : "") : t("{n}회 소환", { n: 1 })}
                   </span>
                   <span className="flex justify-end gap-1">
-                    {e.n && <Tag color="#8fd18a">신규</Tag>}
-                    {e.p && <Tag color="#f0b445">천장</Tag>}
+                    {e.n && <Tag color="#8fd18a">{t("신규")}</Tag>}
+                    {e.p && <Tag color="#f0b445">{t("천장")}</Tag>}
                   </span>
                 </div>
               );
@@ -195,7 +196,7 @@ export function SummonHistory({ log, pity, pullTotal, onClose }: { log: PullLogE
 
           {/* 페이지 */}
           <div className="flex shrink-0 items-center justify-between gap-2 px-5 py-3">
-            <span className="text-[11px] font-semibold" style={{ color: UI.faint }}>천장 확정으로 얻은 영웅은 「천장」 표시 · 레전드 이상은 강조됩니다.</span>
+            <span className="text-[11px] font-semibold" style={{ color: UI.faint }}>{t("천장 확정으로 얻은 영웅은 「천장」 표시 · 레전드 이상은 강조됩니다.")}</span>
             <div className="flex items-center gap-2">
               <PageBtn dir={-1} disabled={pg <= 0} onClick={() => setPage(pg - 1)} />
               <span className="min-w-[64px] text-center text-[13px] font-bold tabular-nums" style={{ color: UI.text }}>{pg + 1} / {pages}</span>
@@ -220,7 +221,7 @@ function Tag({ color, children }: { color: string; children: React.ReactNode }) 
 }
 function PageBtn({ dir, disabled, onClick }: { dir: 1 | -1; disabled: boolean; onClick: () => void }) {
   return (
-    <button type="button" disabled={disabled} onClick={onClick} aria-label={dir < 0 ? "이전 쪽" : "다음 쪽"} className="grid h-8 w-9 place-items-center transition hover:brightness-125 disabled:opacity-35"
+    <button type="button" disabled={disabled} onClick={onClick} aria-label={dir < 0 ? t("이전 쪽") : t("다음 쪽")} className="grid h-8 w-9 place-items-center transition hover:brightness-125 disabled:opacity-35"
       style={{ clipPath: chamfer(5), background: "linear-gradient(180deg,#45423d,#201f1c)", boxShadow: "inset 0 0 0 1px #77705f" }}>
       <svg viewBox="0 0 12 12" className="h-3 w-3" aria-hidden><path d={dir < 0 ? "M8 1L3 6l5 5" : "M4 1l5 5-5 5"} fill="none" stroke="#e2dccd" strokeWidth="2" /></svg>
     </button>

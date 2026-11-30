@@ -16,6 +16,7 @@ import { BuffIcon, hasBuffIcon } from "./BuffIcons";
 import { TraitArt, hasTraitArt } from "./TraitIcons";
 import { TutorialGuide, TutHighlight, TutSkipButton, TutSkipConfirm, TutStyles } from "./TutorialUi";
 import { TUT_STEPS, type TutFocus } from "@/lib/game/tutorial";
+import { t, tj, getLang } from "@/lib/i18n";
 
 type Phase = "playing" | "levelup" | "paused" | "over";
 
@@ -69,7 +70,7 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
   useEffect(() => {
     if (hud && hud.chapter !== prevChapter.current) {
       prevChapter.current = hud.chapter;
-      setToast(hud.survival ? `WAVE ${hud.chapter} · 적이 더 강해집니다` : `CHAPTER ${hud.chapter} · ${hud.mapName}`);
+      setToast(hud.survival ? t("WAVE {n} · 적이 더 강해집니다", { n: hud.chapter }) : `CHAPTER ${hud.chapter} · ${t(hud.mapName)}`);
       const id = setTimeout(() => setToast(""), 2200);
       return () => clearTimeout(id);
     }
@@ -312,9 +313,11 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
             {/* 보스 타이머 — 용암 프레임 에셋 */}
             {hud.bossIn != null && <BossPanel time={fmtTime(hud.bossIn)} urgent={hud.bossIn <= 30} />}
 
-            {/* 범례 — 사슬 바(생명력·상자·자석 텍스트 내장) */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/ui/panel-legend.webp" alt="생명력 · 상자 · 자석" draggable={false} className="block w-full select-none" />
+            {/* 범례 — 사슬 바(생명력·상자·자석 텍스트 내장). 한국어가 아니면 글자가 박힌 그림 대신 같은 톤의 HTML 바 */}
+            {getLang() === "ko"
+              // eslint-disable-next-line @next/next/no-img-element
+              ? <img src="/ui/panel-legend.webp" alt={t("생명력 · 상자 · 자석")} draggable={false} className="block w-full select-none" />
+              : <LegendBar />}
           </>
         )}
       </div>
@@ -328,7 +331,7 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
               <span className="text-2xl" style={{ backgroundImage: TRANS_GRAD, WebkitBackgroundClip: "text", color: "transparent" }}>✦</span>
               <div className="relative flex flex-col items-start leading-tight">
                 <span className="text-[10px] font-black uppercase tracking-[0.4em]" style={{ backgroundImage: TRANS_GRAD, WebkitBackgroundClip: "text", color: "transparent" }}>TRANSCENDENCE</span>
-                <span className="text-lg font-black sm:text-2xl" style={{ backgroundImage: TRANS_GRAD, WebkitBackgroundClip: "text", color: "transparent", filter: "drop-shadow(0 2px 2px rgba(0,0,0,0.8))" }}>{notice.text}</span>
+                <span className="text-lg font-black sm:text-2xl" style={{ backgroundImage: TRANS_GRAD, WebkitBackgroundClip: "text", color: "transparent", filter: "drop-shadow(0 2px 2px rgba(0,0,0,0.8))" }}>{t(notice.text)}</span>
               </div>
               <span className="text-2xl" style={{ backgroundImage: TRANS_GRAD, WebkitBackgroundClip: "text", color: "transparent" }}>✦</span>
             </div>
@@ -345,7 +348,7 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
             <span className="text-2xl">{notice.kind === "evolve" ? "🔥" : "⭐"}</span>
             <div className="flex flex-col items-start leading-tight">
               <span className={`text-[10px] font-black uppercase tracking-[0.3em] ${notice.kind === "evolve" ? "text-rose-100" : "text-amber-900"}`}>{notice.kind === "evolve" ? "EVOLUTION" : "LEGEND UNLOCKED"}</span>
-              <span className="text-lg font-black text-white [text-shadow:_0_2px_3px_rgba(0,0,0,0.6)] sm:text-xl">{notice.text}</span>
+              <span className="text-lg font-black text-white [text-shadow:_0_2px_3px_rgba(0,0,0,0.6)] sm:text-xl">{t(notice.text)}</span>
             </div>
           </div>
           <style>{`@keyframes noticePop{0%{transform:translateY(-16px) scale(0.8);opacity:0}100%{transform:translateY(0) scale(1);opacity:1}}`}</style>
@@ -394,10 +397,10 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
               {/* 맵 이름 */}
               <div className="absolute left-[27.5%] top-[22%] flex max-w-[48%] -translate-y-1/2 items-center" style={{ gap: "0.8cqw" }}>
                 <span className="shrink-0 drop-shadow-[0_1px_2px_#000]" style={{ fontSize: "2.5cqw" }}>🧭</span>
-                <span className="truncate font-black text-amber-100 [text-shadow:_0_2px_3px_#000,0_0_10px_rgba(255,200,90,0.4)]" style={{ fontSize: "2.9cqw" }}>{hud.mapName}</span>
+                <span className="truncate font-black text-amber-100 [text-shadow:_0_2px_3px_#000,0_0_10px_rgba(255,200,90,0.4)]" style={{ fontSize: "2.9cqw" }}>{t(hud.mapName)}</span>
               </div>
               {/* ESC 버튼(명판 위) */}
-              <button onClick={() => engineRef.current?.togglePause()} aria-label="일시정지"
+              <button onClick={() => engineRef.current?.togglePause()} aria-label={t("일시정지")}
                 className="pointer-events-auto absolute flex items-center justify-center font-black text-slate-100 transition hover:brightness-125"
                 style={{ left: "79%", right: "6.4%", top: "15%", bottom: "64%", fontSize: "1.95cqw", letterSpacing: "0.05em", textShadow: "0 1px 2px #000" }}>
                 ❚❚ ESC
@@ -405,7 +408,7 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
               {/* 체력 수치(프레임 위) */}
               <div className="absolute flex items-center justify-center font-black text-white" style={{ left: "27.25%", width: "65.23%", top: "41%", height: "14.16%", fontSize: "2.3cqw", textShadow: "0 2px 3px #000, 0 0 4px rgba(0,0,0,0.8)", gap: "0.4cqw" }}>❤ {hud.hp} / {hud.maxHp}</div>
               {/* 질주 라벨(프레임 위) */}
-              <div className="absolute flex items-center font-black text-white" style={{ left: "27.34%", width: "65.14%", top: "74.63%", height: "6.78%", paddingLeft: "3cqw", fontSize: "1.5cqw", textShadow: "0 1px 2px #000", gap: "0.3cqw" }}>⚡ 질주</div>
+              <div className="absolute flex items-center font-black text-white" style={{ left: "27.34%", width: "65.14%", top: "74.63%", height: "6.78%", paddingLeft: "3cqw", fontSize: "1.5cqw", textShadow: "0 1px 2px #000", gap: "0.3cqw" }}>{t("⚡ 질주")}</div>
             </div>
           </div>
 
@@ -415,10 +418,10 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
             const pct = Math.min(100, (hud.ult!.charge / hud.ult!.max) * 100);
             return (
               <div className="mt-1 flex items-center gap-1.5 px-1">
-                <span className={`shrink-0 rounded border border-black/60 px-1.5 py-0.5 text-[9px] font-black text-white ${ready ? "bg-gradient-to-b from-fuchsia-400 to-purple-600 animate-pulse" : "bg-gradient-to-b from-violet-600 to-purple-800"}`}>🗡 {hud.ult!.name}</span>
+                <span className={`shrink-0 rounded border border-black/60 px-1.5 py-0.5 text-[9px] font-black text-white ${ready ? "bg-gradient-to-b from-fuchsia-400 to-purple-600 animate-pulse" : "bg-gradient-to-b from-violet-600 to-purple-800"}`}>🗡 {t(hud.ult!.name)}</span>
                 <div className="flex-1">
                   <StatBar pct={pct} grad={ready ? "from-fuchsia-300 to-purple-600" : "from-violet-400 to-purple-700"} h="h-3">
-                    <span className="text-[8px]">{ready ? "READY! 자동 발동" : `${hud.ult!.charge} / ${hud.ult!.max}`}</span>
+                    <span className="text-[8px]">{ready ? t("READY! 자동 발동") : `${hud.ult!.charge} / ${hud.ult!.max}`}</span>
                   </StatBar>
                 </div>
               </div>
@@ -444,7 +447,7 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
       {/* 조작 안내 */}
       {hud && phase === "playing" && hud.time < 8 && !tutorial && (
         <div className="pointer-events-none absolute bottom-8 left-1/2 z-10 -translate-x-1/2 rounded-full border border-amber-500/40 bg-[#0b1424]/80 px-4 py-2 text-xs font-bold text-amber-100 backdrop-blur sm:text-sm">
-          WASD 이동 · Shift 질주 · Space 점프 · 마우스 시점 · 휠 줌 · ESC 메뉴
+          {t("WASD 이동 · Shift 질주 · Space 점프 · 마우스 시점 · 휠 줌 · ESC 메뉴")}
         </div>
       )}
 
@@ -454,19 +457,19 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
         <button
           onClick={summonBoss}
           disabled={!!hud?.boss || summoning}
-          aria-label="보스 즉시 소환 (관리자)"
+          aria-label={t("보스 즉시 소환 (관리자)")}
           className="pointer-events-auto rounded-xl border border-rose-300/60 bg-gradient-to-b from-rose-600/90 to-red-800/90 px-3 py-2.5 text-xs font-black text-white shadow-[0_4px_14px_rgba(0,0,0,0.55),0_0_16px_rgba(244,63,94,0.4)] backdrop-blur transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:grayscale sm:text-sm"
         >
-          {summoning ? <>로딩<br />중…</> : <>🐲<br />보스<br />소환</>}
+          {summoning ? <span className="whitespace-pre-line">{t("로딩\n중…")}</span> : <>🐲<br /><span className="whitespace-pre-line">{t("보스\n소환")}</span></>}
         </button>
         <button
           onClick={toggleGod}
           aria-pressed={god}
-          aria-label={`무적 ${god ? "끄기" : "켜기"} (관리자)`}
-          title="관리자 무적"
+          aria-label={god ? t("무적 끄기 (관리자)") : t("무적 켜기 (관리자)")}
+          title={t("관리자 무적")}
           className={`pointer-events-auto w-full rounded-lg border px-2 py-1 text-[10px] font-black leading-tight shadow-[0_3px_10px_rgba(0,0,0,0.5)] backdrop-blur transition active:scale-95 sm:text-[11px] ${god ? "border-amber-200/80 bg-gradient-to-b from-amber-400/90 to-yellow-600/90 text-[#2a1a00] shadow-[0_0_12px_rgba(251,191,36,0.55)]" : "border-slate-400/50 bg-slate-800/85 text-slate-300 hover:brightness-125"}`}
         >
-          무적<br />{god ? "ON" : "OFF"}
+          {t("무적")}<br />{god ? "ON" : "OFF"}
         </button>
         </div>
       )}
@@ -474,14 +477,16 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
       {/* 포탈 안내 */}
       {hud?.portal && phase === "playing" && (
         <div className="pointer-events-none absolute bottom-28 left-1/2 z-10 -translate-x-1/2 animate-pulse rounded-full bg-fuchsia-600/80 px-5 py-2.5 text-base font-black text-white shadow-lg backdrop-blur">
-          🌀 보스 처치! 포탈로 들어가 다음 챕터로 →
+          {t("🌀 보스 처치! 포탈로 들어가 다음 챕터로 →")}
         </div>
       )}
 
       {/* 보물상자 안내 */}
       {hud?.chestKind && phase === "playing" && (
         <div className={`pointer-events-none absolute bottom-28 left-1/2 z-10 -translate-x-1/2 rounded-full px-5 py-2.5 text-base font-black text-white shadow-lg backdrop-blur ${hud.chestKind === "gold" ? "bg-amber-500/85" : "bg-slate-400/80"}`}>
-          {hud.keys > 0 ? `🔑 ${hud.chestKind === "gold" ? "골드" : "은색"} 상자 — 다가가면 자동으로 열려요` : "🔑 열쇠가 필요합니다 (중간보스 처치)"}
+          {hud.keys > 0
+            ? (hud.chestKind === "gold" ? t("🔑 골드 상자 — 다가가면 자동으로 열려요") : t("🔑 은색 상자 — 다가가면 자동으로 열려요"))
+            : t("🔑 열쇠가 필요합니다 (중간보스 처치)")}
         </div>
       )}
 
@@ -493,7 +498,7 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
             onPointerDown={(e) => { e.preventDefault(); engineRef.current?.pressJump(); }}
             className="absolute bottom-10 right-8 z-20 h-20 w-20 rounded-full bg-sky-500/70 text-sm font-black text-white ring-2 ring-white/30 backdrop-blur active:scale-95"
           >
-            점프
+            {t("점프")}
           </button>
         </>
       )}
@@ -506,12 +511,18 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
             {isLegendChoice ? (
               <div className="text-center">
                 <p className="text-sm font-black uppercase tracking-[0.5em] text-amber-300 [text-shadow:_0_0_12px_rgba(251,191,36,0.8)]"><span className="animate-pulse">⭐ LEGENDARY CHEST ⭐</span></p>
-                <h2 className="mt-1 text-3xl font-black tracking-wide text-white [text-shadow:_0_2px_12px_rgba(0,0,0,0.85),_0_0_26px_rgba(251,191,36,0.4)] sm:text-4xl">전설 특성을 선택하세요</h2>
+                <h2 className="mt-1 text-3xl font-black tracking-wide text-white [text-shadow:_0_2px_12px_rgba(0,0,0,0.85),_0_0_26px_rgba(251,191,36,0.4)] sm:text-4xl">{t("전설 특성을 선택하세요")}</h2>
               </div>
-            ) : (
+            ) : getLang() === "ko" ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src="/ui/level-up-title.png" alt="LEVEL UP · 강화를 선택하세요" draggable={false}
+              <img src="/ui/level-up-title.png" alt={t("LEVEL UP · 강화를 선택하세요")} draggable={false}
                 className="h-auto w-full max-w-[520px] select-none drop-shadow-[0_4px_14px_rgba(0,0,0,0.6)]" />
+            ) : (
+              // 한국어가 아니면 글자가 박힌 제목 그림 대신 같은 구성의 HTML 제목
+              <div className="text-center">
+                <p className="text-sm font-black uppercase tracking-[0.5em] text-sky-300 [text-shadow:_0_0_12px_rgba(56,189,248,0.8)]">✦ LEVEL UP ✦</p>
+                <h2 className="mt-1 text-3xl font-black tracking-wide text-white [text-shadow:_0_2px_12px_rgba(0,0,0,0.85),_0_0_26px_rgba(56,189,248,0.45)] sm:text-4xl">{t("강화를 선택하세요")}</h2>
+              </div>
             )}
 
             {/* 강화 카드 3장 — key 에 rollSeq 를 넣어 새로 뽑힐 때마다 등장 애니메이션 재생 */}
@@ -538,9 +549,13 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
               <div className="relative mb-1 flex w-full flex-col items-center">
                 <span aria-hidden className="pointer-events-none absolute inset-x-0 top-1/2 h-24 -translate-y-1/2"
                   style={{ background: "radial-gradient(58% 120% at 50% 50%, rgba(243,194,96,0.30), transparent 70%)" }} />
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/ui/title-pause.png" alt="일시정지" draggable={false}
-                  className="relative w-[210px] max-w-[70%] select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.7)]" />
+                {getLang() === "ko"
+                  // eslint-disable-next-line @next/next/no-img-element
+                  ? <img src="/ui/title-pause.png" alt={t("일시정지")} draggable={false}
+                      className="relative w-[210px] max-w-[70%] select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.7)]" />
+                  // 한국어가 아니면 글자가 박힌 제목 그림 대신 금빛 HTML 제목
+                  : <h2 className="relative bg-clip-text py-2 text-center text-[32px] font-black leading-tight tracking-[0.12em] text-transparent"
+                      style={{ backgroundImage: "linear-gradient(180deg,#fff6dc 10%,#f4d58a 50%,#c9963a 100%)", filter: "drop-shadow(0 3px 3px rgba(0,0,0,0.9))" }}>{t("일시정지")}</h2>}
               </div>
               <OrnateDivider className="mb-4" />
 
@@ -548,24 +563,24 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
               {hud && <GoldDisplay gold={hud.gold} />}
               {/* 메뉴 버튼 */}
               <div className="mt-4 flex w-full flex-col gap-2.5">
-                <BarButton src="/ui/btn-resume.png" alt="계속하기" onClick={resume} />
-                <BarButton src="/ui/btn-shop.png" alt="상점" onClick={openShop} />
+                <BarButton src="/ui/btn-resume.png" tone="teal" alt={t("계속하기")} onClick={resume} />
+                <BarButton src="/ui/btn-shop.png" tone="gold" alt={t("상점")} onClick={openShop} />
                 {/* 훈련장: 다시하기 없음 · 나가기 = 튜토리얼 건너뛰기(확인 창) / 체험판: 다시하기 없음 · 나가기 = 로그인 화면 */}
-                {!tutorial && !guest && <BarButton src="/ui/btn-restart.png" alt="다시하기" onClick={restart} />}
-                <BarButton src="/ui/btn-exit.png" alt={tutorial ? "튜토리얼 건너뛰기" : guest ? "체험 끝내고 로그인" : "나가기"} onClick={() => { if (tutorial) { setSkipAsk(true); return; } if (guest) { guest.onAuth("login"); return; } abandon(); onExit?.(); }} />
+                {!tutorial && !guest && <BarButton src="/ui/btn-restart.png" tone="blue" alt={t("다시하기")} onClick={restart} />}
+                <BarButton src="/ui/btn-exit.png" tone="iron" alt={tutorial ? t("튜토리얼 건너뛰기") : guest ? t("체험 끝내고 로그인") : t("나가기")} onClick={() => { if (tutorial) { setSkipAsk(true); return; } if (guest) { guest.onAuth("login"); return; } abandon(); onExit?.(); }} />
               </div>
 
               <OrnateDivider className="my-5" />
               {/* 설정: 카메라 고정 / 민감도 */}
               <div className="flex w-full flex-col gap-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-black text-slate-100 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">시점</span>
+                  <span className="text-sm font-black text-slate-100 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">{t("시점")}</span>
                   <button onClick={toggleLock} className={`rounded-lg px-3 py-1.5 text-xs font-black shadow-[0_2px_6px_rgba(0,0,0,0.5)] ${locked ? "bg-amber-500 text-black" : "bg-sky-600 text-white"}`}>
-                    {locked ? "🔒 고정됨" : "🔓 자유"}
+                    {locked ? t("🔒 고정됨") : t("🔓 자유")}
                   </button>
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className="text-sm font-black text-slate-100 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">민감도</span>
+                  <span className="text-sm font-black text-slate-100 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">{t("민감도")}</span>
                   <input type="range" min={0.3} max={2.5} step={0.1} value={sens} onChange={(e) => changeSens(parseFloat(e.target.value))} className="flex-1 accent-sky-400" />
                   <span className="w-10 text-right text-xs font-black text-sky-300 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">{sens.toFixed(1)}x</span>
                 </div>
@@ -586,7 +601,7 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
       {tutorial && ready && tut && (
         <>
           <TutStyles />
-          {tutFocus && phase === "playing" && <TutHighlight sel={`[data-tut="${tutFocus}"]`} rootRef={rootRef} dim={!TUT_STEPS[tut.i].goal} label={TUT_FOCUS_LABEL[tutFocus]} />}
+          {tutFocus && phase === "playing" && <TutHighlight sel={`[data-tut="${tutFocus}"]`} rootRef={rootRef} dim={!TUT_STEPS[tut.i].goal} label={t(TUT_FOCUS_LABEL[tutFocus])} />}
           {phase === "playing" && <TutSkipButton onClick={() => setSkipAsk(true)} />}
           <TutorialGuide index={tut.i} prog={tut.prog} done={tut.done} compact={phase !== "playing"} touch={touch} onNext={tutNext} onFinish={() => endTutorial(true)} />
           {skipAsk && <TutSkipConfirm onSkip={() => endTutorial(false)} onCancel={() => setSkipAsk(false)} />}
@@ -594,7 +609,7 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
       )}
 
       {/* 비회원 체험 — 건너뛰기(→ 로그인 화면). 로딩 화면(z-60) 위에도 떠서 맵을 다 받기 전에도 건너뛸 수 있다 */}
-      {guest && phase === "playing" && <TutSkipButton label="건너뛰고 로그인" z="z-[70]" onClick={() => guest.onAuth("login")} />}
+      {guest && phase === "playing" && <TutSkipButton label={t("건너뛰고 로그인")} z="z-[70]" onClick={() => guest.onAuth("login")} />}
 
       {/* 게임 오버 */}
       {phase === "over" && result &&<GameOverPanel result={result} gold={countSilver} reward={reward} rankLabel={rankLabel} trial={challenge?.title} onRestart={restart} onExit={() => onExit?.()} guest={guest} />}
@@ -608,11 +623,11 @@ export default function Game3D({ opts, challenge, rankLabel, loadInfo, onExit, o
 /** 룬 스킬 표식 — 유닛 프레임 아래 작은 각인 칩(가진 스킬만). 룬 색으로 밝으면 지금 쓸 수 있음/발동 중, 아래 가는 막대 = 충전·중첩 */
 function RuneSkillHud({ r }: { r: RuneHud }) {
   const items: { k: RuneSkillKey; on: boolean; fill?: number; tag: string }[] = [];
-  if (r.undying != null) items.push({ k: "undying", on: r.undying, tag: r.undying ? "대기" : "사용함" });
-  if (r.rush != null) items.push({ k: "desperate", on: r.rush, tag: r.rush ? "발동" : "대기" });
+  if (r.undying != null) items.push({ k: "undying", on: r.undying, tag: r.undying ? t("대기") : t("사용함") });
+  if (r.rush != null) items.push({ k: "desperate", on: r.rush, tag: r.rush ? t("발동") : t("대기") });
   if (r.frenzy) items.push({ k: "frenzy", on: r.frenzy.n > 0, fill: r.frenzy.n / r.frenzy.max, tag: `×${r.frenzy.n}` });
-  if (r.aegis != null) items.push({ k: "aegis", on: r.aegis >= 1, fill: r.aegis, tag: r.aegis >= 1 ? "준비" : "충전" });
-  if (r.firstAid != null) items.push({ k: "firstAid", on: r.firstAid >= 1, fill: r.firstAid, tag: r.firstAid >= 1 ? "준비" : "충전" });
+  if (r.aegis != null) items.push({ k: "aegis", on: r.aegis >= 1, fill: r.aegis, tag: r.aegis >= 1 ? t("준비") : t("충전") });
+  if (r.firstAid != null) items.push({ k: "firstAid", on: r.firstAid >= 1, fill: r.firstAid, tag: r.firstAid >= 1 ? t("준비") : t("충전") });
   return (
     <div className="mt-1 flex flex-wrap gap-1 px-1">
       {items.map((it) => {
@@ -621,7 +636,7 @@ function RuneSkillHud({ r }: { r: RuneHud }) {
           <div key={it.k} className={`relative flex items-center gap-1 overflow-hidden rounded-[3px] py-[3px] pl-1 pr-1.5 ${it.k === "desperate" && it.on ? "animate-pulse" : ""}`}
             style={{ background: "rgba(10,9,8,0.82)", border: `1px solid ${it.on ? def.color : "#4a3c28"}`, boxShadow: it.on ? `0 0 8px ${def.glow}` : "none", opacity: it.on ? 1 : 0.72 }}>
             <span className="text-[12px] font-black leading-none" style={{ color: it.on ? def.color : "#7a7265", textShadow: "0 1px 1px #000" }}>{def.glyph}</span>
-            <span className="hidden text-[10px] font-bold leading-none text-slate-100 [text-shadow:_0_1px_1px_#000] sm:inline">{RUNE_SKILL_NAME[it.k]}</span>
+            <span className="hidden text-[10px] font-bold leading-none text-slate-100 [text-shadow:_0_1px_1px_#000] sm:inline">{t(RUNE_SKILL_NAME[it.k])}</span>
             <span className="text-[9px] font-black leading-none tabular-nums" style={{ color: it.on ? def.color : "#8a8276" }}>{it.tag}</span>
             {it.fill != null && <span className="absolute bottom-0 left-0 h-[2px]" style={{ width: `${Math.min(1, it.fill) * 100}%`, background: def.color, opacity: 0.85 }} />}
           </div>
@@ -658,7 +673,7 @@ function StageHeader({ chapter, mapName, channel = "01", survival = false, train
         style={{ left: "10.5%", top: "27%", fontSize: "4.3cqw", textShadow: "0 1px 2px #000" }}>{training ? "TRAINING" : survival ? "SURVIVAL" : "STAGE"}</span>
       <span className="absolute truncate font-black leading-none text-amber-100"
         style={{ left: "10.5%", right: "27%", top: "44%", fontSize: "10cqw", textShadow: "0 2px 3px #000, 0 0 8px rgba(255,200,90,0.35)" }}>
-        {training ? mapName : survival ? `WAVE ${chapter}` : `${chapter}. ${mapName}`}
+        {training ? t(mapName) : survival ? `WAVE ${chapter}` : `${chapter}. ${t(mapName)}`}
       </span>
       {/* 오브 중앙(이미지 기준 ~86.5%, 50%) */}
       <span className="absolute -translate-x-1/2 font-bold uppercase leading-none tracking-wider text-sky-100/80"
@@ -728,16 +743,16 @@ const BOSS_BAR_THEME = {
 function BossBar({ name, hp, max }: { name: string; hp: number; max: number }) {
   const pct = Math.max(0, Math.min(100, (hp / max) * 100));
   const low = pct <= 25;
-  const t = BOSS_BAR_THEME.mini;
-  const label = name.replace(/\s*\(.*?\)\s*/g, "").trim() || name; // "사신 (중간보스)" → "사신" (태그 칩이 대신 표시)
+  const th = BOSS_BAR_THEME.mini;
+  const label = t(name.replace(/\s*\(.*?\)\s*/g, "").trim() || name); // "사신 (중간보스)" → "사신" (태그 칩이 대신 표시)
   const gold = "linear-gradient(180deg,#ffe9a8 0%,#d4a742 28%,#7a5718 58%,#b98c33 82%,#f4d58a 100%)";
   return (
     <div className="animate-float relative flex items-center" style={{ filter: "drop-shadow(0 6px 14px rgba(0,0,0,0.6))" }}>
       {/* 메달리온 */}
       <div className={`relative z-10 -mr-2.5 shrink-0 rotate-45 rounded-[7px] p-[2px] h-10 w-10`}
-        style={{ backgroundImage: gold, boxShadow: `0 0 14px rgba(${t.glow},0.55), 0 0 0 1px rgba(0,0,0,0.8)` }}>
-        <div className="flex h-full w-full items-center justify-center rounded-[5px]" style={{ background: t.plate, boxShadow: "inset 0 2px 4px rgba(0,0,0,0.7), inset 0 0 0 1px rgba(0,0,0,0.6)" }}>
-          <SkullIcon className="h-[78%] w-[78%] -rotate-45" eye={t.eye} />
+        style={{ backgroundImage: gold, boxShadow: `0 0 14px rgba(${th.glow},0.55), 0 0 0 1px rgba(0,0,0,0.8)` }}>
+        <div className="flex h-full w-full items-center justify-center rounded-[5px]" style={{ background: th.plate, boxShadow: "inset 0 2px 4px rgba(0,0,0,0.7), inset 0 0 0 1px rgba(0,0,0,0.6)" }}>
+          <SkullIcon className="h-[78%] w-[78%] -rotate-45" eye={th.eye} />
         </div>
       </div>
       <div className="min-w-0 flex-1">
@@ -745,9 +760,9 @@ function BossBar({ name, hp, max }: { name: string; hp: number; max: number }) {
         <div className="mb-[3px] flex items-end justify-between gap-2 pl-4 pr-1">
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="shrink-0 rounded-[3px] px-1.5 py-[1px] text-[9px] font-black leading-[14px] tracking-[0.12em] text-white"
-              style={{ background: t.chip, border: "1px solid rgba(255,225,160,0.55)", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.35)", textShadow: "0 1px 1px rgba(0,0,0,0.8)" }}>{t.tag}</span>
+              style={{ background: th.chip, border: "1px solid rgba(255,225,160,0.55)", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.35)", textShadow: "0 1px 1px rgba(0,0,0,0.8)" }}>{t(th.tag)}</span>
             <span className={`truncate font-black tracking-wide text-[13px]`}
-              style={{ color: t.name, textShadow: `0 1px 2px #000, 0 0 10px rgba(${t.glow},0.7)` }}>{label}</span>
+              style={{ color: th.name, textShadow: `0 1px 2px #000, 0 0 10px rgba(${th.glow},0.7)` }}>{label}</span>
           </div>
           <span className="shrink-0 text-[11px] font-black tabular-nums text-white/90 [text-shadow:_0_1px_2px_#000]">
             {Math.ceil(hp).toLocaleString()}<span className="text-white/45"> / {Math.round(max).toLocaleString()}</span>
@@ -762,18 +777,18 @@ function BossBar({ name, hp, max }: { name: string; hp: number; max: number }) {
             <div className="absolute inset-y-0 left-0 transition-[width] delay-300 duration-700 ease-out" style={{ width: `${pct}%`, background: "linear-gradient(180deg,#fff6d8,#ffc46b)", opacity: 0.85 }} />
             {/* 채움 */}
             <div className={`absolute inset-y-0 left-0 overflow-hidden transition-[width] duration-150 ${low ? "animate-pulse" : ""}`}
-              style={{ width: `${pct}%`, background: t.fill, boxShadow: `0 0 12px rgba(${t.glow},0.8)` }}>
+              style={{ width: `${pct}%`, background: th.fill, boxShadow: `0 0 12px rgba(${th.glow},0.8)` }}>
               <span className="shine absolute inset-0" />
             </div>
             {/* 선단 글로우 */}
             {pct > 0.5 && pct < 99.5 && (
-              <span className="absolute inset-y-0 w-[3px] -translate-x-1/2 transition-[left] duration-150" style={{ left: `${pct}%`, background: "#fff", boxShadow: `0 0 8px 2px rgba(${t.glow},1), 0 0 3px #fff` }} />
+              <span className="absolute inset-y-0 w-[3px] -translate-x-1/2 transition-[left] duration-150" style={{ left: `${pct}%`, background: "#fff", boxShadow: `0 0 8px 2px rgba(${th.glow},1), 0 0 3px #fff` }} />
             )}
             {/* 상단 광택 + 하단 음영 */}
             <span className="pointer-events-none absolute inset-x-0 top-0 h-[45%]" style={{ background: "linear-gradient(180deg,rgba(255,255,255,0.38),rgba(255,255,255,0.04))" }} />
             <span className="pointer-events-none absolute inset-x-0 bottom-0 h-[30%] bg-black/25" />
             {/* 눈금 */}
-            <span className="pointer-events-none absolute inset-0" style={{ backgroundImage: `repeating-linear-gradient(90deg, transparent 0, transparent calc(${100 / t.seg}% - 1.5px), rgba(0,0,0,0.6) calc(${100 / t.seg}% - 1.5px), rgba(0,0,0,0.6) ${100 / t.seg}%)` }} />
+            <span className="pointer-events-none absolute inset-0" style={{ backgroundImage: `repeating-linear-gradient(90deg, transparent 0, transparent calc(${100 / th.seg}% - 1.5px), rgba(0,0,0,0.6) calc(${100 / th.seg}% - 1.5px), rgba(0,0,0,0.6) ${100 / th.seg}%)` }} />
           </div>
         </div>
       </div>
@@ -786,8 +801,8 @@ function BossBar({ name, hp, max }: { name: string; hp: number; max: number }) {
 function FinalBossBar({ name, hp, max }: { name: string; hp: number; max: number }) {
   const pct = Math.max(0, Math.min(100, (hp / max) * 100));
   const low = pct <= 25;
-  const enraged = name.includes("각성");
-  const label = name.replace(/\s*\(.*?\)\s*/g, "").trim() || name;
+  const enraged = name.includes("각성"); // 엔진이 각성 시 이름 뒤에 붙이는 한국어 " (각성)" 표식으로 판단(번역 전 원문)
+  const label = t(name.replace(/\s*\(.*?\)\s*/g, "").trim() || name);
   const glow = enraged ? "255,128,40" : "255,62,58";
   const fill = enraged
     ? "linear-gradient(180deg,#fff3c2 0%,#ffb53d 24%,#f4561d 56%,#8c1109 100%)"
@@ -805,7 +820,7 @@ function FinalBossBar({ name, hp, max }: { name: string; hp: number; max: number
           style={{ backgroundImage: "linear-gradient(180deg,#fff6dc 10%,#ffd27a 48%,#e2622f 100%)", filter: `drop-shadow(0 2px 1px #000) drop-shadow(0 0 10px rgba(${glow},0.75))` }}>{label}</span>
         {enraged && (
           <span className="shrink-0 animate-pulse rounded-[3px] px-2 py-[1px] text-[10px] font-black leading-[15px] tracking-[0.18em]"
-            style={{ color: "#2a0d02", background: "linear-gradient(180deg,#ffe58a,#ff8a1f)", border: "1px solid #fff2c4", boxShadow: "0 0 12px rgba(255,150,40,0.9)" }}>각성</span>
+            style={{ color: "#2a0d02", background: "linear-gradient(180deg,#ffe58a,#ff8a1f)", border: "1px solid #fff2c4", boxShadow: "0 0 12px rgba(255,150,40,0.9)" }}>{t("각성")}</span>
         )}
         <span className="h-px flex-1" style={{ background: `linear-gradient(90deg,rgba(${glow},0.8),transparent)` }} />
       </div>
@@ -863,7 +878,7 @@ function FinalBossBar({ name, hp, max }: { name: string; hp: number; max: number
                 const on = n === 1 || enraged;
                 return <span key={n} className="h-[7px] w-[7px] rotate-45" style={{ background: on ? (n === 2 ? "#ff9a2e" : "#ff4a3d") : "rgba(255,255,255,0.15)", border: "1px solid rgba(255,225,160,0.7)", boxShadow: on ? `0 0 7px rgba(${glow},1)` : "none" }} />;
               })}
-              {!enraged && <span className="ml-1 font-bold tracking-normal text-white/45">체력 50% 이하 각성</span>}
+              {!enraged && <span className="ml-1 font-bold tracking-normal text-white/45">{t("체력 50% 이하 각성")}</span>}
             </span>
             <span className="tabular-nums [text-shadow:_0_1px_2px_#000]" style={{ color: low ? "#ff6b5e" : "#ffe08a", fontSize: "13px" }}>{Math.ceil(pct)}%</span>
           </div>
@@ -905,9 +920,9 @@ function LoadingVeil({ done, tip, trial }: { done: boolean; tip: string; trial?:
         <path d="M60 42 L72 60 L60 78 L48 60 Z" fill="#5a120c" stroke="#e0b878" strokeWidth="0.8" />
       </svg>
       <div className="lv-anim mt-5 text-[22px] tracking-[0.3em]" style={{ fontFamily: "var(--font-title), 'Nanum Myeongjo', serif", fontWeight: 800, color: "#e7cf9c", textShadow: "0 -1px 0 #000, 0 2px 6px rgba(0,0,0,0.9)", animation: "lvBreath 2.4s ease-in-out infinite" }}>
-        {trial ? "시련의 문을 여는 중" : "전장으로 향하는 중"}
+        {trial ? t("시련의 문을 여는 중") : t("전장으로 향하는 중")}
       </div>
-      {trial && <div className="mt-1 text-[13px] font-bold" style={{ color: "#c9a45c" }}>{trial}</div>}
+      {trial && <div className="mt-1 text-[13px] font-bold" style={{ color: "#c9a45c" }}>{t(trial)}</div>}
       {/* 진행 홈 — 청동 테 안에서 빛줄기가 흐른다(진행률을 알 수 없는 작업이라 무한 표시) */}
       <div className="mt-5 overflow-hidden rounded-[2px] p-px" style={{ width: "min(72vw, 320px)", height: 10, background: "linear-gradient(180deg,#a8854c,#3e2c14 60%,#8a6a3a)" }}>
         <div className="relative h-full w-full overflow-hidden rounded-[1px]" style={{ background: "linear-gradient(180deg,#050403,#16130f)", boxShadow: "inset 0 1px 2px rgba(0,0,0,0.95)" }}>
@@ -915,7 +930,7 @@ function LoadingVeil({ done, tip, trial }: { done: boolean; tip: string; trial?:
         </div>
       </div>
       <p className="mt-6 text-center text-[13px] leading-5" style={{ color: UI.dim, maxWidth: "min(86vw, 460px)" }}>
-        <span className="font-bold" style={{ color: "#b89a66", marginRight: 8 }}>TIP</span>{tip}
+        <span className="font-bold" style={{ color: "#b89a66", marginRight: 8 }}>TIP</span>{t(tip)}
       </p>
     </div>
   );
@@ -924,25 +939,25 @@ function LoadingVeil({ done, tip, trial }: { done: boolean; tip: string; trial?:
 // 게임 오버 — 메타 화면(룬·랭킹·생존)과 같은 "석판 제목 + 흑철 창" 톤. 불씨·회전 광선·날개 연출 없음.
 export function GameOverPanel({ result, gold, reward, rankLabel, trial, onRestart, onExit, guest }: { result: GameResult3D; gold: number; reward: RunReward | null; rankLabel?: string; trial?: string; onRestart: () => void; onExit: () => void; guest?: { onAuth: (mode: "login" | "signup") => void } }) {
   const stats: [string, string][] = [
-    [result.survival ? "웨이브" : "챕터", String(result.chapter)],
-    ["레벨", String(result.level)],
-    ["처치", result.kills.toLocaleString()],
-    ["생존 시간", fmtTime(result.time)],
+    [result.survival ? t("웨이브") : t("챕터"), String(result.chapter)],
+    [t("레벨"), String(result.level)],
+    [t("처치"), result.kills.toLocaleString()],
+    [t("생존 시간"), fmtTime(result.time)],
   ];
   return (
     <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto p-4"
       style={{ background: "radial-gradient(80% 70% at 50% 40%, rgba(40,6,8,0.72), rgba(4,3,3,0.92) 75%)", backdropFilter: "blur(3px) grayscale(0.6)" }}>
       <UiStyles />
       <div className="uiIn flex w-full max-w-[500px] flex-col items-center gap-3">
-        <SceneTitle title="패배" desc={trial ? `시련 · ${trial}` : result.survival ? undefined : "영웅이 쓰러졌습니다"} />
+        <SceneTitle title={t("패배")} desc={trial ? t("시련 · {name}", { name: t(trial) }) : result.survival ? undefined : t("영웅이 쓰러졌습니다")} />
         {result.survival && (
           <p className="-mt-1 text-center text-[13px] font-bold text-slate-200/85 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">
-            {trial ? "시련 생존 기록" : "생존 기록"} <span style={{ color: UI.gold }}>{fmtTime(result.time)}</span>
-            {reward?.newBestSurvival && <span className="ml-2 rounded-[2px] px-1.5 py-0.5 text-[11px]" style={{ color: "#1a1206", background: UI.gold }}>신기록</span>}
+            {trial ? t("시련 생존 기록") : t("생존 기록")} <span style={{ color: UI.gold }}>{fmtTime(result.time)}</span>
+            {reward?.newBestSurvival && <span className="ml-2 rounded-[2px] px-1.5 py-0.5 text-[11px]" style={{ color: "#1a1206", background: UI.gold }}>{t("신기록")}</span>}
           </p>
         )}
 
-        <Panel title="전투 결과" className="w-full">
+        <Panel title={t("전투 결과")} className="w-full">
           {/* 전적 */}
           <div className="grid grid-cols-4 divide-x text-center" style={{ borderColor: UI.line }}>
             {stats.map(([k, v]) => (
@@ -954,24 +969,24 @@ export function GameOverPanel({ result, gold, reward, rankLabel, trial, onRestar
           </div>
 
           {/* 획득 보상 — 전리품 목록 형식. 체험판은 회원이었다면 받았을 양을 보여 주되 "저장 안 됨" 표시 */}
-          <SubHead className="!mt-5">{guest ? "이번 판 전리품" : "획득 보상"}</SubHead>
+          <SubHead className="!mt-5">{guest ? t("이번 판 전리품") : t("획득 보상")}</SubHead>
           <div className="space-y-1.5">
-            <LootRow icon={<CoinIcon className="h-7 w-7" />} name="골드" value={`+${gold.toLocaleString()}`} color="#e8c77a" note={guest ? "저장 안 됨" : undefined} />
+            <LootRow icon={<CoinIcon className="h-7 w-7" />} name={t("골드")} value={`+${gold.toLocaleString()}`} color="#e8c77a" note={guest ? t("저장 안 됨") : undefined} />
             {guest
-              ? <LootRow icon={<ShardIcon className="h-7 w-7" />} name="룬 조각" value={`+${shardsForRun(result)}`} color="#c9b2e6" note="저장 안 됨" />
-              : reward && <LootRow icon={<ShardIcon className="h-7 w-7" />} name="룬 조각" value={`+${reward.shards}`} color="#c9b2e6" />}
+              ? <LootRow icon={<ShardIcon className="h-7 w-7" />} name={t("룬 조각")} value={`+${shardsForRun(result)}`} color="#c9b2e6" note={t("저장 안 됨")} />
+              : reward && <LootRow icon={<ShardIcon className="h-7 w-7" />} name={t("룬 조각")} value={`+${reward.shards}`} color="#c9b2e6" />}
           </div>
 
           {reward && !guest && (
             <>
-              <SubHead>기록</SubHead>
+              <SubHead>{t("기록")}</SubHead>
               <div className="flex items-center justify-between text-[13px]">
-                <span style={{ color: UI.dim }}>점수</span>
+                <span style={{ color: UI.dim }}>{t("점수")}</span>
                 <span className="font-bold tabular-nums" style={{ color: UI.text }}>{reward.score.toLocaleString()}</span>
               </div>
               <div className="mt-1 flex items-center justify-between text-[13px]">
-                <span style={{ color: UI.dim }}>{rankLabel ?? (result.survival ? "생존 랭킹" : "점수 랭킹")}</span>
-                <span className="font-bold tabular-nums" style={{ color: reward.rank && reward.rank <= 3 ? UI.gold : UI.text }}>{reward.rank ? `${reward.rank}위` : "-"}</span>
+                <span style={{ color: UI.dim }}>{rankLabel ? t(rankLabel) : result.survival ? t("생존 랭킹") : t("점수 랭킹")}</span>
+                <span className="font-bold tabular-nums" style={{ color: reward.rank && reward.rank <= 3 ? UI.gold : UI.text }}>{reward.rank ? t("{n}위", { n: reward.rank }) : "-"}</span>
               </div>
             </>
           )}
@@ -980,20 +995,20 @@ export function GameOverPanel({ result, gold, reward, rankLabel, trial, onRestar
             // 체험판 — 가입 권유 후 회원가입/로그인 화면으로(다시 도전 없음)
             <div className="mt-5">
               <div className="rounded-[3px] px-4 py-3 text-center" style={{ border: "1px solid rgba(214,183,122,0.45)", background: "linear-gradient(180deg,rgba(214,183,122,0.14),rgba(214,183,122,0.04))" }}>
-                <p className="text-[15px] font-bold leading-[23px]" style={{ color: "#f2dcaa", fontFamily: TITLE_FONT, textShadow: "0 1px 2px #000" }}>
-                  기록과 룬 조각을 저장하려면<br />가입해서 플레이를 더 즐겁게 즐기세요!
+                <p className="whitespace-pre-line text-[15px] font-bold leading-[23px]" style={{ color: "#f2dcaa", fontFamily: TITLE_FONT, textShadow: "0 1px 2px #000" }}>
+                  {t("기록과 룬 조각을 저장하려면\n가입해서 플레이를 더 즐겁게 즐기세요!")}
                 </p>
-                <p className="mt-1.5 text-[12px] leading-[18px]" style={{ color: UI.dim }}>가입하면 판 기록·랭킹·룬 조각·골드가 계정에 쌓이고, 영웅 소환과 룬 각인을 할 수 있어요.</p>
+                <p className="mt-1.5 text-[12px] leading-[18px]" style={{ color: UI.dim }}>{t("가입하면 판 기록·랭킹·룬 조각·골드가 계정에 쌓이고, 영웅 소환과 룬 각인을 할 수 있어요.")}</p>
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <Btn onClick={() => guest.onAuth("signup")} className="py-3 text-base">회원가입</Btn>
-                <Btn variant="secondary" onClick={() => guest.onAuth("login")} className="py-3 text-base">로그인</Btn>
+                <Btn onClick={() => guest.onAuth("signup")} className="py-3 text-base">{t("회원가입")}</Btn>
+                <Btn variant="secondary" onClick={() => guest.onAuth("login")} className="py-3 text-base">{t("로그인")}</Btn>
               </div>
             </div>
           ) : (
             <div className="mt-5 grid grid-cols-2 gap-2">
-              <Btn onClick={onRestart} className="py-3 text-base">다시 도전</Btn>
-              <Btn variant="secondary" onClick={onExit} className="py-3 text-base">메뉴로</Btn>
+              <Btn onClick={onRestart} className="py-3 text-base">{t("다시 도전")}</Btn>
+              <Btn variant="secondary" onClick={onExit} className="py-3 text-base">{t("메뉴로")}</Btn>
             </div>
           )}
         </Panel>
@@ -1036,7 +1051,7 @@ function GoldDisplay({ gold }: { gold: number }) {
       style={{ background: "linear-gradient(180deg,#2a2010,#140f08)", border: "1px solid rgba(255,214,130,0.55)", boxShadow: "inset 0 1px 0 rgba(255,236,176,0.3), inset 0 -2px 6px rgba(0,0,0,0.5), 0 4px 14px rgba(0,0,0,0.5), 0 0 16px rgba(240,180,60,0.28)" }}>
       <CoinIcon className="h-7 w-7 shrink-0" />
       <span className="text-[13px] font-black tracking-wide text-amber-200/90 [text-shadow:_0_1px_2px_rgba(0,0,0,0.9)]">
-        보유 골드 <span className="tabular-nums text-amber-300" style={{ fontSize: "15px", textShadow: "0 0 10px rgba(255,200,90,0.6), 0 1px 2px rgba(0,0,0,0.9)" }}>{gold.toLocaleString()}</span>
+        {tj("보유 골드 {gold}", { gold: <span className="tabular-nums text-amber-300" style={{ fontSize: "15px", textShadow: "0 0 10px rgba(255,200,90,0.6), 0 1px 2px rgba(0,0,0,0.9)" }}>{gold.toLocaleString()}</span> })}
       </span>
     </div>
   );
@@ -1146,14 +1161,14 @@ export function ShopPanel({ items, gold, onBuy, onBack }: { items: ShopItem[]; g
                 </svg>
               </span>
               <div className="leading-tight">
-                <h2 className="bg-clip-text text-[26px] font-black tracking-[0.16em] text-transparent" style={{ backgroundImage: "linear-gradient(180deg,#fff6dc 10%,#f4d58a 50%,#c9963a 100%)", filter: "drop-shadow(0 2px 1px rgba(0,0,0,0.9))" }}>상점</h2>
-                <p className="text-[11px] font-bold tracking-[0.22em] text-amber-100/55">떠돌이 상인 · 전투 보급품</p>
+                <h2 className="bg-clip-text text-[26px] font-black tracking-[0.16em] text-transparent" style={{ backgroundImage: "linear-gradient(180deg,#fff6dc 10%,#f4d58a 50%,#c9963a 100%)", filter: "drop-shadow(0 2px 1px rgba(0,0,0,0.9))" }}>{t("상점")}</h2>
+                <p className="text-[11px] font-bold tracking-[0.22em] text-amber-100/55">{t("떠돌이 상인 · 전투 보급품")}</p>
               </div>
             </div>
             <div className="flex items-center gap-2 rounded-full py-1 pl-1 pr-4"
               style={{ background: "linear-gradient(180deg,#2a2010,#140f08)", border: "1px solid rgba(255,214,130,0.55)", boxShadow: "inset 0 1px 0 rgba(255,236,176,0.3), inset 0 -2px 6px rgba(0,0,0,0.5), 0 4px 14px rgba(0,0,0,0.5), 0 0 16px rgba(240,180,60,0.28)" }}>
               <CoinIcon className="h-7 w-7 shrink-0" />
-              <span className="text-[12px] font-black text-amber-200/80 [text-shadow:_0_1px_2px_#000]">보유</span>
+              <span className="text-[12px] font-black text-amber-200/80 [text-shadow:_0_1px_2px_#000]">{t("보유")}</span>
               <span key={gold} className="shp-gold text-[17px] font-black tabular-nums text-amber-300" style={{ textShadow: "0 0 10px rgba(255,200,90,0.6), 0 1px 2px rgba(0,0,0,0.9)" }}>{gold.toLocaleString()}</span>
             </div>
           </div>
@@ -1166,13 +1181,14 @@ export function ShopPanel({ items, gold, onBuy, onBack }: { items: ShopItem[]; g
               const maxed = it.level >= it.maxLevel, afford = gold >= it.cost, can = !maxed && afford;
               const unlimited = it.maxLevel >= 50;
               const flash = fx?.id === it.id;
+              const title = t(it.title);
               return (
                 <button key={it.id} type="button" disabled={!can} onClick={() => buyNow(it)} data-sfx="none"
-                  aria-label={`${it.title} ${maxed ? "최대 강화" : `${it.cost} 골드로 구매`}`}
+                  aria-label={maxed ? t("{name} 최대 강화", { name: title }) : t("{name} {cost} 골드로 구매", { name: title, cost: it.cost })}
                   className={`shp-card group relative flex w-full items-center gap-3 rounded-2xl p-2.5 pr-3 text-left ${can ? "shp-can" : ""} ${maxed ? "shp-max" : ""}`}
                   style={{ ["--g" as string]: ui.g }}>
                   {flash && <span key={fx!.n} aria-hidden className="shp-flash pointer-events-none absolute inset-0 rounded-2xl" />}
-                  {flash && <span key={"t" + fx!.n} aria-hidden className="shp-plus pointer-events-none absolute right-6 top-1 text-sm font-black" style={{ color: `rgb(${ui.g})` }}>+1 강화</span>}
+                  {flash && <span key={"t" + fx!.n} aria-hidden className="shp-plus pointer-events-none absolute right-6 top-1 text-sm font-black" style={{ color: `rgb(${ui.g})` }}>{t("+1 강화")}</span>}
                   {/* 메달리온 아이콘 */}
                   <span className="shp-medal relative grid h-[60px] w-[60px] shrink-0 place-items-center rounded-[14px]">
                     <ShopArt id={it.id} icon={it.icon} />
@@ -1181,12 +1197,12 @@ export function ShopPanel({ items, gold, onBuy, onBack }: { items: ShopItem[]; g
                   {/* 이름 · 효과 · 강화 칸 */}
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
-                      <span className="truncate text-[15px] font-black text-[#fff3d6] [text-shadow:_0_1px_2px_#000]">{it.title}</span>
-                      <span className="shrink-0 rounded px-1 text-[9.5px] font-black tracking-wider" style={{ color: `rgb(${ui.g})`, background: `rgba(${ui.g},0.14)`, boxShadow: `inset 0 0 0 1px rgba(${ui.g},0.4)` }}>{ui.tag}</span>
+                      <span className="truncate text-[15px] font-black text-[#fff3d6] [text-shadow:_0_1px_2px_#000]">{title}</span>
+                      <span className="shrink-0 rounded px-1 text-[9.5px] font-black tracking-wider" style={{ color: `rgb(${ui.g})`, background: `rgba(${ui.g},0.14)`, boxShadow: `inset 0 0 0 1px rgba(${ui.g},0.4)` }}>{t(ui.tag)}</span>
                     </span>
-                    <span className="mt-0.5 block truncate text-[12px] font-semibold text-slate-300/85">{it.description}</span>
+                    <span className="mt-0.5 block truncate text-[12px] font-semibold text-slate-300/85">{t(it.description)}</span>
                     {unlimited
-                      ? <span className="mt-1.5 block text-[10.5px] font-bold text-emerald-300/80">즉시 사용 · 구매 제한 없음{it.level > 0 ? ` · ${it.level}회 사용` : ""}</span>
+                      ? <span className="mt-1.5 block text-[10.5px] font-bold text-emerald-300/80">{t("즉시 사용 · 구매 제한 없음")}{it.level > 0 ? " · " + t("{n}회 사용", { n: it.level }) : ""}</span>
                       : <span className="mt-1.5 flex gap-1">{Array.from({ length: it.maxLevel }, (_, i) => <i key={i} className={`shp-pip ${i < it.level ? "on" : ""}`} />)}</span>}
                   </span>
                   {/* 가격 / MAX */}
@@ -1195,7 +1211,7 @@ export function ShopPanel({ items, gold, onBuy, onBack }: { items: ShopItem[]; g
                     : <span className={`shp-price shrink-0 ${afford ? "" : "short"}`}>
                         <CoinIcon className="h-5 w-5 shrink-0" />
                         <b className="tabular-nums">{it.cost.toLocaleString()}</b>
-                        {!afford && <em>골드 부족</em>}
+                        {!afford && <em>{t("골드 부족")}</em>}
                       </span>}
                 </button>
               );
@@ -1204,9 +1220,9 @@ export function ShopPanel({ items, gold, onBuy, onBack }: { items: ShopItem[]; g
 
           <OrnateDivider className="mt-5 mb-4" />
           <div className="flex w-full flex-wrap items-center justify-between gap-3">
-            <p className="text-[11px] font-semibold text-slate-400">강화는 이번 판 동안 유지됩니다 · 금화는 몬스터와 상자에서 획득</p>
+            <p className="text-[11px] font-semibold text-slate-400">{t("강화는 이번 판 동안 유지됩니다 · 금화는 몬스터와 상자에서 획득")}</p>
             <button type="button" onClick={onBack} className="shp-back">
-              <span aria-hidden>←</span> 돌아가기
+              <span aria-hidden>←</span> {t("돌아가기")}
             </button>
           </div>
         </OrnatePanel>
@@ -1244,21 +1260,21 @@ function BuildPanel({ build }: { build: BuildInfo }) {
       <OrnatePanel className="h-full px-4 pb-5 pt-5 sm:px-6">
         {/* 제목 */}
         <div className="flex w-full items-end justify-between">
-          <h3 className="bg-clip-text text-[22px] font-black tracking-[0.12em] text-transparent" style={{ backgroundImage: "linear-gradient(180deg,#fff6dc 10%,#f4d58a 50%,#c9963a 100%)", filter: "drop-shadow(0 2px 1px rgba(0,0,0,0.9))" }}>내 빌드</h3>
+          <h3 className="bg-clip-text text-[22px] font-black tracking-[0.12em] text-transparent" style={{ backgroundImage: "linear-gradient(180deg,#fff6dc 10%,#f4d58a 50%,#c9963a 100%)", filter: "drop-shadow(0 2px 1px rgba(0,0,0,0.9))" }}>{t("내 빌드")}</h3>
           <span className="pb-1 text-[11px] font-black tracking-wide text-amber-100/70 [text-shadow:_0_1px_2px_#000]">
-            버프 <b className="text-amber-300">{build.buffs.length}</b>종 · 총 스택 <b className="text-amber-300">{total}</b>
+            {tj("버프 {n}종 · 총 스택 {total}", { n: <b className="text-amber-300">{build.buffs.length}</b>, total: <b className="text-amber-300">{total}</b> })}
           </span>
         </div>
         <OrnateDivider className="my-3" />
 
         {/* 능력치 */}
-        <div className="mb-2 w-full text-left text-[11px] font-black tracking-[0.3em] text-amber-200/70">능력치</div>
+        <div className="mb-2 w-full text-left text-[11px] font-black tracking-[0.3em] text-amber-200/70">{t("능력치")}</div>
         <div className="grid w-full grid-cols-2 gap-1.5">
           {build.stats.map((s) => (
             <div key={s.key} className="flex items-center justify-between rounded-lg px-2.5 py-1.5"
               style={{ background: "linear-gradient(180deg,rgba(44,58,94,0.55),rgba(10,16,30,0.75))", border: "1px solid rgba(243,201,110,0.18)" }}>
-              <span className="text-[11px] font-bold text-slate-300/85">{s.label}</span>
-              <span className="text-[12px] font-black tabular-nums [text-shadow:_0_1px_2px_#000]" style={{ color: s.up ? "#ffd36b" : "#eef2f7" }}>{s.value}</span>
+              <span className="text-[11px] font-bold text-slate-300/85">{t(s.label)}</span>
+              <span className="text-[12px] font-black tabular-nums [text-shadow:_0_1px_2px_#000]" style={{ color: s.up ? "#ffd36b" : "#eef2f7" }}>{t(s.value)}</span>
             </div>
           ))}
         </div>
@@ -1266,10 +1282,10 @@ function BuildPanel({ build }: { build: BuildInfo }) {
         <OrnateDivider className="my-4" />
 
         {/* 보유 버프 + 스택 */}
-        <div className="mb-2 w-full text-left text-[11px] font-black tracking-[0.3em] text-amber-200/70">보유 버프</div>
+        <div className="mb-2 w-full text-left text-[11px] font-black tracking-[0.3em] text-amber-200/70">{t("보유 버프")}</div>
         {build.buffs.length === 0 ? (
           <div className="w-full rounded-xl border border-dashed border-amber-200/20 px-4 py-6 text-center text-xs font-bold text-slate-400">
-            아직 얻은 버프가 없습니다<br />레벨업·상자·상점으로 강화를 얻어 보세요
+            {t("아직 얻은 버프가 없습니다")}<br />{t("레벨업·상자·상점으로 강화를 얻어 보세요")}
           </div>
         ) : (
           <div className="flex max-h-[44vh] w-full flex-col gap-1.5 overflow-y-auto pr-1 [scrollbar-color:rgba(243,201,110,0.45)_transparent] [scrollbar-width:thin] lg:max-h-[max(150px,calc(100dvh-480px))]">
@@ -1281,7 +1297,7 @@ function BuildPanel({ build }: { build: BuildInfo }) {
                 <div key={b.id} className="relative flex items-center gap-2.5 rounded-xl p-1.5 pr-2.5"
                   style={{ background: b.transcended ? "linear-gradient(90deg,rgba(200,240,255,0.28),rgba(255,200,240,0.14) 35%,rgba(14,12,26,0.88) 60%)" : b.evolved ? "linear-gradient(90deg,rgba(255,214,107,0.26),rgba(26,18,6,0.85) 50%)" : `linear-gradient(90deg,rgba(${r.g},0.16),rgba(10,16,30,0.82) 45%)`, border: b.transcended ? "1px solid rgba(230,250,255,0.9)" : b.evolved ? "1px solid rgba(255,220,130,0.75)" : `1px solid rgba(${r.g},0.35)` }}>
                   {/* 아이콘 — 마우스를 올리면 상세 툴팁(터치: 탭) */}
-                  <button type="button" aria-label={`${b.title} 상세 보기`}
+                  <button type="button" aria-label={t("{name} 상세 보기", { name: t(b.title) })}
                     onMouseEnter={(e) => show(e.currentTarget)} onMouseLeave={() => setTip(null)} onFocus={(e) => show(e.currentTarget)} onBlur={() => setTip(null)}
                     onClick={(e) => { if (tip?.b.id === b.id) setTip(null); else show(e.currentTarget); }}
                     className="relative h-11 w-11 shrink-0 cursor-help overflow-hidden rounded-lg transition-transform hover:scale-110 focus:outline-none"
@@ -1292,15 +1308,15 @@ function BuildPanel({ build }: { build: BuildInfo }) {
                   {/* 이름 · 등급 · 설명 */}
                   <div className="min-w-0 flex-1 text-left">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate text-[13px] font-black [text-shadow:_0_1px_2px_#000]" style={{ color: b.transcended ? "#f2fcff" : b.evolved ? "#ffe9a8" : "#ffffff" }}>{b.title}</span>
+                      <span className="truncate text-[13px] font-black [text-shadow:_0_1px_2px_#000]" style={{ color: b.transcended ? "#f2fcff" : b.evolved ? "#ffe9a8" : "#ffffff" }}>{t(b.title)}</span>
                       {b.transcended
-                        ? <span className="shrink-0 rounded px-1 text-[9px] font-black leading-[14px] text-[#1a1030]" style={{ background: TRANS_GRAD }}>초월</span>
+                        ? <span className="shrink-0 rounded px-1 text-[9px] font-black leading-[14px] text-[#1a1030]" style={{ background: TRANS_GRAD }}>{t("초월")}</span>
                         : b.evolved
-                        ? <span className="shrink-0 rounded px-1 text-[9px] font-black leading-[14px] text-[#2a1402]" style={{ background: "linear-gradient(180deg,#fff2b8,#f0b43c)" }}>각성</span>
-                        : <span className="shrink-0 rounded px-1 text-[9px] font-black leading-[14px]" style={{ color: r.c, border: `1px solid rgba(${r.g},0.6)` }}>{r.ko}</span>}
-                      <span className="shrink-0 text-[9px] font-bold text-slate-400">{KIND_KO[b.kind]}</span>
+                        ? <span className="shrink-0 rounded px-1 text-[9px] font-black leading-[14px] text-[#2a1402]" style={{ background: "linear-gradient(180deg,#fff2b8,#f0b43c)" }}>{t("각성")}</span>
+                        : <span className="shrink-0 rounded px-1 text-[9px] font-black leading-[14px]" style={{ color: r.c, border: `1px solid rgba(${r.g},0.6)` }}>{t(r.ko)}</span>}
+                      <span className="shrink-0 text-[9px] font-bold text-slate-400">{t(KIND_KO[b.kind])}</span>
                     </div>
-                    <div className="truncate text-[10.5px] text-slate-400">{b.description}</div>
+                    <div className="truncate text-[10.5px] text-slate-400">{t(b.description)}</div>
                   </div>
                   {/* 스택 */}
                   <div className="flex shrink-0 flex-col items-end gap-1">
@@ -1308,7 +1324,7 @@ function BuildPanel({ build }: { build: BuildInfo }) {
                       ×{b.stacks}
                     </span>
                     {b.max > 0 && b.max <= 10 ? <Pips b={b} /> : (
-                      <span className="text-[9px] font-bold text-slate-400">{b.max > 0 ? `최대 ${b.max}` : "무제한"}</span>
+                      <span className="text-[9px] font-bold text-slate-400">{b.max > 0 ? t("최대 {n}", { n: b.max }) : t("무제한")}</span>
                     )}
                   </div>
                 </div>
@@ -1354,10 +1370,10 @@ function BuffTooltip({ tip }: { tip: { b: BuffInfo; x: number; y: number; right:
   const vh = typeof window !== "undefined" ? window.innerHeight : 720;
   const left = tip.x - W - 14 >= 8 ? tip.x - W - 14 : Math.min(vw - W - 8, tip.right + 14);
   const top = Math.max(150, Math.min(vh - 150, tip.y));
-  const toneStyle = (t?: string) => t === "trans" ? { chip: TRANS_GRAD, ink: "#1a1030", text: "#f0f9ff" }
-    : t === "evo" ? { chip: "linear-gradient(180deg,#fff2b8,#f0b43c)", ink: "#2a1402", text: "#ffe9a8" }
-    : t === "next" ? { chip: "rgba(255,255,255,0.08)", ink: "#cbd5e1", text: "#94a3b8" }
-    : t === "mastery" ? { chip: "rgba(125,200,255,0.18)", ink: "#bfe6ff", text: "#dbeafe" }
+  const toneStyle = (tone?: string) => tone === "trans" ? { chip: TRANS_GRAD, ink: "#1a1030", text: "#f0f9ff" }
+    : tone === "evo" ? { chip: "linear-gradient(180deg,#fff2b8,#f0b43c)", ink: "#2a1402", text: "#ffe9a8" }
+    : tone === "next" ? { chip: "rgba(255,255,255,0.08)", ink: "#cbd5e1", text: "#94a3b8" }
+    : tone === "mastery" ? { chip: "rgba(125,200,255,0.18)", ink: "#bfe6ff", text: "#dbeafe" }
     : { chip: `rgba(${r.g},0.2)`, ink: r.c, text: "#e2e8f0" };
   return (
     <div role="tooltip" className="pointer-events-none fixed z-50" style={{ left, top, width: W, transform: "translateY(-50%)", animation: "tipIn .14s ease-out both" }}>
@@ -1369,21 +1385,21 @@ function BuffTooltip({ tip }: { tip: { b: BuffInfo; x: number; y: number; right:
             <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl" style={{ boxShadow: b.evolved ? "0 0 0 2px #ffe08a, 0 0 16px rgba(255,200,90,0.8)" : `0 0 0 1.5px ${r.c}` }}><BuffArt b={b} /></div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 text-[10px] font-black tracking-[0.18em]">
-                <span style={{ color: r.c }}>{r.ko}</span><span className="text-slate-500">·</span><span className="text-slate-400">{KIND_KO[b.kind]}</span>
+                <span style={{ color: r.c }}>{t(r.ko)}</span><span className="text-slate-500">·</span><span className="text-slate-400">{t(KIND_KO[b.kind])}</span>
                 {b.transcended
-                  ? <span className="rounded px-1 leading-[14px] tracking-normal text-[#1a1030]" style={{ background: TRANS_GRAD }}>초월</span>
-                  : b.evolved && <span className="rounded px-1 leading-[14px] tracking-normal text-[#2a1402]" style={{ background: "linear-gradient(180deg,#fff2b8,#f0b43c)" }}>각성</span>}
+                  ? <span className="rounded px-1 leading-[14px] tracking-normal text-[#1a1030]" style={{ background: TRANS_GRAD }}>{t("초월")}</span>
+                  : b.evolved && <span className="rounded px-1 leading-[14px] tracking-normal text-[#2a1402]" style={{ background: "linear-gradient(180deg,#fff2b8,#f0b43c)" }}>{t("각성")}</span>}
               </div>
               <div className="truncate text-[17px] font-black leading-tight" style={b.transcended
                 ? { backgroundImage: TRANS_GRAD, WebkitBackgroundClip: "text", color: "transparent", filter: "drop-shadow(0 1px 1px #000) drop-shadow(0 0 6px rgba(190,246,255,0.6))" }
                 : b.evolved
                 ? { backgroundImage: "linear-gradient(180deg,#fff8de,#ffd66b 55%,#e09a2c)", WebkitBackgroundClip: "text", color: "transparent", filter: "drop-shadow(0 1px 1px #000)" }
-                : { color: "#fff", textShadow: "0 1px 2px #000" }}>{b.title}</div>
-              {b.evolved && b.baseTitle && <div className={`text-[10px] font-bold ${b.transcended ? "text-cyan-100/70" : "text-amber-200/60"}`}>{b.baseTitle}에서 {b.transcended ? "초월" : "각성"}</div>}
+                : { color: "#fff", textShadow: "0 1px 2px #000" }}>{t(b.title)}</div>
+              {b.evolved && b.baseTitle && <div className={`text-[10px] font-bold ${b.transcended ? "text-cyan-100/70" : "text-amber-200/60"}`}>{b.transcended ? t("{name}에서 초월", { name: t(b.baseTitle) }) : t("{name}에서 각성", { name: t(b.baseTitle) })}</div>}
             </div>
             <div className="text-right">
               <div className="text-[22px] font-black leading-none tabular-nums text-white [text-shadow:_0_1px_2px_#000]">×{b.stacks}</div>
-              <div className="mt-0.5 text-[9px] font-bold text-slate-400">{b.max > 0 ? `최대 ${b.max}` : "무제한"}</div>
+              <div className="mt-0.5 text-[9px] font-bold text-slate-400">{b.max > 0 ? t("최대 {n}", { n: b.max }) : t("무제한")}</div>
             </div>
           </div>
           {b.max > 0 && b.max <= 10 && <div className="mt-2.5 flex justify-center"><Pips b={b} big /></div>}
@@ -1391,11 +1407,11 @@ function BuffTooltip({ tip }: { tip: { b: BuffInfo; x: number; y: number; right:
           {/* 상세 */}
           <div className="flex flex-col gap-2">
             {b.detail.map((d) => {
-              const t = toneStyle(d.tone);
+              const ts = toneStyle(d.tone);
               return (
                 <div key={d.label} className="flex items-start gap-2">
-                  <span className="mt-[1px] shrink-0 rounded px-1.5 text-[9.5px] font-black leading-[16px]" style={{ background: t.chip, color: t.ink }}>{d.tone === "next" ? "🔒 " : ""}{d.label}</span>
-                  <span className="text-[11.5px] leading-[1.45]" style={{ color: t.text }}>{d.text}</span>
+                  <span className="mt-[1px] shrink-0 rounded px-1.5 text-[9.5px] font-black leading-[16px]" style={{ background: ts.chip, color: ts.ink }}>{d.tone === "next" ? "🔒 " : ""}{t(d.label)}</span>
+                  <span className="text-[11.5px] leading-[1.45]" style={{ color: ts.text }}>{t(d.text)}</span>
                 </div>
               );
             })}
@@ -1407,14 +1423,37 @@ function BuffTooltip({ tip }: { tip: { b: BuffInfo; x: number; y: number; right:
 }
 
 // 일시정지 메뉴용 가로 바 버튼 — 라벨이 이미지에 포함되어 있어 텍스트 오버레이 불필요.
-function BarButton({ src, alt, onClick }: { src: string; alt: string; onClick: () => void }) {
+// 그림 속 라벨이 한국어라, 다른 언어에서는 같은 색조의 HTML 바(tone)에 번역된 라벨을 그린다.
+const BAR_TONE = {
+  teal: { bg: "linear-gradient(180deg,#7ff0da 0%,#1fa88f 38%,#0d6a5a 70%,#0a4a40 100%)", rim: "#c6fff2" },
+  gold: { bg: "linear-gradient(180deg,#ffe39a 0%,#c99a3a 38%,#8a6420 70%,#5a3e10 100%)", rim: "#ffeec0" },
+  blue: { bg: "linear-gradient(180deg,#9ad8ff 0%,#2a8ee0 38%,#16589c 70%,#0c3a70 100%)", rim: "#d4efff" },
+  iron: { bg: "linear-gradient(180deg,#8a9099 0%,#4b525c 38%,#30353d 70%,#1c2026 100%)", rim: "#c9ced6" },
+} as const;
+function BarButton({ src, alt, tone, onClick }: { src: string; alt: string; tone: keyof typeof BAR_TONE; onClick: () => void }) {
+  const ko = getLang() === "ko", c = BAR_TONE[tone];
   return (
     <button onClick={onClick} aria-label={alt}
       className="group relative block w-full transition-transform duration-150 hover:scale-[1.03] active:scale-95 focus:outline-none">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt={alt} draggable={false}
-        className="h-auto w-full select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.5)] transition duration-150 group-hover:brightness-110" />
+      {ko
+        // eslint-disable-next-line @next/next/no-img-element
+        ? <img src={src} alt={alt} draggable={false}
+            className="h-auto w-full select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.5)] transition duration-150 group-hover:brightness-110" />
+        : <span className="flex min-h-[46px] w-full items-center justify-center rounded-[10px] px-6 py-2 text-[17px] font-black leading-tight tracking-[0.06em] text-white drop-shadow-[0_4px_10px_rgba(0,0,0,0.5)] transition duration-150 group-hover:brightness-110"
+            style={{ background: c.bg, border: `2px solid ${c.rim}`, boxShadow: "inset 0 1px 0 rgba(255,255,255,0.5), inset 0 -3px 6px rgba(0,0,0,0.45), 0 0 0 1px rgba(0,0,0,0.75)", textShadow: "0 1px 2px rgba(0,0,0,0.9)" }}>{alt}</span>}
     </button>
+  );
+}
+
+// 미니맵 범례(생명력 · 상자 · 자석) — 한국어가 아닐 때 글자 박힌 사슬 바 그림 대신 쓰는 HTML 바
+function LegendBar() {
+  return (
+    <div className="flex w-full flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-[4px] px-1.5 py-1 text-[9.5px] font-black leading-tight sm:text-[11px]"
+      style={{ background: "linear-gradient(180deg,#26282c,#121315)", border: "1px solid #5a5d63", boxShadow: "inset 0 0 0 1px #000, 0 2px 4px rgba(0,0,0,0.6)", textShadow: "0 1px 1px #000" }}>
+      <span className="whitespace-nowrap" style={{ color: "#ff9a9a" }}>❤ {t("생명력")}</span>
+      <span className="whitespace-nowrap" style={{ color: "#f2c46b" }}>📦 {t("상자")}</span>
+      <span className="whitespace-nowrap" style={{ color: "#8fc8ff" }}>🧲 {t("자석")}</span>
+    </div>
   );
 }
 
@@ -1511,11 +1550,11 @@ function EventTracker({ ev }: { ev: EventHud }) {
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline justify-between gap-2">
               <span className="truncate text-[12.5px] font-bold tracking-[0.04em]" style={{ color: "#f1ddb0", fontFamily: TITLE_FONT }}>
-                {ev.title}{ev.active && <span className="ml-1.5 text-[10px] font-bold" style={{ color: c }}>진행 중</span>}
+                {t(ev.title)}{ev.active && <span className="ml-1.5 text-[10px] font-bold" style={{ color: c }}>{t("진행 중")}</span>}
               </span>
               <span className="shrink-0 text-[12px] font-bold tabular-nums" style={{ color: ev.remain <= 10 ? "#ff8a7a" : "#e8d6ae" }}>{fmtTime(ev.remain)}</span>
             </div>
-            <div className="truncate text-[11px]" style={{ color: "#c9b892" }}>{ev.line}</div>
+            <div className="truncate text-[11px]" style={{ color: "#c9b892" }}>{t(ev.line)}</div>
           </div>
         </div>
         {ev.prog != null && (

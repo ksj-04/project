@@ -29,11 +29,12 @@ const ON_VERCEL = !!process.env.VERCEL;
 
 /** 오류를 이용자에게 보여줄 수 있는 원인 문구로(접속 주소·비밀번호는 노출하지 않음) */
 export function dbErrorReason(e: unknown): string {
-  const m = (e instanceof Error ? e.message : String(e)).replace(/postgres(ql)?:\/\/\S+/gi, "[DB주소]");
+  const m = (e instanceof Error ? e.message : String(e)).replace(/postgres(ql)?:\/\/\S+/gi, "[DB URL]"); // 이용자 화면의 오류 원문에 섞여 나오므로 언어 중립 표기
   if (m.includes("DB_NOT_CONFIGURED")) return "서버에 DB 연결 정보가 없습니다(Vercel 환경변수 DATABASE_URL 확인 후 재배포).";
   if (/password authentication|authentication failed/i.test(m)) return "DB 비밀번호 인증에 실패했습니다(연결 정보가 바뀌었다면 재배포).";
   if (/ENOTFOUND|getaddrinfo|fetch failed|ECONNREFUSED|timeout/i.test(m)) return "DB 서버에 접속하지 못했습니다(Neon 프로젝트가 일시정지/삭제되었는지 확인).";
-  return `DB 오류: ${m.slice(0, 160)}`;
+  // 클라이언트(lib/game/auth3d serverError)가 "DB 오류: {detail}" 키로 번역한다(detail 은 DB 원문 그대로)
+  return "DB 오류: {detail}".replace("{detail}", () => m.slice(0, 160));
 }
 
 // 관리자 계정 — 소스에 두지 않고 환경변수로만 받는다(저장소가 공개돼도 해시가 새지 않게).

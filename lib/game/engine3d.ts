@@ -34,8 +34,8 @@ import { SoundFx, elemOfColor, type SfxElem } from "./sfx";
 import { DRAGON_BREATH, DRAGON_METEOR, ZK_PLAGUE, ZK_GRAVES, SC_VENOM, SC_BURROW, RP_WHIRL, RP_HARVEST, F1, F2, dragonBreathYaw, zkPlagueYaw, f2BreathYaw } from "./bossAnim";
 // 중간보스(사신) 스킬 — 클립은 bossAnim reaperClips(Proc_Skill_Whirl / Proc_Skill_Harvest)
 const REAPER_SKILLS = [
-  { clip: /Proc_Skill_Whirl/, name: "칠흑의 낫폭풍", color: 0x9b4dff, cast: RP_WHIRL.dur },
-  { clip: /Proc_Skill_Harvest/, name: "영혼 수확", color: 0xb06bff, cast: RP_HARVEST.dur },
+  { clip: /Proc_Skill_Whirl/, name: t("칠흑의 낫폭풍"), color: 0x9b4dff, cast: RP_WHIRL.dur },
+  { clip: /Proc_Skill_Harvest/, name: t("영혼 수확"), color: 0xb06bff, cast: RP_HARVEST.dur },
 ];
 import { SkillRuntime, type SkillHost } from "./skills";
 import { TRAIT_BY_ID, TRAIT_EVO, EVO_LV, TRAIT_TRANS, TRANS_LV, TRANS_COLOR, transEffectText, ACTIVE_TRAITS, traitsFor, skillTraitsFor, legendTraitsFor, palOf, evoEffectText, masteryText, type FxPalette, type TraitDef } from "./traits";
@@ -46,6 +46,7 @@ import { buildTrialWorld, trialHeight, TRIAL_ARENA, TRIAL_NAME, TRIAL_PRESET, TR
 import { SPECIALS, SPECIAL_BY_ID, AFFIXES, AFFIX_BY_ID, SURV_EVENTS, SURV_EVENT_BY_ID, type SpecialKind, type AffixId, type SurvEventKind, type EventHud } from "./mobs";
 import { TUT_STEPS } from "./tutorial";
 import { RS, RUNE_SKILL_NAME, type RuneSkillOpts } from "./runeSkills";
+import { t, getLang } from "@/lib/i18n";
 
 // 툰 외곽선(OutlineEffect)으로 씬을 렌더해 컴포저 버퍼에 쓰는 커스텀 패스.
 // 이후 UnrealBloomPass가 발광을 합성한다.
@@ -71,7 +72,8 @@ class OutlineRenderPass extends Pass {
 // ---------------------------------------------------------------------------
 
 export interface MiniDot { x: number; z: number; t: "n" | "e" | "b" | "h" | "c" | "m" | "p" | "v"; gold?: boolean; ev?: SurvEventKind; }
-export interface BossHud { hp: number; max: number; name: string; }
+/** name 은 표시 언어로 번역된 이름. 각성(2페이즈)이면 끝에 " (각성)" 표식이 붙는다 — 화면에선 괄호째 지워지는 로직용 표식(Game3D 가 includes("각성") 으로 판별). enraged 도 같은 뜻 */
+export interface BossHud { hp: number; max: number; name: string; enraged?: boolean; }
 export type Rarity = "common" | "rare" | "epic" | "legendary";
 export interface Hud3D {
   level: number; xp: number; xpToNext: number;
@@ -234,7 +236,14 @@ const MONSTER_SCALE = 1.3;         // 일반 몬스터 전역 크기 배수(실�
 const ENEMY_YAW: Record<string, number> = {}; // 모든 모델이 +Z 정면 저작 → 보정 불필요
 /** 생존 이벤트 진행 상태 */
 interface SevState { kind: SurvEventKind; phase: 0 | 1; t: number; x: number; z: number; prog: number; obj: THREE.Group | null; mob: Enemy | null; spawnT: number; ring: THREE.ShaderMaterial | null; base: { fog: THREE.Color; bg: THREE.Color | null; sun: THREE.Color; hs: THREE.Color; hg: THREE.Color } | null }
-const KIND_NAME: Record<string, string> = { skeleton: "해골 전사", slime: "슬라임", goblin: "고블린", imp: "임프", bat: "박쥐", wolf: "늑대", zombie: "좀비", knight: "망령 기사", orc: "오크" };
+const KIND_NAME: Record<string, string> = { skeleton: t("해골 전사"), slime: t("슬라임"), goblin: t("고블린"), imp: t("임프"), bat: t("박쥐"), wolf: t("늑대"), zombie: t("좀비"), knight: t("망령 기사"), orc: t("오크") };
+/** 정예 이름 = 접두어 + 몬스터 이름. 아랍어는 수식어가 뒤로, 중·일은 띄어 쓰지 않는다 */
+const eliteName = (prefixes: string[], base: string) => {
+  const lang = getLang();
+  if (lang === "ar") return `${base} ${prefixes.join(" ")}`;
+  if (lang === "zh" || lang === "ja") return `${prefixes.join("")}${base}`;
+  return `${prefixes.join(" ")} ${base}`;
+};
 const TAU = Math.PI * 2;
 const STATIC_ATK_DUR = 0.42;       // 정적 모델 절차적 공격(돌진) 모션 길이(초)
 const STATIC_HIT_DUR = 0.18;       // 피격 리코일 길이(초)(def.scale와 곱)
@@ -242,18 +251,18 @@ const STATIC_HIT_DUR = 0.18;       // 피격 리코일 길이(초)(def.scale와 
 interface StageBossDef { kind: string; name: string; hpMul: number; dmgMul: number; scale: number; yOff: number; radius: number; skillEvery?: number }
 // 오래 생존하기 10웨이브마다 등장하는 최종보스 — 1페이지(클레오파트라 크기) 처치 시 2페이지(삼두룡 크기)
 const FINAL_DEFS: Record<string, StageBossDef> = {
-  final1: { kind: "final1", name: "심연의 군주", hpMul: 6, dmgMul: 1.6, scale: 2.0, yOff: 0, radius: 2.6, skillEvery: 5.5 },
-  final2: { kind: "final2", name: "공허의 포식자", hpMul: 9, dmgMul: 1.9, scale: 4.0, yOff: 0, radius: 5.2, skillEvery: 5 },
+  final1: { kind: "final1", name: t("심연의 군주"), hpMul: 6, dmgMul: 1.6, scale: 2.0, yOff: 0, radius: 2.6, skillEvery: 5.5 },
+  final2: { kind: "final2", name: t("공허의 포식자"), hpMul: 9, dmgMul: 1.9, scale: 4.0, yOff: 0, radius: 5.2, skillEvery: 5 },
 };
 const STAGE_BOSS_DEFS: Record<number, StageBossDef> = {
-  0: { kind: "spirit", name: "정령의 신", hpMul: 1.0, dmgMul: 1.0, scale: 2.0, yOff: 0.2, radius: 2.6 },
-  1: { kind: "cleopatra", name: "클레오파트라", hpMul: 1.25, dmgMul: 1.1, scale: 2.0, yOff: 0.1, radius: 2.4 },
-  2: { kind: "yeti", name: "설인 예티", hpMul: 1.5, dmgMul: 1.2, scale: 2.1, yOff: 0.2, radius: 2.8 },
-  3: { kind: "dragon", name: "삼두룡", hpMul: 3.8, dmgMul: 1.9, scale: 4.0, yOff: 0.5, radius: 5.2 },
-  4: { kind: "zombieking", name: "좀비왕", hpMul: 1.75, dmgMul: 1.3, scale: 3.4, yOff: 0.1, radius: 4.3 },
-  5: { kind: "joker", name: "조커", hpMul: 2.1, dmgMul: 1.4, scale: 1.9, yOff: 0.1, radius: 2.4 },
-  6: { kind: "scorpion", name: "전갈", hpMul: 2.4, dmgMul: 1.5, scale: 3.5, yOff: 0, radius: 4.8 }, // 접지는 템플릿(정지 포즈 최저점=0)에서 맞춤
-  7: { kind: "mummy", name: "미라", hpMul: 2.8, dmgMul: 1.6, scale: 2.0, yOff: 0.1, radius: 2.6 },
+  0: { kind: "spirit", name: t("정령의 신"), hpMul: 1.0, dmgMul: 1.0, scale: 2.0, yOff: 0.2, radius: 2.6 },
+  1: { kind: "cleopatra", name: t("클레오파트라"), hpMul: 1.25, dmgMul: 1.1, scale: 2.0, yOff: 0.1, radius: 2.4 },
+  2: { kind: "yeti", name: t("설인 예티"), hpMul: 1.5, dmgMul: 1.2, scale: 2.1, yOff: 0.2, radius: 2.8 },
+  3: { kind: "dragon", name: t("삼두룡"), hpMul: 3.8, dmgMul: 1.9, scale: 4.0, yOff: 0.5, radius: 5.2 },
+  4: { kind: "zombieking", name: t("좀비왕"), hpMul: 1.75, dmgMul: 1.3, scale: 3.4, yOff: 0.1, radius: 4.3 },
+  5: { kind: "joker", name: t("조커"), hpMul: 2.1, dmgMul: 1.4, scale: 1.9, yOff: 0.1, radius: 2.4 },
+  6: { kind: "scorpion", name: t("전갈"), hpMul: 2.4, dmgMul: 1.5, scale: 3.5, yOff: 0, radius: 4.8 }, // 접지는 템플릿(정지 포즈 최저점=0)에서 맞춤
+  7: { kind: "mummy", name: t("미라"), hpMul: 2.8, dmgMul: 1.6, scale: 2.0, yOff: 0.1, radius: 2.6 },
 };
 // 보스별 10초 쿨다운 스킬 — 사용자가 넣은 Meshy 애니 클립을 시전 모션으로 사용(clip 정규식으로 anims에서 선택).
 // pattern: nova=제자리 폭발 링, radial=사방 충격파, line=플레이어 방향 돌진 충격파 3연. cast=시전시간, hit=시전 후 효과 발동까지.
@@ -274,70 +283,70 @@ type BossPattern = "thornRing" | "leapSlam" | "sunBeams" | "sandstorm" | "frostR
 interface BossSkill { name: string; color: number; pattern: BossPattern; dmgMul: number; cast: number; hit: number; chan?: number; leap?: [number, number]; anim?: number }
 const BOSS_SKILLS: Record<string, BossSkill[]> = {
   spirit: [
-    { name: "가시덩굴 회오리", color: 0x8ee05a, pattern: "thornRing", dmgMul: 1.2, cast: 1.62, hit: 1.05 },
-    { name: "대지 도약 강타", color: 0x9ce86a, pattern: "leapSlam", dmgMul: 1.5, cast: 2.45, hit: 1.75, leap: [0.5, 1.7] },
-    { name: "정령수의 뿌리 감옥", color: 0x7ee04a, pattern: "rootPrison", dmgMul: 1.4, cast: 1.62, hit: 1.05, anim: 0 },
+    { name: t("가시덩굴 회오리"), color: 0x8ee05a, pattern: "thornRing", dmgMul: 1.2, cast: 1.62, hit: 1.05 },
+    { name: t("대지 도약 강타"), color: 0x9ce86a, pattern: "leapSlam", dmgMul: 1.5, cast: 2.45, hit: 1.75, leap: [0.5, 1.7] },
+    { name: t("정령수의 뿌리 감옥"), color: 0x7ee04a, pattern: "rootPrison", dmgMul: 1.4, cast: 1.62, hit: 1.05, anim: 0 },
   ],
   cleopatra: [
-    { name: "태양신의 심판", color: 0xffd24a, pattern: "sunBeams", dmgMul: 1.4, cast: 3.0, hit: 1.3 },
-    { name: "사막의 모래폭풍", color: 0xe8c27a, pattern: "sandstorm", dmgMul: 0.35, cast: 2.8, hit: 1.7 },
-    { name: "파라오의 태양 봉인", color: 0xffc83a, pattern: "sunSeal", dmgMul: 1.5, cast: 3.0, hit: 1.3, anim: 0 },
+    { name: t("태양신의 심판"), color: 0xffd24a, pattern: "sunBeams", dmgMul: 1.4, cast: 3.0, hit: 1.3 },
+    { name: t("사막의 모래폭풍"), color: 0xe8c27a, pattern: "sandstorm", dmgMul: 0.35, cast: 2.8, hit: 1.7 },
+    { name: t("파라오의 태양 봉인"), color: 0xffc83a, pattern: "sunSeal", dmgMul: 1.5, cast: 3.0, hit: 1.3, anim: 0 },
   ],
   yeti: [
-    { name: "빙하의 포효", color: 0x9fe8ff, pattern: "frostRoar", dmgMul: 1.1, cast: 1.64, hit: 0.75 },
-    { name: "빙산 강타", color: 0xbff4ff, pattern: "iceLeap", dmgMul: 1.5, cast: 2.67, hit: 1.85, leap: [0.6, 1.75] },
-    { name: "만년설 대눈사태", color: 0xaee8ff, pattern: "avalanche", dmgMul: 1.3, cast: 1.64, hit: 0.75, anim: 0 },
+    { name: t("빙하의 포효"), color: 0x9fe8ff, pattern: "frostRoar", dmgMul: 1.1, cast: 1.64, hit: 0.75 },
+    { name: t("빙산 강타"), color: 0xbff4ff, pattern: "iceLeap", dmgMul: 1.5, cast: 2.67, hit: 1.85, leap: [0.6, 1.75] },
+    { name: t("만년설 대눈사태"), color: 0xaee8ff, pattern: "avalanche", dmgMul: 1.3, cast: 1.64, hit: 0.75, anim: 0 },
   ],
   joker: [
-    { name: "죽음의 카드", color: 0xcf5bff, pattern: "cards", dmgMul: 0.7, cast: 2.1, hit: 1.6 },
-    { name: "마술사의 강림", color: 0xb84dff, pattern: "diveBomb", dmgMul: 1.5, cast: 2.9, hit: 0.9 },
-    { name: "죽음의 룰렛", color: 0xff4adf, pattern: "roulette", dmgMul: 1.6, cast: 2.1, hit: 1.6, anim: 0 },
+    { name: t("죽음의 카드"), color: 0xcf5bff, pattern: "cards", dmgMul: 0.7, cast: 2.1, hit: 1.6 },
+    { name: t("마술사의 강림"), color: 0xb84dff, pattern: "diveBomb", dmgMul: 1.5, cast: 2.9, hit: 0.9 },
+    { name: t("죽음의 룰렛"), color: 0xff4adf, pattern: "roulette", dmgMul: 1.6, cast: 2.1, hit: 1.6, anim: 0 },
   ],
   mummy: [
-    { name: "사막의 창격", color: 0xe0b860, pattern: "sandLine", dmgMul: 1.3, cast: 2.8, hit: 1.25 },
-    { name: "저주받은 창", color: 0xc79a3a, pattern: "spearThrow", dmgMul: 1.4, cast: 2.4, hit: 1.5 },
-    { name: "왕가의 저주 추적", color: 0xe8b84a, pattern: "curseHunt", dmgMul: 1.2, cast: 2.8, hit: 1.25, anim: 0 },
+    { name: t("사막의 창격"), color: 0xe0b860, pattern: "sandLine", dmgMul: 1.3, cast: 2.8, hit: 1.25 },
+    { name: t("저주받은 창"), color: 0xc79a3a, pattern: "spearThrow", dmgMul: 1.4, cast: 2.4, hit: 1.5 },
+    { name: t("왕가의 저주 추적"), color: 0xe8b84a, pattern: "curseHunt", dmgMul: 1.2, cast: 2.8, hit: 1.25, anim: 0 },
   ],
   scorpion: [
-    { name: "독침 난사", color: 0xb04dff, pattern: "venom", dmgMul: 0.8, cast: SC_VENOM.dur, hit: SC_VENOM.shots[0] },
-    { name: "모래 잠행", color: 0xd8b070, pattern: "burrow", dmgMul: 1.6, cast: SC_BURROW.dur, hit: SC_BURROW.hit },
-    { name: "독사막 유사지옥", color: 0xc06aff, pattern: "quicksand", dmgMul: 1.7, cast: SC_VENOM.dur, hit: SC_VENOM.shots[0], anim: 0 },
+    { name: t("독침 난사"), color: 0xb04dff, pattern: "venom", dmgMul: 0.8, cast: SC_VENOM.dur, hit: SC_VENOM.shots[0] },
+    { name: t("모래 잠행"), color: 0xd8b070, pattern: "burrow", dmgMul: 1.6, cast: SC_BURROW.dur, hit: SC_BURROW.hit },
+    { name: t("독사막 유사지옥"), color: 0xc06aff, pattern: "quicksand", dmgMul: 1.7, cast: SC_VENOM.dur, hit: SC_VENOM.shots[0], anim: 0 },
   ],
   // 10웨이브 최종보스 — 1페이지 「심연의 군주」(대검) 스킬 9개
   final1: [
-    { name: "심연 참격", color: 0x9b4dff, pattern: "abyssCleave", dmgMul: 1.3, cast: F1.cleave.dur, hit: F1.cleave.hit },
-    { name: "그림자 순보 연참", color: 0x7a3acc, pattern: "shadowBlink", dmgMul: 1.1, cast: F1.blink.dur, hit: F1.blink.beats[0] },
-    { name: "공허의 검우", color: 0xb06bff, pattern: "swordRain", dmgMul: 1.2, cast: F1.rain.dur, hit: F1.rain.hit },
-    { name: "심연 폭발", color: 0x6a2aff, pattern: "abyssNova", dmgMul: 1.8, cast: F1.nova.dur, hit: F1.nova.hit, chan: F1.nova.chan },
-    { name: "차원 절단", color: 0xd08cff, pattern: "dimensionRend", dmgMul: 1.7, cast: F1.rend.dur, hit: F1.rend.hit },
-    { name: "심연 십자 낙인", color: 0xa85cff, pattern: "abyssCross", dmgMul: 1.5, cast: F1.cleave.dur, hit: F1.cleave.hit, anim: 0 },
-    { name: "공허의 검무", color: 0xc48bff, pattern: "bladeDance", dmgMul: 1.0, cast: F1.rain.dur, hit: F1.rain.hit, anim: 2 },
-    { name: "심연의 일식", color: 0x7a2aff, pattern: "abyssEclipse", dmgMul: 2.2, cast: F1.nova.dur, hit: F1.nova.hit, anim: 3 },
-    { name: "심연 행성 낙하", color: 0x9b4dff, pattern: "planetFall", dmgMul: 2.6, cast: PLANET.dur, hit: PLANET.hit, anim: 2 },
+    { name: t("심연 참격"), color: 0x9b4dff, pattern: "abyssCleave", dmgMul: 1.3, cast: F1.cleave.dur, hit: F1.cleave.hit },
+    { name: t("그림자 순보 연참"), color: 0x7a3acc, pattern: "shadowBlink", dmgMul: 1.1, cast: F1.blink.dur, hit: F1.blink.beats[0] },
+    { name: t("공허의 검우"), color: 0xb06bff, pattern: "swordRain", dmgMul: 1.2, cast: F1.rain.dur, hit: F1.rain.hit },
+    { name: t("심연 폭발"), color: 0x6a2aff, pattern: "abyssNova", dmgMul: 1.8, cast: F1.nova.dur, hit: F1.nova.hit, chan: F1.nova.chan },
+    { name: t("차원 절단"), color: 0xd08cff, pattern: "dimensionRend", dmgMul: 1.7, cast: F1.rend.dur, hit: F1.rend.hit },
+    { name: t("심연 십자 낙인"), color: 0xa85cff, pattern: "abyssCross", dmgMul: 1.5, cast: F1.cleave.dur, hit: F1.cleave.hit, anim: 0 },
+    { name: t("공허의 검무"), color: 0xc48bff, pattern: "bladeDance", dmgMul: 1.0, cast: F1.rain.dur, hit: F1.rain.hit, anim: 2 },
+    { name: t("심연의 일식"), color: 0x7a2aff, pattern: "abyssEclipse", dmgMul: 2.2, cast: F1.nova.dur, hit: F1.nova.hit, anim: 3 },
+    { name: t("심연 행성 낙하"), color: 0x9b4dff, pattern: "planetFall", dmgMul: 2.6, cast: PLANET.dur, hit: PLANET.hit, anim: 2 },
   ],
   // 10웨이브 최종보스 — 2페이지 「공허의 포식자」 스킬 7개
   final2: [
-    { name: "포식의 도약", color: 0xffc04a, pattern: "voidLeap", dmgMul: 1.6, cast: F2.leap.dur, hit: F2.leap.hit, leap: F2.leap.leap },
-    { name: "공허의 숨결", color: 0xb06bff, pattern: "voidBreath", dmgMul: 0.35, cast: F2.breath.dur, hit: F2.breath.start, chan: F2.breath.end - F2.breath.start },
-    { name: "촉수 지옥", color: 0xffb030, pattern: "tentacleHell", dmgMul: 1.2, cast: F2.tentacle.dur, hit: F2.tentacle.hit },
-    { name: "별의 붕괴", color: 0xffd24a, pattern: "voidStars", dmgMul: 1.2, cast: F2.stars.dur, hit: F2.stars.hit },
-    { name: "중력 붕괴", color: 0x8a4dff, pattern: "gravityCollapse", dmgMul: 2.0, cast: F2.gravity.dur, hit: F2.gravity.hit, chan: F2.gravity.chan },
-    { name: "공허 구체", color: 0xc06aff, pattern: "voidOrbs", dmgMul: 0.8, cast: F2.orbs.dur, hit: F2.orbs.shots[0] },
-    { name: "종말의 포효", color: 0xffe08a, pattern: "apocalypseRoar", dmgMul: 1.3, cast: F2.roar.dur, hit: F2.roar.hit },
-    { name: "천공 섬멸 격자포", color: 0xffd24a, pattern: "laserGrid", dmgMul: 1.4, cast: F2.roar.dur, hit: F2.roar.hit, anim: 6 },
-    { name: "사건의 지평선", color: 0x9a4dff, pattern: "blackHole", dmgMul: 1.8, cast: F2.gravity.dur, hit: F2.gravity.hit, anim: 4 },
-    { name: "멸망의 성운 낙하", color: 0xff9a3a, pattern: "cataclysm", dmgMul: 1.5, cast: F2.stars.dur, hit: F2.stars.hit, anim: 3 },
+    { name: t("포식의 도약"), color: 0xffc04a, pattern: "voidLeap", dmgMul: 1.6, cast: F2.leap.dur, hit: F2.leap.hit, leap: F2.leap.leap },
+    { name: t("공허의 숨결"), color: 0xb06bff, pattern: "voidBreath", dmgMul: 0.35, cast: F2.breath.dur, hit: F2.breath.start, chan: F2.breath.end - F2.breath.start },
+    { name: t("촉수 지옥"), color: 0xffb030, pattern: "tentacleHell", dmgMul: 1.2, cast: F2.tentacle.dur, hit: F2.tentacle.hit },
+    { name: t("별의 붕괴"), color: 0xffd24a, pattern: "voidStars", dmgMul: 1.2, cast: F2.stars.dur, hit: F2.stars.hit },
+    { name: t("중력 붕괴"), color: 0x8a4dff, pattern: "gravityCollapse", dmgMul: 2.0, cast: F2.gravity.dur, hit: F2.gravity.hit, chan: F2.gravity.chan },
+    { name: t("공허 구체"), color: 0xc06aff, pattern: "voidOrbs", dmgMul: 0.8, cast: F2.orbs.dur, hit: F2.orbs.shots[0] },
+    { name: t("종말의 포효"), color: 0xffe08a, pattern: "apocalypseRoar", dmgMul: 1.3, cast: F2.roar.dur, hit: F2.roar.hit },
+    { name: t("천공 섬멸 격자포"), color: 0xffd24a, pattern: "laserGrid", dmgMul: 1.4, cast: F2.roar.dur, hit: F2.roar.hit, anim: 6 },
+    { name: t("사건의 지평선"), color: 0x9a4dff, pattern: "blackHole", dmgMul: 1.8, cast: F2.gravity.dur, hit: F2.gravity.hit, anim: 4 },
+    { name: t("멸망의 성운 낙하"), color: 0xff9a3a, pattern: "cataclysm", dmgMul: 1.5, cast: F2.stars.dur, hit: F2.stars.hit, anim: 3 },
   ],
   // 절차적 애니(bossAnim.ts) 보스 — 타이밍은 클립과 같은 상수를 공유
   dragon: [
-    { name: "천공의 운석우", color: 0xff5a1a, pattern: "meteor", dmgMul: 1.1, cast: DRAGON_METEOR.dur, hit: DRAGON_METEOR.hit },
-    { name: "삼중 화염 브레스", color: 0xff7a1a, pattern: "breath", dmgMul: 0.32, cast: DRAGON_BREATH.dur, hit: DRAGON_BREATH.start, chan: DRAGON_BREATH.end - DRAGON_BREATH.start },
-    { name: "용암 대지 분열", color: 0xff4a10, pattern: "lavaRift", dmgMul: 1.3, cast: DRAGON_METEOR.dur, hit: DRAGON_METEOR.hit, anim: 0 },
+    { name: t("천공의 운석우"), color: 0xff5a1a, pattern: "meteor", dmgMul: 1.1, cast: DRAGON_METEOR.dur, hit: DRAGON_METEOR.hit },
+    { name: t("삼중 화염 브레스"), color: 0xff7a1a, pattern: "breath", dmgMul: 0.32, cast: DRAGON_BREATH.dur, hit: DRAGON_BREATH.start, chan: DRAGON_BREATH.end - DRAGON_BREATH.start },
+    { name: t("용암 대지 분열"), color: 0xff4a10, pattern: "lavaRift", dmgMul: 1.3, cast: DRAGON_METEOR.dur, hit: DRAGON_METEOR.hit, anim: 0 },
   ],
   zombieking: [
-    { name: "역병 토사", color: 0x8fe03a, pattern: "plague", dmgMul: 0.28, cast: ZK_PLAGUE.dur, hit: ZK_PLAGUE.start, chan: ZK_PLAGUE.end - ZK_PLAGUE.start },
-    { name: "무덤의 손아귀", color: 0x9aff6a, pattern: "graves", dmgMul: 1.0, cast: ZK_GRAVES.dur, hit: ZK_GRAVES.hit },
-    { name: "망자의 군단", color: 0x6aff4a, pattern: "deathLegion", dmgMul: 1.4, cast: ZK_GRAVES.dur, hit: ZK_GRAVES.hit, anim: 1 },
+    { name: t("역병 토사"), color: 0x8fe03a, pattern: "plague", dmgMul: 0.28, cast: ZK_PLAGUE.dur, hit: ZK_PLAGUE.start, chan: ZK_PLAGUE.end - ZK_PLAGUE.start },
+    { name: t("무덤의 손아귀"), color: 0x9aff6a, pattern: "graves", dmgMul: 1.0, cast: ZK_GRAVES.dur, hit: ZK_GRAVES.hit },
+    { name: t("망자의 군단"), color: 0x6aff4a, pattern: "deathLegion", dmgMul: 1.4, cast: ZK_GRAVES.dur, hit: ZK_GRAVES.hit, anim: 1 },
   ],
 };
 // 보스별 발사 지점(본 이름 — 정규화 비교). 삼두룡은 리깅된 두 머리 + 그 사이(가운데 머리)를 추정. 전갈은 독침, 미라는 창 든 손.
@@ -352,28 +361,28 @@ const REROLLS_PER_GAME = 3;         // 강화 선택 새로고침: 한 게임당
 
 const THEMES: MapTheme[] = [
   // 초원 — 스테이지 1은 안개 낀 고대 숲 색(대형 맵은 REALM 색을 따로 씀)
-  { name: "초원", sky: 0x8fb4c6, fog: 0xb2c3b9, ground: 0xbcd9a0, accent: 0x7cf3a0, prop: "tree", propColor: 0x2f6b36, tAmp: 1.0, tFreq: 1.0,
+  { name: t("초원"), sky: 0x8fb4c6, fog: 0xb2c3b9, ground: 0xbcd9a0, accent: 0x7cf3a0, prop: "tree", propColor: 0x2f6b36, tAmp: 1.0, tFreq: 1.0,
     feats: [{ x: -30, z: 24, r: 16, h: 12 }, { x: 32, z: -16, r: 14, h: 13 }, { x: 20, z: 42, r: 16, h: 11 }, { x: -52, z: -44, r: 20, h: 14 }],
     water: [] },
-  { name: "사막", sky: 0xdcc184, fog: 0xd0b478, ground: 0xa88f4e, accent: 0xffd36b, prop: "cactus", propColor: 0x4e7d3a, tAmp: 0.8, tFreq: 0.7,
+  { name: t("사막"), sky: 0xdcc184, fog: 0xd0b478, ground: 0xa88f4e, accent: 0xffd36b, prop: "cactus", propColor: 0x4e7d3a, tAmp: 0.8, tFreq: 0.7,
     feats: [{ x: 34, z: 20, r: 20, h: 16 }, { x: -38, z: -12, r: 22, h: 18 }, { x: 12, z: -44, r: 18, h: 13 }, { x: -24, z: 44, r: 18, h: 12 }],
     water: [] },
-  { name: "설원", sky: 0xb8d6ea, fog: 0xc2dcec, ground: 0xaec4d4, accent: 0x9fe6ff, prop: "ice", propColor: 0x9ad3ef, tAmp: 0.6, tFreq: 1.0,
+  { name: t("설원"), sky: 0xb8d6ea, fog: 0xc2dcec, ground: 0xaec4d4, accent: 0x9fe6ff, prop: "ice", propColor: 0x9ad3ef, tAmp: 0.6, tFreq: 1.0,
     feats: [{ x: 34, z: 26, r: 11, h: 26 }, { x: -30, z: 16, r: 10, h: 28 }, { x: 18, z: -38, r: 11, h: 22 }, { x: -24, z: -30, r: 16, h: 18 }],
     water: [] },
-  { name: "용암", sky: 0x180c0c, fog: 0x2a1210, ground: 0x281818, accent: 0xff6a2a, prop: "lavarock", propColor: 0x6b2b1a, tAmp: 1.1, tFreq: 1.2,
+  { name: t("용암"), sky: 0x180c0c, fog: 0x2a1210, ground: 0x281818, accent: 0xff6a2a, prop: "lavarock", propColor: 0x6b2b1a, tAmp: 1.1, tFreq: 1.2,
     feats: [{ x: 22, z: -16, r: 16, h: 15 }, { x: -30, z: 24, r: 13, h: 14 }, { x: -44, z: -36, r: 14, h: 20 }, { x: 44, z: 34, r: 13, h: 17 }],
     water: [] },
-  { name: "독기 늪지", sky: 0x33432f, fog: 0x2b3a2b, ground: 0x283524, accent: 0x9bff5a, prop: "mushroom", propColor: 0x8a3ab0, tAmp: 0.8, tFreq: 1.3,
+  { name: t("독기 늪지"), sky: 0x33432f, fog: 0x2b3a2b, ground: 0x283524, accent: 0x9bff5a, prop: "mushroom", propColor: 0x8a3ab0, tAmp: 0.8, tFreq: 1.3,
     feats: [{ x: -26, z: -22, r: 18, h: 11 }, { x: 30, z: 26, r: 17, h: 12 }, { x: 44, z: -18, r: 13, h: 10 }, { x: -46, z: 34, r: 13, h: 9 }],
     water: [] },
-  { name: "수정 동굴", sky: 0x27223c, fog: 0x221d34, ground: 0x2f2a44, accent: 0x8be9ff, prop: "crystal", propColor: 0x6fb7ff, tAmp: 1.3, tFreq: 1.7,
+  { name: t("수정 동굴"), sky: 0x27223c, fog: 0x221d34, ground: 0x2f2a44, accent: 0x8be9ff, prop: "crystal", propColor: 0x6fb7ff, tAmp: 1.3, tFreq: 1.7,
     feats: [{ x: 30, z: 22, r: 8, h: 26 }, { x: -26, z: 16, r: 7, h: 24 }, { x: 12, z: -36, r: 8, h: 28 }, { x: -40, z: -26, r: 9, h: 22 }, { x: -6, z: 34, r: 7, h: 20 }],
     water: [] },
-  { name: "고목의 숲", sky: 0x514132, fog: 0x3f3428, ground: 0x42382b, accent: 0xd8b36b, prop: "deadtree", propColor: 0x33261a, tAmp: 1.0, tFreq: 0.9,
+  { name: t("고목의 숲"), sky: 0x514132, fog: 0x3f3428, ground: 0x42382b, accent: 0xd8b36b, prop: "deadtree", propColor: 0x33261a, tAmp: 1.0, tFreq: 0.9,
     feats: [{ x: 34, z: 22, r: 18, h: 20 }, { x: -32, z: -20, r: 20, h: 18 }, { x: 10, z: 44, r: 16, h: 16 }, { x: -10, z: -40, r: 16, h: 14 }],
     water: [] },
-  { name: "메마른 황야", sky: 0xaa845f, fog: 0x977254, ground: 0x614a32, accent: 0xffb36b, prop: "rock", propColor: 0x54402e, tAmp: 1.2, tFreq: 0.6,
+  { name: t("메마른 황야"), sky: 0xaa845f, fog: 0x977254, ground: 0x614a32, accent: 0xffb36b, prop: "rock", propColor: 0x54402e, tAmp: 1.2, tFreq: 0.6,
     feats: [{ x: 32, z: 26, r: 20, h: 20 }, { x: -38, z: -22, r: 22, h: 22 }, { x: 6, z: -40, r: 15, h: 13 }, { x: 44, z: -30, r: 14, h: 15 }],
     water: [] },
 ];
@@ -384,13 +393,13 @@ const TERRAIN_FILES = ["grassland", "desert", "snow", "lava", "swamp", "crystal"
 // 레벨업 때 제시되는 공용 스탯 특성 — 일반(common) 등급은 이 3종뿐.
 // 그 외 선택지는 2단 점프(epic)와 캐릭터 전용 스킬 특성(rare/epic, traits.ts)으로만 구성된다.
 const STAT_TRAITS: { id: string; title: string; description: string; icon: string; rarity: Rarity }[] = [
-  { id: "damage", title: "공격력 증가", description: "전체 데미지 +12%", icon: "⚔️", rarity: "common" },
-  { id: "attack_speed", title: "공격 속도", description: "전체 공격속도 +12%", icon: "⚡", rarity: "common" },
-  { id: "jump", title: "점프력", description: "점프 +15%", icon: "🦘", rarity: "common" },
+  { id: "damage", title: t("공격력 증가"), description: t("전체 데미지 +{n}%", { n: 12 }), icon: "⚔️", rarity: "common" },
+  { id: "attack_speed", title: t("공격 속도"), description: t("전체 공격속도 +{n}%", { n: 12 }), icon: "⚡", rarity: "common" },
+  { id: "jump", title: t("점프력"), description: t("점프 +{n}%", { n: 15 }), icon: "🦘", rarity: "common" },
 ];
 
 // 모든 스킬이 최대 레벨일 때만 등장하는 대체 전설 카드
-const LEG_TRANSCEND: Upgrade3D = { id: "leg_transcend", title: "초월", description: "전체 데미지 +30% · 최대 체력 +60 / 완전 회복", icon: "👑", rarity: "legendary" };
+const LEG_TRANSCEND: Upgrade3D = { id: "leg_transcend", title: t("초월"), description: t("전체 데미지 +{a}% · 최대 체력 +{b} / 완전 회복", { a: 30, b: 60 }), icon: "👑", rarity: "legendary" };
 
 
 
@@ -602,7 +611,7 @@ export class Engine3D {
     // 주간 도전: 같은 생존 규칙 + 전용 맵(원형 투기장). 테마 번호는 환경 외 용도(몬스터 등)만 쓰이므로 용암(붉은 톤)으로 둔다
     if (this.survival && (opts.trial || this.tutorial)) { this.trial = true; this.realm = false; this.arena = TRIAL_ARENA; this.themeIndex = 3; }
     this.theme = THEMES[this.themeIndex];
-    if (this.trial) this.theme = { ...this.theme, name: this.tutorial ? "훈련장" : TRIAL_NAME, fog: TRIAL_PRESET.fog, water: [] };
+    if (this.trial) this.theme = { ...this.theme, name: this.tutorial ? t("훈련장") : t(TRIAL_NAME), fog: TRIAL_PRESET.fog, water: [] };
 
     // antialias 끔: 실제 렌더는 컴포저의 MSAA 렌더타겟에서 이뤄지고 캔버스엔 최종 합성만 그려 기본 프레임버퍼 MSAA는 낭비였다.
     // 고DPI(레티나·4K) 화면에서 픽셀 수가 4배가 되지 않도록 pixelRatio 상한 1.5 + 적응형 해상도.
@@ -3058,7 +3067,7 @@ export class Engine3D {
     let catalog: THREE.Group | null = null;
     try {
       mark("pre0");
-      prog(0.3, "셰이더를 벼리는 중"); // 여기까지(맵·지형 생성) 약 30%
+      prog(0.3, t("셰이더를 벼리는 중")); // 여기까지(맵·지형 생성) 약 30%
       this.scene.updateMatrixWorld(true);
       catalog = this.warmCatalog();
       if (this.fxWarm) catalog.add(this.fxWarm.obj); // 전투 이펙트 재질 전종
@@ -3067,7 +3076,7 @@ export class Engine3D {
       const envN = Math.max(1, this.envJobs.length);
       let sh = 0, hero = 0, env = this.envJobs.length ? 0 : envN, mob = 0; // 비동기 맵 작업이 없는 맵(투기장)은 처음부터 완료
       const step = () => prog(0.3 + (sh / 3) * 0.3 + hero * 0.1 + (env / envN) * 0.1 + mob * 0.1,
-        sh < 3 ? "셰이더를 벼리는 중" : !hero ? "영웅을 깨우는 중" : env < envN ? "전장을 세우는 중" : !mob ? "몬스터를 깨우는 중" : "빛과 그림자를 맞추는 중");
+        sh < 3 ? t("셰이더를 벼리는 중") : !hero ? t("영웅을 깨우는 중") : env < envN ? t("전장을 세우는 중") : !mob ? t("몬스터를 깨우는 중") : t("빛과 그림자를 맞추는 중"));
       const track = (pr: Promise<unknown>, on: () => void) => pr.then(() => { on(); step(); });
       // 로딩 중에도 몬스터 예열 큐를 돌린다(평소엔 플레이 중에만 돎) — 한 번에 하나, 프레임 간격으로
       let pumping = !this.demo;
@@ -3084,12 +3093,12 @@ export class Engine3D {
       await Promise.race([all, wait(20000)]);
       pumping = false;
       if (this.destroyed) return;
-      prog(0.9, "빛과 그림자를 맞추는 중");
+      prog(0.9, t("빛과 그림자를 맞추는 중"));
       // 기다리는 동안 붙은 것(프롭·모델)까지 한 번 더 — 이미 컴파일된 재질은 즉시 통과
       this.scene.updateMatrixWorld(true);
       await Promise.race([this.compileFor(this.scene), wait(5000)]);
       mark("pre2"); // 병렬 컴파일 완료 대기
-      prog(0.94, "전장의 문을 여는 중");
+      prog(0.94, t("전장의 문을 여는 중"));
       this.envJobs = [];
     } catch { /* 예열 실패 — 그냥 첫 렌더에서 컴파일 */ }
     if (this.destroyed) return;
@@ -3118,7 +3127,7 @@ export class Engine3D {
     if (this.destroyed) return;
     this.touchPrograms();
     mark("pre3");
-    prog(1, "전장의 문을 여는 중");
+    prog(1, t("전장의 문을 여는 중"));
     this.ready = true; this.lastT = performance.now();
     this.cb.onReady?.();
   }
@@ -3355,83 +3364,84 @@ export class Engine3D {
     const RANK: Record<Rarity, number> = { legendary: 0, epic: 1, rare: 2, common: 3 };
     const buffs: BuffInfo[] = [];
     // 캐릭터 전용 스킬 특성(전설 포함)
-    for (const t of traitsFor(this.ability)) {
-      const lv = this.skills.raw(t.id); if (lv <= 0) continue;
-      const evo = TRAIT_EVO[t.id], evolved = lv >= EVO_LV, active = ACTIVE_TRAITS.has(t.id);
-      const over = Math.max(0, Math.min(lv, EVO_LV - 1) - t.base);
-      const detail: BuffInfo["detail"] = [{ label: "개요", text: t.desc }];
-      detail.push({ label: "고유 레벨", text: `Lv${Math.min(lv, t.base)} / ${t.base}${lv >= t.base ? " (완성)" : ""}` });
-      if (over > 0) detail.push({ label: `숙련 +${over}`, text: active ? `이 스킬 피해 +${15 * over}% · 재사용 -${6 * over}%` : `기본 공격 피해 +${8 * over}%`, tone: "mastery" });
+    // 특성 문구(traits.ts)는 표시할 때 번역 — 이미 번역돼 있으면 t() 는 그대로 돌려준다
+    for (const td of traitsFor(this.ability)) {
+      const lv = this.skills.raw(td.id); if (lv <= 0) continue;
+      const evo = TRAIT_EVO[td.id], evolved = lv >= EVO_LV, active = ACTIVE_TRAITS.has(td.id);
+      const over = Math.max(0, Math.min(lv, EVO_LV - 1) - td.base);
+      const detail: BuffInfo["detail"] = [{ label: t("개요"), text: t(td.desc) }];
+      detail.push({ label: t("고유 레벨"), text: lv >= td.base ? t("Lv{lv} / {base} (완성)", { lv: td.base, base: td.base }) : `Lv${lv} / ${td.base}` });
+      if (over > 0) detail.push({ label: t("숙련 +{n}", { n: over }), text: active ? t("이 스킬 피해 +{a}% · 재사용 -{b}%", { a: 15 * over, b: 6 * over }) : t("기본 공격 피해 +{n}%", { n: 8 * over }), tone: "mastery" });
       if (evo) {
-        if (evolved) detail.push({ label: "각성", text: `${evo.flavor} — ${evoEffectText(t.id)}`, tone: "evo" });
-        else detail.push({ label: `Lv${EVO_LV} 각성`, text: `${evo.title}: ${evo.flavor} — ${evoEffectText(t.id)}`, tone: "next" });
+        if (evolved) detail.push({ label: t("각성"), text: `${t(evo.flavor)} — ${t(evoEffectText(td.id))}`, tone: "evo" });
+        else detail.push({ label: t("Lv{n} 각성", { n: EVO_LV }), text: `${t(evo.title)}: ${t(evo.flavor)} — ${t(evoEffectText(td.id))}`, tone: "next" });
       }
-      const tr = TRAIT_TRANS[t.id], transcended = lv >= TRANS_LV;
+      const tr = TRAIT_TRANS[td.id], transcended = lv >= TRANS_LV;
       if (tr) {
-        if (lv === TRANS_LV - 1) detail.push({ label: "초월 수련", text: active ? "이 스킬 피해 +20% · 재사용 -5%" : "기본 공격 피해 +10%", tone: "mastery" });
-        if (transcended) detail.push({ label: "초월", text: `${tr.flavor} — ${transEffectText(t.id)}`, tone: "trans" });
-        else detail.push({ label: `Lv${TRANS_LV} 초월`, text: `${tr.title}: ${tr.flavor} — ${transEffectText(t.id)}`, tone: "next" });
+        if (lv === TRANS_LV - 1) detail.push({ label: t("초월 수련"), text: active ? t("이 스킬 피해 +{a}% · 재사용 -{b}%", { a: 20, b: 5 }) : t("기본 공격 피해 +{n}%", { n: 10 }), tone: "mastery" });
+        if (transcended) detail.push({ label: t("초월"), text: `${t(tr.flavor)} — ${t(transEffectText(td.id))}`, tone: "trans" });
+        else detail.push({ label: t("Lv{n} 초월", { n: TRANS_LV }), text: `${t(tr.title)}: ${t(tr.flavor)} — ${t(transEffectText(td.id))}`, tone: "next" });
       }
-      const title = transcended && tr ? tr.title : evolved && evo ? evo.title : t.title;
-      const desc = transcended && tr ? tr.flavor : evolved && evo ? evo.flavor : t.desc;
-      buffs.push({ id: t.id, title, baseTitle: t.title, base: t.base, evolved, transcended, description: desc, icon: "✦", rarity: t.rarity, kind: "skill", stacks: lv, max: t.max, detail });
+      const title = transcended && tr ? tr.title : evolved && evo ? evo.title : td.title;
+      const desc = transcended && tr ? tr.flavor : evolved && evo ? evo.flavor : td.desc;
+      buffs.push({ id: td.id, title: t(title), baseTitle: t(td.title), base: td.base, evolved, transcended, description: t(desc), icon: "✦", rarity: td.rarity, kind: "skill", stacks: lv, max: td.max, detail });
     }
     buffs.sort((a, b) => Number(!!b.transcended) - Number(!!a.transcended) || Number(!!b.evolved) - Number(!!a.evolved) || RANK[a.rarity] - RANK[b.rarity] || b.stacks - a.stacks);
     // 스탯 강화/상점 누적 효과 문구
     const pctUp = (base: number, n: number) => `+${Math.round((Math.pow(base, n) - 1) * 100)}%`;
     const total: Record<string, (n: number) => string> = {
-      damage: (n) => `전체 데미지 ${pctUp(1.12, n)}`, attack_speed: (n) => `공격 속도 ${pctUp(1.12, n)}`, jump: (n) => `점프력 ${pctUp(1.15, n)}`,
-      double_jump: (n) => `공중 점프 +${n}회`, leg_transcend: (n) => `전체 데미지 ${pctUp(1.3, n)} · 최대 체력 +${60 * n}`,
-      s_hp: (n) => `최대 체력 +${30 * n}`, s_dmg: (n) => `전체 데미지 ${pctUp(1.15, n)}`, s_haste: (n) => `공격 속도 ${pctUp(1.12, n)}`,
-      s_speed: (n) => `이동 속도 +${(0.8 * n).toFixed(1)}`, s_magnet: (n) => `획득 범위 +${2 * n}`, s_heal: (n) => `체력 전체 회복 ${n}회 사용`,
+      damage: (n) => t("전체 데미지 {v}", { v: pctUp(1.12, n) }), attack_speed: (n) => t("공격 속도 {v}", { v: pctUp(1.12, n) }), jump: (n) => t("점프력 {v}", { v: pctUp(1.15, n) }),
+      double_jump: (n) => t("공중 점프 +{n}회", { n }), leg_transcend: (n) => t("전체 데미지 {v} · 최대 체력 +{hp}", { v: pctUp(1.3, n), hp: 60 * n }),
+      s_hp: (n) => t("최대 체력 +{n}", { n: 30 * n }), s_dmg: (n) => t("전체 데미지 {v}", { v: pctUp(1.15, n) }), s_haste: (n) => t("공격 속도 {v}", { v: pctUp(1.12, n) }),
+      s_speed: (n) => t("이동 속도 +{n}", { n: (0.8 * n).toFixed(1) }), s_magnet: (n) => t("획득 범위 +{n}", { n: 2 * n }), s_heal: (n) => t("체력 전체 회복 {n}회 사용", { n }),
     };
     // 레벨업 스탯 강화
     const statDefs: Record<string, { title: string; description: string; icon: string; rarity: Rarity; max: number }> = {
       ...Object.fromEntries(STAT_TRAITS.map((s) => [s.id, { ...s, max: this.ability === "onepunch" ? this.traitCap() : 0 }])),
-      double_jump: { title: "다단 점프", description: "공중에서 한 번 더 점프", icon: "🪽", rarity: "epic", max: 2 },
+      double_jump: { title: t("다단 점프"), description: t("공중에서 한 번 더 점프"), icon: "🪽", rarity: "epic", max: 2 },
       leg_transcend: { title: LEG_TRANSCEND.title, description: LEG_TRANSCEND.description, icon: LEG_TRANSCEND.icon, rarity: "legendary", max: 0 },
     };
     for (const [id, n] of Object.entries(this.pickCounts)) {
       const d = statDefs[id]; if (!d || n <= 0) continue;
       buffs.push({ id, title: d.title, description: d.description, icon: d.icon, rarity: d.rarity, kind: "stat", stacks: n, max: d.max,
-        detail: [{ label: "1회당", text: d.description }, { label: `누적 ×${n}`, text: total[id]?.(n) ?? `${n}회 적용` }] });
+        detail: [{ label: t("1회당"), text: d.description }, { label: t("누적 ×{n}", { n }), text: total[id]?.(n) ?? t("{n}회 적용", { n }) }] });
     }
     // 상점 구매
     for (const s of this.shop) if (s.level > 0) buffs.push({ id: s.id, title: s.title, description: s.desc, icon: s.icon, rarity: "common", kind: "shop", stacks: s.level, max: s.max >= 99 ? 0 : s.max,
-      detail: [{ label: "1회당", text: s.desc }, { label: `누적 ×${s.level}`, text: total[s.id]?.(s.level) ?? `${s.level}회 구매` }, ...(s.max < 99 && s.level < s.max ? [{ label: "다음 구매", text: `🪙 ${Math.round(s.base * (s.level + 1))}`, tone: "next" as const }] : [])] });
+      detail: [{ label: t("1회당"), text: s.desc }, { label: t("누적 ×{n}", { n: s.level }), text: total[s.id]?.(s.level) ?? t("{n}회 구매", { n: s.level }) }, ...(s.max < 99 && s.level < s.max ? [{ label: t("다음 구매"), text: `🪙 ${Math.round(s.base * (s.level + 1))}`, tone: "next" as const }] : [])] });
 
     const pct = (v: number) => `${Math.round(v * 100)}%`;
     const m = this.skills.mods;
     const crit = m.crit + this.critBonus;
     const taken = this.dmgTakenMult * m.dmgTaken;
     const stats: StatInfo[] = [
-      { key: "hp", label: "체력", value: `${Math.max(0, Math.round(this.hp))} / ${this.maxHp}`, up: this.maxHp > 100 },
-      { key: "dmg", label: "공격력", value: pct(this.damageMult), up: this.damageMult > 1.001 },
-      { key: "aspd", label: "공격 속도", value: pct(this.aspd()), up: this.aspd() > 1.001 },
-      { key: "skill", label: "스킬 피해", value: pct(this.skills.skillMul), up: this.skills.skillMul > 1.001 },
-      { key: "crit", label: "치명타 확률", value: `${Math.round(crit * 100)}%`, up: crit > 0 },
-      { key: "cd", label: "재사용 대기", value: pct(this.skills.cdMul), up: this.skills.cdMul < 0.999 },
-      { key: "taken", label: "받는 피해", value: pct(taken), up: taken < 0.999 },
-      { key: "move", label: "이동 속도", value: this.moveSpeed.toFixed(1), up: this.moveSpeed > 8.01 },
-      { key: "jump", label: "점프", value: `${this.maxJumps}단 · ${pct(this.jumpForce / 10)}`, up: this.maxJumps > 1 || this.jumpForce > 10.01 },
-      { key: "pickup", label: "획득 범위", value: this.pickupRange.toFixed(1), up: this.pickupRange > 4.51 },
+      { key: "hp", label: t("체력"), value: `${Math.max(0, Math.round(this.hp))} / ${this.maxHp}`, up: this.maxHp > 100 },
+      { key: "dmg", label: t("공격력"), value: pct(this.damageMult), up: this.damageMult > 1.001 },
+      { key: "aspd", label: t("공격 속도"), value: pct(this.aspd()), up: this.aspd() > 1.001 },
+      { key: "skill", label: t("스킬 피해"), value: pct(this.skills.skillMul), up: this.skills.skillMul > 1.001 },
+      { key: "crit", label: t("치명타 확률"), value: `${Math.round(crit * 100)}%`, up: crit > 0 },
+      { key: "cd", label: t("재사용 대기"), value: pct(this.skills.cdMul), up: this.skills.cdMul < 0.999 },
+      { key: "taken", label: t("받는 피해"), value: pct(taken), up: taken < 0.999 },
+      { key: "move", label: t("이동 속도"), value: this.moveSpeed.toFixed(1), up: this.moveSpeed > 8.01 },
+      { key: "jump", label: t("점프"), value: t("{n}단 · {pct}", { n: this.maxJumps, pct: pct(this.jumpForce / 10) }), up: this.maxJumps > 1 || this.jumpForce > 10.01 },
+      { key: "pickup", label: t("획득 범위"), value: this.pickupRange.toFixed(1), up: this.pickupRange > 4.51 },
     ];
     // 기본값이 아닐 때만 표시하는 부가 능력치
-    if (this.lifesteal > 0) stats.push({ key: "ls", label: "흡혈", value: `${(this.lifesteal * 100).toFixed(1)}%`, up: true });
-    if (this.regen > 0) stats.push({ key: "regen", label: "체력 재생", value: `${this.regen.toFixed(1)}/초`, up: true });
-    if (this.killHeal > 0) stats.push({ key: "kh", label: "처치 회복", value: `+${this.killHeal}`, up: true });
-    if (this.xpMult > 1.001) stats.push({ key: "xp", label: "경험치 획득", value: pct(this.xpMult), up: true });
-    if (this.bossDmgMult > 1.001) stats.push({ key: "boss", label: "보스 피해", value: pct(this.bossDmgMult), up: true });
-    if (m.pierce > 0) stats.push({ key: "pierce", label: "관통", value: `+${m.pierce}`, up: true });
-    if (m.ricochet > 0) stats.push({ key: "rico", label: "도탄", value: `+${m.ricochet}`, up: true });
-    // 공용 룬 스킬(깨어난 것만) — 지금 상태(준비·재사용 대기·중첩)
-    const rs = this.rs, N = RUNE_SKILL_NAME, ready = (t: number) => (t > 0 ? `${Math.ceil(t)}초` : "준비");
-    if (rs.execute) stats.push({ key: "rs_ex", label: N.execute, value: `+${pct(rs.execute)}`, up: true });
-    if (rs.undying) stats.push({ key: "rs_un", label: N.undying, value: this.rsUndyingUsed ? "사용함" : "대기", up: !this.rsUndyingUsed });
-    if (rs.desperate) stats.push({ key: "rs_de", label: N.desperate, value: `+${pct(rs.desperate)}`, up: this.rsRushOn });
-    if (rs.frenzy) stats.push({ key: "rs_fr", label: N.frenzy, value: `${this.rsFrenzy}/${rs.frenzy}중첩`, up: this.rsFrenzy > 0 });
-    if (rs.aegis) stats.push({ key: "rs_ae", label: N.aegis, value: ready(this.rsAegisT), up: this.rsAegisT <= 0 });
-    if (rs.firstAid) stats.push({ key: "rs_fa", label: N.firstAid, value: ready(this.rsFirstAidT), up: this.rsFirstAidT <= 0 });
+    if (this.lifesteal > 0) stats.push({ key: "ls", label: t("흡혈"), value: `${(this.lifesteal * 100).toFixed(1)}%`, up: true });
+    if (this.regen > 0) stats.push({ key: "regen", label: t("체력 재생"), value: t("{n}/초", { n: this.regen.toFixed(1) }), up: true });
+    if (this.killHeal > 0) stats.push({ key: "kh", label: t("처치 회복"), value: `+${this.killHeal}`, up: true });
+    if (this.xpMult > 1.001) stats.push({ key: "xp", label: t("경험치 획득"), value: pct(this.xpMult), up: true });
+    if (this.bossDmgMult > 1.001) stats.push({ key: "boss", label: t("보스 피해"), value: pct(this.bossDmgMult), up: true });
+    if (m.pierce > 0) stats.push({ key: "pierce", label: t("관통"), value: `+${m.pierce}`, up: true });
+    if (m.ricochet > 0) stats.push({ key: "rico", label: t("도탄"), value: `+${m.ricochet}`, up: true });
+    // 공용 룬 스킬(깨어난 것만) — 지금 상태(준비·재사용 대기·중첩). 이름(runeSkills.ts)은 표시할 때 번역
+    const rs = this.rs, N = RUNE_SKILL_NAME, ready = (sec: number) => (sec > 0 ? t("{n}초", { n: Math.ceil(sec) }) : t("준비"));
+    if (rs.execute) stats.push({ key: "rs_ex", label: t(N.execute), value: `+${pct(rs.execute)}`, up: true });
+    if (rs.undying) stats.push({ key: "rs_un", label: t(N.undying), value: this.rsUndyingUsed ? t("사용함") : t("대기"), up: !this.rsUndyingUsed });
+    if (rs.desperate) stats.push({ key: "rs_de", label: t(N.desperate), value: `+${pct(rs.desperate)}`, up: this.rsRushOn });
+    if (rs.frenzy) stats.push({ key: "rs_fr", label: t(N.frenzy), value: t("{n}/{max}중첩", { n: this.rsFrenzy, max: rs.frenzy }), up: this.rsFrenzy > 0 });
+    if (rs.aegis) stats.push({ key: "rs_ae", label: t(N.aegis), value: ready(this.rsAegisT), up: this.rsAegisT <= 0 });
+    if (rs.firstAid) stats.push({ key: "rs_fa", label: t(N.firstAid), value: ready(this.rsFirstAidT), up: this.rsFirstAidT <= 0 });
     return { buffs, stats };
   }
   buyShopItem(id: string): boolean { const it = this.shop.find((s) => s.id === id); if (!it || it.level >= it.max) return false; const cost = Math.round(it.base * (it.level + 1)); if (this.gold < cost) return false; this.gold -= cost; it.level++; it.apply(); this.sfx.play("coin"); this.pushHud(); return true; }
@@ -3539,7 +3549,7 @@ export class Engine3D {
     if (this.rsFirstAidT > 0) this.rsFirstAidT -= dt;
     if (this.rs.desperate) { // 궁지의 질주: 켜지는 순간 알림 + 발동 중엔 발밑 잔상
       const on = this.rushMul() > 1, p = this.player.position;
-      if (on && !this.rsRushOn) { this.spawnHitText(p.clone(), `${RUNE_SKILL_NAME.desperate}!`, "#5ad7ff"); this.pushHud(); }
+      if (on && !this.rsRushOn) { this.spawnHitText(p.clone(), `${t(RUNE_SKILL_NAME.desperate)}!`, "#5ad7ff"); this.pushHud(); }
       else if (!on && this.rsRushOn) this.pushHud();
       this.rsRushOn = on;
       if (on && this.movingNow && Math.random() < 0.6) this.vfx.emit(p.x + (Math.random() - 0.5) * 0.6, p.y + 0.25, p.z + (Math.random() - 0.5) * 0.6, 0, 0.6, 0, { life: 0.45, size: 0.26, size1: 0.02, color: 0x5ad7ff, color1: 0x1a5aff, hdr: 1.8 });
@@ -3550,7 +3560,7 @@ export class Engine3D {
     if (!this.rs.aegis || this.rsAegisT > 0) return false;
     this.rsAegisT = this.rs.aegis; this.invuln = 0.5;
     const p = this.player.position;
-    this.spawnHitText(p.clone(), "결계!", "#c8a8ff"); this.vfx.shockwave(p.x, p.y + 1, p.z, 2.6, 0xb48cff, { hot: 0xffffff, life: 0.5 });
+    this.spawnHitText(p.clone(), t("결계!"), "#c8a8ff"); this.vfx.shockwave(p.x, p.y + 1, p.z, 2.6, 0xb48cff, { hot: 0xffffff, life: 0.5 });
     this.sfx.blip(980, 0.1, "triangle", 0.05); this.pushHud();
     return true;
   }
@@ -3559,12 +3569,12 @@ export class Engine3D {
     const p = this.player.position;
     if (this.hp <= 0 && this.rs.undying && !this.rsUndyingUsed && !this.tutorial) {
       this.rsUndyingUsed = true; this.hp = this.maxHp * this.rs.undying; this.invuln = RS.undyingInvuln;
-      this.announce(RUNE_SKILL_NAME.undying, "#3fe08a"); this.vfx.pillar(p.x, p.y, p.z, 1.4, 5, 0x3fe08a, { hot: 0xeaffef, life: 0.9 });
+      this.announce(t(RUNE_SKILL_NAME.undying), "#3fe08a"); this.vfx.pillar(p.x, p.y, p.z, 1.4, 5, 0x3fe08a, { hot: 0xeaffef, life: 0.9 });
     }
     if (this.hp > 0 && this.rs.firstAid && this.rsFirstAidT <= 0 && this.hp <= this.maxHp * RS.firstAidHp && this.mod.heal > 0) {
       this.rsFirstAidT = RS.firstAidCd;
       this.hp = Math.min(this.maxHp, this.hp + this.maxHp * this.rs.firstAid * this.mod.heal);
-      this.spawnHitText(p.clone(), `${RUNE_SKILL_NAME.firstAid}!`, "#ff8fc4"); this.vfx.circle(p.x, p.y + 0.1, p.z, 2.2, 0xff6fb0, { hot: 0xffe0ef, life: 0.7 });
+      this.spawnHitText(p.clone(), `${t(RUNE_SKILL_NAME.firstAid)}!`, "#ff8fc4"); this.vfx.circle(p.x, p.y + 0.1, p.z, 2.2, 0xff6fb0, { hot: 0xffe0ef, life: 0.7 });
     }
   }
   /** HUD 표식용 상태 — 상태가 있는 스킬(불굴·질주·광란·결계·응급)만 */
@@ -3877,7 +3887,7 @@ export class Engine3D {
       hp, maxHp: hp, speed: type.speed * (elite ? 0.9 : 1) * (affix.includes("haste") ? 1.55 : 1) * this.evSpdMul, radius: 0.6 * scale, damage: type.damage * (elite ? 1.5 : 1) * this.chapterMul() * this.enemyPowerMul,
       contactCd: 0, orbitCd: 0, phase: Math.random() * Math.PI * 2, flash: 0, flashMats: mats, parts,
       knock: new THREE.Vector3(), xp: type.xp * (elite ? 5 : 1), gold: type.gold * (elite ? 6 : 1),
-      name: elite ? `${affix.map((a) => AFFIX_BY_ID[a].name).join(" ")} ${baseName}` : baseName, bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
+      name: elite ? eliteName(affix.map((a) => AFFIX_BY_ID[a].name), baseName) : baseName, bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
       isMini: false, dropsKey: false, stun: 0, slow: 0, model,
       special: def?.id, aiS: 0, aiT: 1 + Math.random() * 1.6, affix: affix.length ? affix : undefined,
     };
@@ -4089,7 +4099,7 @@ export class Engine3D {
         if (s === 2) { // 돌진 — 예고선 방향으로 일직선
           if (Math.random() < dt * 24) this.vfx.smoke(o.x, this.terrainHeight(o.x, o.z) + 0.2, o.z, 1, 1.2, 0x8a7a66, 1.2, 0.8);
           if (!e.slammed && dist < e.radius + 1.6 && this.invuln <= 0 && this.grounded) { e.slammed = true; this.hurtPlayer(e.damage * 1.4); this.camShake = Math.min(1, this.camShake + 0.5); this.sfx.play("slam", { size: 0.8, vol: 0.7 }); }
-          if (e.aiT <= 0) { e.aiS = 3; e.aiT = 2; e.state = "chase"; e.lockYaw = undefined; this.spawnHitText(o.clone().setY(o.y + 3.4), "휘청!", "#ffd45a"); }
+          if (e.aiT <= 0) { e.aiS = 3; e.aiT = 2; e.state = "chase"; e.lockYaw = undefined; this.spawnHitText(o.clone().setY(o.y + 3.4), t("휘청!"), "#ffd45a"); }
           return { spd: 15, dx: e.aimX ?? dx, dz: e.aimZ ?? dz };
         }
         if (s === 3) { // 휘청 — 방패가 내려감(받는 피해 +60%)
@@ -4266,7 +4276,7 @@ export class Engine3D {
     const e: Enemy = {
       id: this.enemyUid++, obj, kind: "treasure", isBoss: false, isElite: false, scale, yOffset: 0,
       hp, maxHp: hp, speed: 8, radius: 0.6 * scale, damage: 0, contactCd: 0, orbitCd: 0, phase: 0, flash: 0, flashMats: mats, parts,
-      knock: new THREE.Vector3(), xp: 20, gold: 0, name: "보물 고블린", bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
+      knock: new THREE.Vector3(), xp: 20, gold: 0, name: t("보물 고블린"), bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
       isMini: false, dropsKey: true, stun: 0, slow: 0, model, special: "treasure", aiS: 0, aiT: 0,
     };
     this.enemies.push(e);
@@ -4290,7 +4300,7 @@ export class Engine3D {
       s.base = { fog: fog ? fog.color.clone() : new THREE.Color(), bg: this.scene.background instanceof THREE.Color ? this.scene.background.clone() : null, sun: this.sun.color.clone(), hs: this.hemi.color.clone(), hg: this.hemi.groundColor.clone() };
     }
     this.sev = s;
-    this.announce(`${d.name}!`, d.css); this.sfx.play("chest", { vol: 0.5 }); // 할 일·보상은 추적 창에
+    this.announce(`${t(d.name)}!`, d.css); this.sfx.play("chest", { vol: 0.5 }); // 할 일·보상은 추적 창에
   }
   private endSurvEvent() {
     const s = this.sev; if (!s) return;
@@ -4324,12 +4334,12 @@ export class Engine3D {
           if (s.prog >= 1) {
             s.phase = 1; s.t = 45; this.evHpMul = 1.5; this.evSpawnK = 1 / 1.6;
             this.vfx.pillar(s.x, this.terrainHeight(s.x, s.z), s.z, 4, 30, 0xff2a1a, { hot: 0xffc0a0, life: 1.2 }); this.camShake = Math.min(1, this.camShake + 0.6);
-            this.announce("저주를 받아들였다 — 45초를 버텨라", "#ff6a5a"); this.sfx.play("bossDeath");
-          } else if (s.t <= 0) { this.announce("제단이 무너졌다", "#b8a090"); this.endSurvEvent(); }
+            this.announce(t("저주를 받아들였다 — {n}초를 버텨라", { n: 45 }), "#ff6a5a"); this.sfx.play("bossDeath");
+          } else if (s.t <= 0) { this.announce(t("제단이 무너졌다"), "#b8a090"); this.endSurvEvent(); }
         } else {
           if (s.ring) s.ring.uniforms.uProg.value = Math.max(0, s.t / 45);
           if (s.t <= 0) {
-            this.goldShower(p.x, p.z, 12, 4 + this.chapter); this.announce("저주를 이겨냈다!", "#ffd45a");
+            this.goldShower(p.x, p.z, 12, 4 + this.chapter); this.announce(t("저주를 이겨냈다!"), "#ffd45a");
             this.endSurvEvent(); this.openChest("silver");
           }
         }
@@ -4346,38 +4356,38 @@ export class Engine3D {
         if (s.prog >= 1) {
           this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.35 * this.mod.heal); this.keyCount++;
           this.goldShower(s.x, s.z, 10, 4 + this.chapter); this.vfx.pillar(s.x, this.terrainHeight(s.x, s.z), s.z, 6, 24, 0x6ac0ff, { hot: 0xe0f4ff, life: 1.1 });
-          this.announce("결계 완성! 체력 회복 · 열쇠 획득", "#9fd8ff"); this.sfx.play("key"); this.endSurvEvent();
-        } else if (s.t <= 0) { this.announce("결계가 흩어졌다", "#b8a090"); this.endSurvEvent(); }
+          this.announce(t("결계 완성! 체력 회복 · 열쇠 획득"), "#9fd8ff"); this.sfx.play("key"); this.endSurvEvent();
+        } else if (s.t <= 0) { this.announce(t("결계가 흩어졌다"), "#b8a090"); this.endSurvEvent(); }
         break;
       }
       case "goblin": {
         const m = s.mob;
-        if (!m || m.dead) { this.announce("보물 고블린 처치! 금화 · 열쇠 획득", "#ffd45a"); this.endSurvEvent(); break; }
+        if (!m || m.dead) { this.announce(t("보물 고블린 처치! 금화 · 열쇠 획득"), "#ffd45a"); this.endSurvEvent(); break; }
         s.x = m.obj.position.x; s.z = m.obj.position.z;
         if (s.t <= 0) { // 달아남
           const o = m.obj.position; this.vfx.pillar(o.x, this.terrainHeight(o.x, o.z), o.z, 1.6, 10, 0xffc040, { hot: 0xfff0c0, life: 0.8 });
           const i = this.enemies.indexOf(m); if (i >= 0) { this.enemies.splice(i, 1); this.scene.remove(m.obj); this.disposeEnemy(m); }
-          this.announce("보물 고블린이 달아났다", "#b8a090"); this.endSurvEvent();
+          this.announce(t("보물 고블린이 달아났다"), "#b8a090"); this.endSurvEvent();
         }
         break;
       }
       case "bloodmoon": {
         this.bloodTint(s, Math.max(0, Math.min(1, (45 - s.t) / 2.5, s.t / 2.5)));
-        if (s.t <= 0) { this.announce("혈월이 진다", "#ffb0a0"); this.endSurvEvent(); }
+        if (s.t <= 0) { this.announce(t("혈월이 진다"), "#ffb0a0"); this.endSurvEvent(); }
         break;
       }
     }
   }
   private evHud(): EventHud | null {
     const s = this.sev; if (!s) return null;
-    const name = SURV_EVENT_BY_ID[s.kind].name, remain = Math.max(0, Math.ceil(s.t)), p = this.player.position;
+    const name = t(SURV_EVENT_BY_ID[s.kind].name), remain = Math.max(0, Math.ceil(s.t)), p = this.player.position;
     switch (s.kind) {
       case "altar": return s.phase === 0
-        ? { kind: s.kind, title: name, line: s.prog > 0 ? "저주를 받아들이는 중…" : "제단에 올라 3초간 머물러라", remain, prog: s.prog, active: false }
-        : { kind: s.kind, title: name, line: "저주 — 적 체력 +50% · 출현 +60%", remain, prog: 1 - s.t / 45, active: true };
-      case "siege": return { kind: s.kind, title: name, line: Math.hypot(p.x - s.x, p.z - s.z) < 6 ? "결계를 지키는 중" : "결계 안으로 들어가라", remain, prog: s.prog, active: Math.hypot(p.x - s.x, p.z - s.z) < 6 };
-      case "goblin": return { kind: s.kind, title: name, line: "금화를 흘리며 달아난다 — 쓰러뜨려라", remain, prog: s.mob ? 1 - Math.max(0, s.mob.hp) / s.mob.maxHp : null, active: true };
-      default: return { kind: s.kind, title: name, line: "경험치 · 금화 2배 — 적이 몰려온다", remain, prog: null, active: true };
+        ? { kind: s.kind, title: name, line: s.prog > 0 ? t("저주를 받아들이는 중…") : t("제단에 올라 {n}초간 머물러라", { n: 3 }), remain, prog: s.prog, active: false }
+        : { kind: s.kind, title: name, line: t("저주 — 적 체력 +{hp}% · 출현 +{sp}%", { hp: 50, sp: 60 }), remain, prog: 1 - s.t / 45, active: true };
+      case "siege": return { kind: s.kind, title: name, line: Math.hypot(p.x - s.x, p.z - s.z) < 6 ? t("결계를 지키는 중") : t("결계 안으로 들어가라"), remain, prog: s.prog, active: Math.hypot(p.x - s.x, p.z - s.z) < 6 };
+      case "goblin": return { kind: s.kind, title: name, line: t("금화를 흘리며 달아난다 — 쓰러뜨려라"), remain, prog: s.mob ? 1 - Math.max(0, s.mob.hp) / s.mob.maxHp : null, active: true };
+      default: return { kind: s.kind, title: name, line: t("경험치 · 금화 {n}배 — 적이 몰려온다", { n: 2 }), remain, prog: null, active: true };
     }
   }
 
@@ -4615,7 +4625,7 @@ export class Engine3D {
       this.spawnBoss({ ...src, hpMul: src.hpMul * hpScale }, new THREE.Vector3(x, 0, z));
     });
     this.waveBossMax = n > 1 ? this.bossList.reduce((s, b) => s + b.maxHp, 0) : 0;
-    if (n > 1) this.announce(`보스 ${n}마리 출현!`, "#ff5a3a");
+    if (n > 1) this.announce(t("보스 {n}마리 출현!", { n }), "#ff5a3a");
   }
   private waveBossMax = 0; // 동시 출현 웨이브의 총 체력(합산 체력바 기준 — 한 마리를 잡아도 바가 튀지 않게)
   private ensureBossTpl(kind: string): Promise<void> {
@@ -4671,7 +4681,7 @@ export class Engine3D {
       id: this.enemyUid++, obj: clone, kind: "goblin_elite", isBoss: false, isElite: true, scale: height, yOffset: 0,
       hp, maxHp: hp, speed: 3.3, radius: 0.55 * height, damage: 15 * this.chapterMul() * this.enemyPowerMul,
       contactCd: 0, orbitCd: 0, phase: 0, flash: 0, flashMats: [], parts: {}, knock: new THREE.Vector3(),
-      xp: 10, gold: 24, name: "엘리트 고블린", bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(),
+      xp: 10, gold: 24, name: t("엘리트 고블린"), bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(),
       slammed: false, phase2: false, isMini: false, dropsKey: false, stun: 0, slow: 0, model,
     });
     this.modEnemy(this.enemies[this.enemies.length - 1]);
@@ -4736,7 +4746,7 @@ export class Engine3D {
     this.enemies.push({
       id: this.enemyUid++, obj, kind: "reaper", isBoss: false, isElite: true, scale, yOffset: 0,
       hp, maxHp: hp, speed: 2.7, radius: 0.6 * scale, damage: 18 * this.chapterMul(), contactCd: 0, orbitCd: 0,
-      phase: 0, flash: 0, flashMats: mats, parts: {}, knock: new THREE.Vector3(), xp: 10, gold: 25, name: "사신 (중간보스)",
+      phase: 0, flash: 0, flashMats: mats, parts: {}, knock: new THREE.Vector3(), xp: 10, gold: 25, name: t("사신 (중간보스)"),
       bossTimer: 0, state: "chase", stateTime: 0, chargeDir: new THREE.Vector3(), slammed: false, phase2: false,
       isMini: true, dropsKey: true, stun: 0, slow: 0, model, reach: 2.4, // 낫 길이만큼 넓은 공격 범위(기본 0.7)
       skillCd: 4.5, skillIdx: 0, scyPivot,
@@ -4817,7 +4827,7 @@ export class Engine3D {
       this.vfx.shockwave(p.x, gy, p.z, f2 ? 40 : 26, col, { hot: 0xffffff, life: 1.2, int: 2 });
       this.vfx.smoke(p.x, gy + 1, p.z, 14, f2 ? 6 : 3.5, 0x0c0612, 3, f2 ? 8 : 4);
       this.camShake = Math.min(1.4, this.camShake + 1.0);
-      this.announce(f2 ? `${def.name} — 진정한 공포가 깨어났다` : `WAVE ${this.chapter} · ${def.name} 강림`, f2 ? "#ffc04a" : "#b06bff");
+      this.announce(f2 ? t("{name} — 진정한 공포가 깨어났다", { name: def.name }) : t("WAVE {n} · {name} 강림", { n: this.chapter, name: def.name }), f2 ? "#ffc04a" : "#b06bff");
     }
   }
   private finalTransition = false; // 1페이지 처치 → 2페이지 등장 사이(일반 보스 스폰·웨이브 진행 금지)
@@ -4827,7 +4837,7 @@ export class Engine3D {
     const gy = this.terrainHeight(at.x, at.z);
     this.vfx.explosion(at.x, gy, at.z, 10, 0x9b4dff, 0xf0e0ff, { deep: 0x1a0628, smoke: true });
     this.vfx.circle(at.x, gy, at.z, 18, 0xffc04a, { hot: 0xffffff, life: 2.2, spin: -4, int: 2.4 });
-    this.announce("심연이 갈라진다…", "#d9a8ff");
+    this.announce(t("심연이 갈라진다…"), "#d9a8ff");
     for (let i = 0; i < 10; i++) this.after(i * 0.16, () => { const a = Math.random() * Math.PI * 2, d = 3 + Math.random() * 12; const x = at.x + Math.cos(a) * d, z = at.z + Math.sin(a) * d; this.vfx.lightning(new THREE.Vector3(x, gy + 40, z), new THREE.Vector3(x, this.terrainHeight(x, z), z), 0xffc04a, { width: 0.8 }); this.camShake = Math.min(1.2, this.camShake + 0.2); });
     this.after(2.0, () => {
       this.finalTransition = false;
@@ -5129,14 +5139,14 @@ export class Engine3D {
   private grantTraitLegend(id: string) {
     const legends: Record<string, { name: string; icon: string; desc: string; apply: () => void }> = {
       // 공격 속도 10레벨
-      attack_speed: { name: "초속공", icon: "🌀", desc: "공격속도 대폭 상승 + 2.2초마다 전방위 탄막 난사", apply: () => { this.fireRateMult *= 1.6; } },
+      attack_speed: { name: t("초속공"), icon: "🌀", desc: t("공격속도 대폭 상승 + {n}초마다 전방위 탄막 난사", { n: 2.2 }), apply: () => { this.fireRateMult *= 1.6; } },
     };
     const L = legends[id]; if (!L) return;
     L.apply();
     this.opLegends.add(id);
     const p = this.player.position;
-    this.cb.onNotice?.(`전설 스킬 획득 · ${L.icon} ${L.name}`, "legend");
-    this.announce(`전설 스킬 · ${L.name}`, "#ffd21e");
+    this.cb.onNotice?.(t("전설 스킬 획득 · {icon} {name}", { icon: L.icon, name: L.name }), "legend");
+    this.announce(t("전설 스킬 · {name}", { name: L.name }), "#ffd21e");
     this.spawnHitText(new THREE.Vector3(p.x, p.y + 1.2, p.z), `${L.icon} ${L.name}`, "#ffe08a");
     this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.12, p.z), 0xffd21e, 11);
     this.spawnBurst(new THREE.Vector3(p.x, p.y + 1, p.z), 0xffd21e, 28, 11);
@@ -5158,8 +5168,8 @@ export class Engine3D {
     this.opEvolved = true;
     this.damageMult *= 1.5; this.maxHp += 120; this.hp = this.maxHp;
     const p = this.player.position;
-    this.cb.onNotice?.("그가 진화했습니다!", "evolve");
-    this.announce("그가 진화했습니다", "#ff4a2a");
+    this.cb.onNotice?.(t("그가 진화했습니다!"), "evolve");
+    this.announce(t("그가 진화했습니다"), "#ff4a2a");
     this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.12, p.z), 0xff4a2a, 20);
     this.spawnBurst(new THREE.Vector3(p.x, p.y + 1.2, p.z), 0xff6a2a, 56, 13);
     this.sfx.play("roar", { pitch: 0.8, dur: 1.4 }); this.sfx.play("explosion", { size: 0.9, vol: 0.7 });
@@ -5170,7 +5180,7 @@ export class Engine3D {
     this.opUltTimer = 3; this.opMeteorCd = 0;
     this.charRoot.scale.setScalar(2.4);
     this.redScreenFx();
-    this.announce("멸망의 주먹", "#ff3a1a");
+    this.announce(t("멸망의 주먹"), "#ff3a1a");
     const p = this.player.position;
     this.spawnRing(new THREE.Vector3(p.x, this.terrainHeight(p.x, p.z) + 0.12, p.z), 0xff3a1a, 54);
     this.spawnBurst(new THREE.Vector3(p.x, p.y + 1, p.z), 0xff6a2a, 60, 15);
@@ -5404,7 +5414,7 @@ export class Engine3D {
       const hit = this.hitAt(mk.x, mk.z, 4, e.damage * 1.5);
       // 혼 흡수: 표식에서 사신 쪽으로 날아가는 영혼 입자
       for (let k = 0; k < 10; k++) { const dx = x - mk.x, dz = z - mk.z, d = Math.hypot(dx, dz) || 1, sp = 9 + Math.random() * 6; this.vfx.emit(mk.x + (Math.random() - 0.5) * 3, my + 1 + Math.random() * 3, mk.z + (Math.random() - 0.5) * 3, dx / d * sp, 2 + Math.random() * 2, dz / d * sp, { tex: 0, life: Math.min(1.6, d / sp), size: 0.5, size1: 0.15, color: 0xf0e0ff, color1: 0x9b4dff, hdr: 2.4, stretch: 0.6, drag: 0.2 }); }
-      if (hit) { e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.04); this.spawnHitText(e.obj.position.clone().setY(e.obj.position.y + H * 1.1), "흡혼", "#d9a8ff"); }
+      if (hit) { e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.04); this.spawnHitText(e.obj.position.clone().setY(e.obj.position.y + H * 1.1), t("흡혼"), "#d9a8ff"); }
       this.camShake = Math.min(1, this.camShake + 0.25); this.sfx.blip(120 - i * 15, 0.25, "sawtooth", 0.07);
     }));
   }
@@ -7286,14 +7296,14 @@ export class Engine3D {
     else if (e.isBoss) {
       this.boss = this.bossList[0] ?? null; // 동시 출현 보스가 남았으면 다음 보스를 대표로
       this.spawnBurst(e.obj.position, 0xffcc33, 70, 12); this.spawnRing(new THREE.Vector3(e.obj.position.x, this.terrainHeight(e.obj.position.x, e.obj.position.z) + 0.2, e.obj.position.z), 0xffd700, 20); this.sfx.play("bossDeath");
-      if (this.bossList.length > 0) this.announce(`${e.name} 처치! 남은 보스 ${this.bossList.length}`, "#ffd45a");
+      if (this.bossList.length > 0) this.announce(t("{name} 처치! 남은 보스 {n}", { name: e.name, n: this.bossList.length }), "#ffd45a");
       else {
         this.spawnChest("gold", e.obj.position.clone()); this.waveBossMax = 0; // 웨이브의 마지막 보스 처치 시 골드 상자
         if (this.survival) { // 포탈 대신 다음 웨이브: 같은 맵에서 난이도 상승 + 체력 일부 회복
           this.chapter++; this.nextBossTime = this.time + this.mod.bossEvery; this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.25 * this.mod.heal);
           this.ensureFinalBossTpls(); // 최종보스 웨이브가 다가오면 모델 미리 로드
           this.prepareSurvivalWave(); // 다음 웨이브 보스(다른 보스) 미리 결정·로드
-          this.announce(`WAVE ${this.chapter} · 적이 더 강해집니다`, "#ff7a5a");
+          this.announce(t("WAVE {n} · 적이 더 강해집니다", { n: this.chapter }), "#ff7a5a");
         } else this.spawnPortal(e.obj.position.x, e.obj.position.z);
       }
     }
@@ -7321,13 +7331,13 @@ export class Engine3D {
   private hurtPlayer(dmg: number) {
     if (this.godMode) return; // 관리자 무적
     // 성기사: 보호막이 피해를 막고 신성 폭발
-    if (this.shield > 0) { this.shield = 0; this.invuln = 0.6; this.playerBlast(this.player.position.x, this.player.position.z, 6, 30 * this.damageMult, 0xffe6a3); this.spawnHitText(this.player.position.clone(), "방어!", "#ffe6a3"); this.abTimerA = 4; return; }
-    if (this.ability === "assassin" && Math.random() < 0.24) { this.spawnHitText(this.player.position.clone(), "회피!", "#9fe6ff"); this.invuln = 0.25; return; } // 그림자 암살자 회피
+    if (this.shield > 0) { this.shield = 0; this.invuln = 0.6; this.playerBlast(this.player.position.x, this.player.position.z, 6, 30 * this.damageMult, 0xffe6a3); this.spawnHitText(this.player.position.clone(), t("방어!"), "#ffe6a3"); this.abTimerA = 4; return; }
+    if (this.ability === "assassin" && Math.random() < 0.24) { this.spawnHitText(this.player.position.clone(), t("회피!"), "#9fe6ff"); this.invuln = 0.25; return; } // 그림자 암살자 회피
     if (this.runeAegisBlock()) return; // 수호의 룬 스킬: 수호 결계(회피가 먼저 — 회피한 공격엔 결계를 쓰지 않음)
     dmg = this.skills.onHurt(dmg) * this.dmgTakenMult; // 철벽(피해 감소·반격) + 수호의 룬
     this.hp -= dmg; this.invuln = 0.3;
     if (this.tutorial) this.hp = Math.max(this.hp, this.maxHp * 0.3); // 훈련장: 맞아도 쓰러지지 않음(아픈 건 보여 줌)
-    if (this.hp <= 0) { const rw = this.skills.tryRewind(); if (rw > 0) { this.hp = this.maxHp * rw; this.invuln = 2; this.announce(this.skills.reviveLabel, this.skills.reviveLabel === "되감기" ? "#b9a8ff" : "#ff4a6a"); } }
+    if (this.hp <= 0) { const rw = this.skills.tryRewind(); if (rw > 0) { this.hp = this.maxHp * rw; this.invuln = 2; this.announce(t(this.skills.reviveLabel), this.skills.reviveLabel === "되감기" ? "#b9a8ff" : "#ff4a6a"); } }
     this.runeAfterHurt(); // 생명의 룬 스킬: 불굴의 의지(영웅 부활이 먼저) · 재생의 룬 스킬: 응급 치유
     this.spawnBurst(new THREE.Vector3(this.player.position.x, this.player.position.y + 1, this.player.position.z), 0xff4444, 6, 4); this.sfx.play("hurt");
     this.pushHud();
@@ -7697,13 +7707,13 @@ export class Engine3D {
         const lv = this.opTraitLevels[s.id] ?? 0;
         if (lv >= this.traitCap()) continue;                          // 최대 레벨(전설 전환) 도달 시 제외
         if (this.opEvolved && (s.id === "jump" || s.id === "damage")) continue; // 진화 후 점프·힘 제외
-        const label = s.id === "damage" ? "힘(공격력)" : s.title;
+        const label = s.id === "damage" ? t("힘(공격력)") : s.title;
         pool.push({ id: s.id, title: `${label} Lv.${lv + 1}`, description: s.description, icon: s.icon, rarity: s.rarity });
       } else {
         pool.push({ id: s.id, title: s.title, description: s.description, icon: s.icon, rarity: s.rarity });
       }
     }
-    if (this.maxJumps < 3) pool.push({ id: "double_jump", title: this.maxJumps === 1 ? "2단 점프" : "3단 점프", description: "공중에서 한 번 더 점프", icon: "🪽", rarity: "epic" });
+    if (this.maxJumps < 3) pool.push({ id: "double_jump", title: t("{n}단 점프", { n: this.maxJumps + 1 }), description: t("공중에서 한 번 더 점프"), icon: "🪽", rarity: "epic" });
     // 캐릭터 전용 스킬 특성 — 매 선택지에 최소 1장(50% 2장, 15% 3장) 보장
     const traitPool: Upgrade3D[] = [];
     for (const t of skillTraitsFor(this.ability)) { const lv = this.skills.raw(t.id); if (lv >= t.max) continue; traitPool.push(this.traitChoice(t, lv)); }
@@ -7717,24 +7727,27 @@ export class Engine3D {
     return shuffle(picks);
   }
   // 특성 선택 카드 — 다음 레벨이 숙련 구간이면 숙련 효과, Lv8 이면 각성 이름/효과를 보여준다
-  private traitChoice(t: TraitDef, lv: number): Upgrade3D {
-    const next = lv + 1, evo = TRAIT_EVO[t.id], tr = TRAIT_TRANS[t.id];
-    if (next === TRANS_LV && tr) return { id: t.id, title: `${tr.title} Lv.${next}`, description: `초월 — ${tr.flavor} (${transEffectText(t.id)})`, icon: "✦", rarity: t.rarity };
-    if (next > EVO_LV && tr) return { id: t.id, title: `${evo?.title ?? t.title} Lv.${next}`, description: `초월 수련 — ${ACTIVE_TRAITS.has(t.id) ? "이 스킬 피해 +20% · 재사용 -5%" : "기본 공격 피해 +10%"} · Lv${TRANS_LV} 초월「${tr.title}」까지 ${TRANS_LV - next}단계`, icon: "✦", rarity: t.rarity };
-    if (next === EVO_LV && evo) return { id: t.id, title: `${evo.title} Lv.${next}`, description: `각성 — ${evo.flavor} (${evoEffectText(t.id)})`, icon: "✦", rarity: t.rarity };
-    if (next > t.base) return { id: t.id, title: `${t.title} Lv.${next}`, description: `숙련 — ${masteryText(t.id)} · Lv${EVO_LV} 각성까지 ${EVO_LV - next}단계`, icon: "✦", rarity: t.rarity };
-    return { id: t.id, title: lv > 0 ? `${t.title} Lv.${next}` : t.title, description: t.desc, icon: "✦", rarity: t.rarity };
+  private traitChoice(d: TraitDef, lv: number): Upgrade3D {
+    const next = lv + 1, evo = TRAIT_EVO[d.id], tr = TRAIT_TRANS[d.id];
+    if (next === TRANS_LV && tr) return { id: d.id, title: `${tr.title} Lv.${next}`, description: t("초월 — {flavor} ({effect})", { flavor: tr.flavor, effect: transEffectText(d.id) }), icon: "✦", rarity: d.rarity };
+    if (next > EVO_LV && tr) {
+      const effect = ACTIVE_TRAITS.has(d.id) ? t("이 스킬 피해 +{a}% · 재사용 -{b}%", { a: 20, b: 5 }) : t("기본 공격 피해 +{n}%", { n: 10 });
+      return { id: d.id, title: `${evo?.title ?? d.title} Lv.${next}`, description: t("초월 수련 — {effect} · Lv{lv} 초월「{title}」까지 {n}단계", { effect, lv: TRANS_LV, title: tr.title, n: TRANS_LV - next }), icon: "✦", rarity: d.rarity };
+    }
+    if (next === EVO_LV && evo) return { id: d.id, title: `${evo.title} Lv.${next}`, description: t("각성 — {flavor} ({effect})", { flavor: evo.flavor, effect: evoEffectText(d.id) }), icon: "✦", rarity: d.rarity };
+    if (next > d.base) return { id: d.id, title: `${d.title} Lv.${next}`, description: t("숙련 — {effect} · Lv{lv} 각성까지 {n}단계", { effect: masteryText(d.id), lv: EVO_LV, n: EVO_LV - next }), icon: "✦", rarity: d.rarity };
+    return { id: d.id, title: lv > 0 ? `${d.title} Lv.${next}` : d.title, description: d.desc, icon: "✦", rarity: d.rarity };
   }
   private applyUpgrade(id: string) {
     if (TRAIT_BY_ID[id]) { // 캐릭터 전용 특성
       this.skills.add(id); this.sfx.play("upgrade");
       const evo = TRAIT_EVO[id];
-      if (this.skills.raw(id) === EVO_LV && evo) { this.cb.onNotice?.(`${TRAIT_BY_ID[id].title} → ${evo.title}`, "evolve"); this.announce(`각성 · ${evo.title}`, "#ffe08a"); }
+      if (this.skills.raw(id) === EVO_LV && evo) { this.cb.onNotice?.(`${TRAIT_BY_ID[id].title} → ${evo.title}`, "evolve"); this.announce(t("각성 · {title}", { title: evo.title }), "#ffe08a"); }
       const tr = TRAIT_TRANS[id];
       if (this.skills.raw(id) === TRANS_LV && tr) {
         this.cb.onNotice?.(`${evo?.title ?? TRAIT_BY_ID[id].title} → ${tr.title}`, "transcend");
         const c = "#" + (TRANS_COLOR[this.ability] ?? 0xffffff).toString(16).padStart(6, "0");
-        this.announce(`초월 · ${tr.title}`, c); this.camShake = Math.min(1.4, this.camShake + 1);
+        this.announce(t("초월 · {title}", { title: tr.title }), c); this.camShake = Math.min(1.4, this.camShake + 1);
       }
       return;
     }
@@ -7750,12 +7763,12 @@ export class Engine3D {
   }
   private buildShop() {
     this.shop = [
-      { id: "s_hp", title: "강철 체력", icon: "❤️", desc: "최대 체력 +30", base: 12, level: 0, max: 6, apply: () => { this.maxHp += 30; this.hp += 30; } },
-      { id: "s_dmg", title: "공격 강화", icon: "⚔️", desc: "전체 데미지 +15%", base: 18, level: 0, max: 6, apply: () => { this.damageMult *= 1.15; } },
-      { id: "s_haste", title: "속사", icon: "⚡", desc: "공격속도 +12%", base: 18, level: 0, max: 6, apply: () => { this.fireRateMult *= 1.12; } },
-      { id: "s_speed", title: "민첩", icon: "👟", desc: "이동 속도 +0.8", base: 15, level: 0, max: 5, apply: () => { this.moveSpeed += 0.8; } },
-      { id: "s_magnet", title: "자석", icon: "🧲", desc: "획득 범위 +2", base: 12, level: 0, max: 5, apply: () => { this.pickupRange += 2; } },
-      { id: "s_heal", title: "응급 치료", icon: "✚", desc: "체력 전체 회복", base: 10, level: 0, max: 99, apply: () => { this.hp = this.maxHp; } },
+      { id: "s_hp", title: t("강철 체력"), icon: "❤️", desc: t("최대 체력 +{n}", { n: 30 }), base: 12, level: 0, max: 6, apply: () => { this.maxHp += 30; this.hp += 30; } },
+      { id: "s_dmg", title: t("공격 강화"), icon: "⚔️", desc: t("전체 데미지 +{n}%", { n: 15 }), base: 18, level: 0, max: 6, apply: () => { this.damageMult *= 1.15; } },
+      { id: "s_haste", title: t("속사"), icon: "⚡", desc: t("공격속도 +{n}%", { n: 12 }), base: 18, level: 0, max: 6, apply: () => { this.fireRateMult *= 1.12; } },
+      { id: "s_speed", title: t("민첩"), icon: "👟", desc: t("이동 속도 +{n}", { n: 0.8 }), base: 15, level: 0, max: 5, apply: () => { this.moveSpeed += 0.8; } },
+      { id: "s_magnet", title: t("자석"), icon: "🧲", desc: t("획득 범위 +{n}", { n: 2 }), base: 12, level: 0, max: 5, apply: () => { this.pickupRange += 2; } },
+      { id: "s_heal", title: t("응급 치료"), icon: "✚", desc: t("체력 전체 회복"), base: 10, level: 0, max: 99, apply: () => { this.hp = this.maxHp; } },
     ];
   }
   private endGame() { if (this.mode === "gameover") return; this.mode = "gameover"; this.unlockPointer(); this.sfx.play("gameOver"); this.cb.onGameOver({ kills: this.kills, level: this.level, time: Math.floor(this.time), gold: this.gold, chapter: this.chapter, survival: this.survival }); }

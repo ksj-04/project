@@ -4,12 +4,14 @@
 //  · 출석: 28일 주기 누적 출석(빠진 날은 건너뛰지 않고 다음 칸부터). 7·14·21·28일째는 특별 보상
 //  · 일일 임무: 매일 자정(현지 시각) 초기화. 임무마다 활동 점수 → 40/80/120점 상자
 //  · 주간 임무: 매주 월요일 자정 초기화. 전부 완료하면 주간 완주 상자
+// 임무 제목·설명·보상 이름은 표시 전용이라 t() 로 감싼다(서버에서는 한국어). 로직은 id·key 만 쓴다.
 // ─────────────────────────────────────────────────────────────────────────────
+import { t } from "@/lib/i18n";
 
 export interface Reward { gold?: number; tickets?: number; shards?: number; selector?: number }
 export type RewardKind = keyof Reward;
 export const REWARD_ORDER: RewardKind[] = ["selector", "tickets", "shards", "gold"];
-export const REWARD_NAME: Record<RewardKind, string> = { gold: "골드", tickets: "뽑기권", shards: "룬 조각", selector: "지정 선택권" };
+export const REWARD_NAME: Record<RewardKind, string> = { gold: t("골드"), tickets: t("뽑기권"), shards: t("룬 조각"), selector: t("지정 선택권") };
 
 /** 임무 진행 카운터 — 일일/주간 각각 따로 누적 */
 export interface QuestCounters { attend: number; runs: number; kills: number; clears: number; elites: number; pulls: number; playSec: number; survRuns: number }
@@ -43,13 +45,14 @@ export function shiftWeek(key: string, n: number): string { return fmtUtc(new Da
 /** 1970-01-05(월) 기준 몇 번째 주인지 — 매주 순환(지정 영웅 등)에 사용 */
 export function weekIndex(key: string): number { return Math.round((weekStartMs(key) - weekStartMs("1970-01-05")) / (7 * 86_400_000)); }
 /** "11월 4주차" — 그 주 월요일이 속한 달 기준 */
-export function weekLabel(key: string): string { const [, m, d] = key.split("-").map(Number); return `${m}월 ${Math.ceil(d / 7)}주차`; }
+export function weekLabel(key: string): string { const [, m, d] = key.split("-").map(Number); return t("{m}월 {w}주차", { m, w: Math.ceil(d / 7) }); }
 /** 다음 일일/주간 초기화까지 남은 ms */
 export function msToNextDay(now = new Date()): number { const x = kst(now); return kstMidnight(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate() + 1) - now.getTime(); }
 export function msToNextWeek(now = new Date()): number { const x = kst(now); return kstMidnight(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate() + (7 - ((x.getUTCDay() + 6) % 7))) - now.getTime(); }
 export function fmtRemain(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000)), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
-  return d > 0 ? `${d}일 ${pad(h)}:${pad(m)}:${pad(x)}` : `${pad(h)}:${pad(m)}:${pad(x)}`;
+  const hms = `${pad(h)}:${pad(m)}:${pad(x)}`;
+  return d > 0 ? t("{d}일 {hms}", { d, hms }) : hms;
 }
 
 export function emptyQuest(now = new Date()): QuestState {
@@ -84,12 +87,12 @@ export type MissionIcon = "seal" | "swords" | "skull" | "crown" | "elite" | "sum
 export interface Mission { id: string; title: string; desc: string; key: CounterKey; goal: number; reward: Reward; points?: number; icon: MissionIcon }
 
 export const DAILY: Mission[] = [
-  { id: "d_attend", title: "출석 확인", desc: "출석부에서 오늘의 출석 보상을 받으세요", key: "attend", goal: 1, reward: { gold: 2000 }, points: 20, icon: "seal" },
-  { id: "d_runs", title: "전장의 부름", desc: "전투를 3회 치르세요", key: "runs", goal: 3, reward: { tickets: 5 }, points: 20, icon: "swords" },
-  { id: "d_kills", title: "토벌 의뢰", desc: "몬스터를 300마리 처치하세요", key: "kills", goal: 300, reward: { gold: 4000 }, points: 20, icon: "skull" },
-  { id: "d_boss", title: "군주 처단", desc: "스테이지 보스를 1회 처치하세요", key: "clears", goal: 1, reward: { tickets: 10 }, points: 20, icon: "crown" },
-  { id: "d_pull", title: "차원의 문", desc: "영웅 소환을 10회 진행하세요", key: "pulls", goal: 10, reward: { gold: 3000 }, points: 20, icon: "summon" },
-  { id: "d_time", title: "끝없는 행군", desc: "전투에서 15분 이상 버티세요(누적)", key: "playSec", goal: 900, reward: { shards: 10 }, points: 20, icon: "hourglass" },
+  { id: "d_attend", title: t("출석 확인"), desc: t("출석부에서 오늘의 출석 보상을 받으세요"), key: "attend", goal: 1, reward: { gold: 2000 }, points: 20, icon: "seal" },
+  { id: "d_runs", title: t("전장의 부름"), desc: t("전투를 3회 치르세요"), key: "runs", goal: 3, reward: { tickets: 5 }, points: 20, icon: "swords" },
+  { id: "d_kills", title: t("토벌 의뢰"), desc: t("몬스터를 300마리 처치하세요"), key: "kills", goal: 300, reward: { gold: 4000 }, points: 20, icon: "skull" },
+  { id: "d_boss", title: t("군주 처단"), desc: t("스테이지 보스를 1회 처치하세요"), key: "clears", goal: 1, reward: { tickets: 10 }, points: 20, icon: "crown" },
+  { id: "d_pull", title: t("차원의 문"), desc: t("영웅 소환을 10회 진행하세요"), key: "pulls", goal: 10, reward: { gold: 3000 }, points: 20, icon: "summon" },
+  { id: "d_time", title: t("끝없는 행군"), desc: t("전투에서 15분 이상 버티세요(누적)"), key: "playSec", goal: 900, reward: { shards: 10 }, points: 20, icon: "hourglass" },
 ];
 export const DAILY_CHESTS: { at: number; reward: Reward }[] = [
   { at: 40, reward: { tickets: 5 } },
@@ -99,13 +102,13 @@ export const DAILY_CHESTS: { at: number; reward: Reward }[] = [
 export const DAILY_MAX_POINTS = DAILY.reduce((s, m) => s + (m.points ?? 0), 0);
 
 export const WEEKLY: Mission[] = [
-  { id: "w_attend", title: "성실한 순례자", desc: "이번 주에 5일 출석하세요", key: "attend", goal: 5, reward: { tickets: 30 }, icon: "seal" },
-  { id: "w_runs", title: "백전노장", desc: "전투를 20회 치르세요", key: "runs", goal: 20, reward: { gold: 30000 }, icon: "swords" },
-  { id: "w_kills", title: "대토벌", desc: "몬스터를 4,000마리 처치하세요", key: "kills", goal: 4000, reward: { tickets: 30 }, icon: "skull" },
-  { id: "w_boss", title: "군주 사냥꾼", desc: "스테이지 보스를 8회 처치하세요", key: "clears", goal: 8, reward: { tickets: 40 }, icon: "crown" },
-  { id: "w_elite", title: "정예 섬멸", desc: "중간 보스를 15회 처치하세요", key: "elites", goal: 15, reward: { shards: 60 }, icon: "elite" },
-  { id: "w_pull", title: "차원의 순례", desc: "영웅 소환을 60회 진행하세요", key: "pulls", goal: 60, reward: { gold: 40000 }, icon: "summon" },
-  { id: "w_surv", title: "불멸의 의지", desc: "오래 생존하기를 3회 치르세요", key: "survRuns", goal: 3, reward: { shards: 40 }, icon: "tower" },
+  { id: "w_attend", title: t("성실한 순례자"), desc: t("이번 주에 5일 출석하세요"), key: "attend", goal: 5, reward: { tickets: 30 }, icon: "seal" },
+  { id: "w_runs", title: t("백전노장"), desc: t("전투를 20회 치르세요"), key: "runs", goal: 20, reward: { gold: 30000 }, icon: "swords" },
+  { id: "w_kills", title: t("대토벌"), desc: t("몬스터를 4,000마리 처치하세요"), key: "kills", goal: 4000, reward: { tickets: 30 }, icon: "skull" },
+  { id: "w_boss", title: t("군주 사냥꾼"), desc: t("스테이지 보스를 8회 처치하세요"), key: "clears", goal: 8, reward: { tickets: 40 }, icon: "crown" },
+  { id: "w_elite", title: t("정예 섬멸"), desc: t("중간 보스를 15회 처치하세요"), key: "elites", goal: 15, reward: { shards: 60 }, icon: "elite" },
+  { id: "w_pull", title: t("차원의 순례"), desc: t("영웅 소환을 60회 진행하세요"), key: "pulls", goal: 60, reward: { gold: 40000 }, icon: "summon" },
+  { id: "w_surv", title: t("불멸의 의지"), desc: t("오래 생존하기를 3회 치르세요"), key: "survRuns", goal: 3, reward: { shards: 40 }, icon: "tower" },
 ];
 // 지정 선택권은 출석 28일째·누적 소환 보상에만(해금 사본 수가 낮아 매주 지급하면 과함)
 export const WEEKLY_CHEST: Reward = { tickets: 60, shards: 30 };

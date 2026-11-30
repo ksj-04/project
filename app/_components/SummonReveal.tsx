@@ -6,6 +6,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { t } from "@/lib/i18n";
 
 // 뽑기 초고퀄 소환 연출 — Three.js(WebGL) 풀 3D.
 //  셰이더 소용돌이 포털 + 입체 마법진 + GPU 파티클 화염/방사 스파크 + 코어 라이트 플레어 +
@@ -38,7 +39,7 @@ function tex(size: number, draw: (c: CanvasRenderingContext2D, s: number) => voi
 const emblemCache = new Map<string, HTMLImageElement>();
 function frontTex(char: Char, isNew: boolean) {
   const cv = document.createElement("canvas"); cv.width = 320; cv.height = 448; const ctx = cv.getContext("2d")!; const w = 320, h = 448; const C = gc(char.grade);
-  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  const tx = new THREE.CanvasTexture(cv); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 4;
   const draw = (img?: HTMLImageElement) => {
     ctx.clearRect(0, 0, w, h);
     const bg = ctx.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "#1c2434"); bg.addColorStop(1, "#0c121e"); ctx.fillStyle = bg; roundRect(ctx, 8, 8, w - 16, h - 16, 26); ctx.fill();
@@ -46,10 +47,13 @@ function frontTex(char: Char, isNew: boolean) {
     const cx = w / 2;
     if (img) { const ew = 236, eh = ew * 260 / 168; ctx.drawImage(img, cx - ew / 2, 24, ew, eh); }
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.font = "bold 30px sans-serif"; ctx.fillStyle = C.lab; ctx.fillText(C.name, cx - 58, 414);
+    // 번역된 글자가 길면(영어 등) 칸 너비에 맞게 글꼴을 줄인다
+    const fitFont = (txt: string, px: number, maxW: number) => { ctx.font = `bold ${px}px sans-serif`; const tw = ctx.measureText(txt).width; if (tw > maxW) ctx.font = `bold ${Math.floor((px * maxW) / tw)}px sans-serif`; };
+    const gradeName = t(C.name);
+    fitFont(gradeName, 30, 118); ctx.fillStyle = C.lab; ctx.fillText(gradeName, cx - 58, 414);
     if (isNew) { ctx.fillStyle = "#22c55e"; roundRect(ctx, cx + 4, 394, 104, 40, 10); ctx.fill(); ctx.fillStyle = "#06240f"; ctx.font = "bold 28px sans-serif"; ctx.fillText("NEW!", cx + 56, 415); }
-    else { ctx.fillStyle = "#94a3b8"; ctx.font = "bold 28px sans-serif"; ctx.fillText("+1 사본", cx + 56, 414); }
-    t.needsUpdate = true;
+    else { const copy = t("+1 사본"); ctx.fillStyle = "#94a3b8"; fitFont(copy, 28, 112); ctx.fillText(copy, cx + 56, 414); }
+    tx.needsUpdate = true;
   };
   const cached = emblemCache.get(char.img);
   if (cached?.complete) draw(cached);
@@ -59,7 +63,7 @@ function frontTex(char: Char, isNew: boolean) {
     img.addEventListener("load", () => draw(img), { once: true });
     if (!cached) img.src = char.img;
   }
-  return t;
+  return tx;
 }
 function backTex(rune: string) {
   const cv = document.createElement("canvas"); cv.width = 320; cv.height = 448; const ctx = cv.getContext("2d")!; const w = 320, h = 448;
@@ -275,14 +279,14 @@ export default function SummonReveal({ results, getChar, milestonesHit, onClose,
       onClick={phase >= 2 ? onClose : undefined}>
       <div ref={mountRef} className="absolute inset-0" />
       {phase === 0 && (
-        <div className="pointer-events-none absolute left-1/2 top-[11%] -translate-x-1/2 font-black text-amber-100" style={{ fontSize: "min(4vh,2.4vw)", textShadow: "0 0 18px rgba(255,190,80,0.9)" }}>차원의 문이 열린다…</div>
+        <div className="pointer-events-none absolute left-1/2 top-[11%] -translate-x-1/2 font-black text-amber-100" style={{ fontSize: "min(4vh,2.4vw)", textShadow: "0 0 18px rgba(255,190,80,0.9)" }}>{t("차원의 문이 열린다…")}</div>
       )}
       {phase >= 2 && (
         <div className="absolute left-1/2 bottom-[6%] flex -translate-x-1/2 flex-col items-center gap-3">
           {milestonesHit.length > 0 && (
-            <div className="rounded-full bg-fuchsia-600/35 px-5 py-2 text-base font-black text-fuchsia-100 ring-1 ring-fuchsia-400/60 backdrop-blur-sm">⭐ 지정 선택권 +{milestonesHit.length}</div>
+            <div className="rounded-full bg-fuchsia-600/35 px-5 py-2 text-base font-black text-fuchsia-100 ring-1 ring-fuchsia-400/60 backdrop-blur-sm">{t("⭐ 지정 선택권 +{n}", { n: milestonesHit.length })}</div>
           )}
-          <button onClick={onClose} className="rounded-xl border-2 border-amber-200/60 bg-gradient-to-b from-amber-400 to-orange-700 px-10 py-3 text-xl font-black text-white shadow-[0_4px_0_rgba(0,0,0,0.5),0_0_24px_rgba(255,170,60,0.6)] transition-all hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0.5">확인</button>
+          <button onClick={onClose} className="rounded-xl border-2 border-amber-200/60 bg-gradient-to-b from-amber-400 to-orange-700 px-10 py-3 text-xl font-black text-white shadow-[0_4px_0_rgba(0,0,0,0.5),0_0_24px_rgba(255,170,60,0.6)] transition-all hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0.5">{t("확인")}</button>
         </div>
       )}
     </div>

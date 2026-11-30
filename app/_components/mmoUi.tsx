@@ -4,6 +4,7 @@
 // 뽑기·스테이지 선택 화면(유저 제작 아트)과 같은 결: 배경 일러스트가 주인공이고, 창은 절제된 흑철 패널.
 // 원칙: 네온 글로우·파티클·회전·맥동 없음. 색은 청동/양피지 계열, 등급색은 글자에만.
 import { useState } from "react";
+import { t, getLang } from "@/lib/i18n";
 
 // ───────────────────────── 색 토큰 ─────────────────────────
 export const UI = {
@@ -104,13 +105,16 @@ export function Btn({ variant = "primary", className = "", children, disabled, o
   );
 }
 
-/** 뒤로 — 스테이지 선택과 같은 이미지 버튼(없으면 무쇠 버튼) */
-export function BackBtn({ onClick, label = "뒤로" }: { onClick: () => void; label?: string }) {
+/** 뒤로 — 스테이지 선택과 같은 이미지 버튼(없으면 무쇠 버튼). 그림에 "← 뒤로"가 박혀 있어 한국어가 아니면 무쇠 버튼으로 */
+export function BackBtn({ onClick, label: rawLabel = "뒤로" }: { onClick: () => void; label?: string }) {
   const [failed, setFailed] = useState(false);
+  const label = t(rawLabel);
   return (
     <button onClick={onClick} aria-label={label} className="relative transition-transform duration-150 hover:scale-[1.03] active:scale-95">
-      {failed
-        ? <span className="inline-flex"><Btn variant="secondary" className="px-8 py-2.5 text-base">← {label}</Btn></span>
+      {failed || getLang() !== "ko"
+        // 무쇠 버튼 겉모양(Btn secondary)만 — 버튼 안에 버튼을 넣지 않게 span 으로
+        ? <span className="relative inline-flex items-center justify-center gap-2 rounded-[3px] px-8 py-2.5 text-base font-bold tracking-[0.06em] transition hover:brightness-115"
+            style={{ background: BTN.secondary.bg, border: `1px solid ${BTN.secondary.border}`, color: BTN.secondary.color, fontFamily: TITLE_FONT, textShadow: "0 1px 1px #000", boxShadow: "inset 0 1px 0 rgba(255,240,210,0.25), inset 0 -2px 0 rgba(0,0,0,0.35), 0 0 0 1px rgba(0,0,0,0.7), 0 4px 10px rgba(0,0,0,0.5)" }}>← {label}</span>
         // eslint-disable-next-line @next/next/no-img-element
         : <img src="/ui/btn-stage-back.png" alt={label} draggable={false} onError={() => setFailed(true)} className="h-12 w-auto select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] sm:h-14" />}
     </button>

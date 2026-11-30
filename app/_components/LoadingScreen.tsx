@@ -13,6 +13,7 @@ import { NOISE, chamfer } from "./questUi";
 import { ModMedallion } from "./WeeklyScenes";
 import { charEmblem, getCharacter, type Grade } from "@/lib/game/content3d";
 import type { WeeklyChallenge } from "@/lib/game/weekly";
+import { t } from "@/lib/i18n";
 
 export interface LoadInfo {
   mode: "stage" | "survival" | "challenge" | "tutorial";
@@ -192,12 +193,12 @@ export default function LoadingScreen({ info, progress, label, done }: { info: L
   const parts = useMemo(() => makeParticles(theme), [theme]);
   const hero = getCharacter(info.heroId), g = GRADE_NAME[hero.grade];
   const [tip, setTip] = useState(() => (info.title.length * 7 + info.heroId.length) % TIPS.length);
-  useEffect(() => { const id = window.setInterval(() => setTip((t) => (t + 1) % TIPS.length), 6500); return () => window.clearInterval(id); }, []);
+  useEffect(() => { const id = window.setInterval(() => setTip((n) => (n + 1) % TIPS.length), 6500); return () => window.clearInterval(id); }, []);
   const arch = `/stages/load/${info.artId}.webp`, bg = `/stages/load/${info.artId}-bg.webp`;
   const pct = Math.round(Math.max(0, Math.min(1, progress)) * 100);
 
   return (
-    <div role="status" aria-live="polite" aria-busy={!done} aria-label={`${info.title} 입장 준비 ${pct}%`}
+    <div role="status" aria-live="polite" aria-busy={!done} aria-label={t("{name} 입장 준비 {pct}%", { name: t(info.title), pct })}
       className={`ls-root absolute inset-0 z-[60] overflow-hidden ${done ? "ls-enter" : ""}`} style={{ background: "#050403", pointerEvents: done ? "none" : "auto" }}>
       <LsStyles />
 
@@ -259,16 +260,16 @@ export default function LoadingScreen({ info, progress, label, done }: { info: L
       <div className="ls-ui absolute inset-x-4 bottom-[24vh] flex flex-col items-center text-center md:inset-x-auto md:bottom-auto md:left-[58%] md:right-[5%] md:top-[19%] md:items-start md:text-left">
         <div className="flex items-center gap-3">
           <span aria-hidden className="hidden h-px w-10 md:block" style={{ background: "linear-gradient(90deg,transparent,#c9a45c)" }} />
-          <span className="text-[13px] tracking-[0.42em] md:text-[14px]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: theme.accent, textShadow: "0 1px 2px #000" }}>{info.kicker}</span>
+          <span className="text-[13px] tracking-[0.42em] md:text-[14px]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: theme.accent, textShadow: "0 1px 2px #000" }}>{t(info.kicker)}</span>
         </div>
         <h1 className="mt-2 leading-[1.05] tracking-[0.06em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, fontSize: "clamp(34px, 4.6vw, 70px)", color: "#f2dfb4",
-          textShadow: "0 -1px 0 rgba(0,0,0,0.95), 0 1px 0 rgba(255,240,205,0.22), 0 3px 2px rgba(0,0,0,0.9), 0 10px 26px rgba(0,0,0,0.85)" }}>{info.title}</h1>
+          textShadow: "0 -1px 0 rgba(0,0,0,0.95), 0 1px 0 rgba(255,240,205,0.22), 0 3px 2px rgba(0,0,0,0.9), 0 10px 26px rgba(0,0,0,0.85)" }}>{t(info.title)}</h1>
         <div className="mt-3"><Flourish width={300} /></div>
-        <p className="mt-3 max-w-[30rem] text-[15px] leading-6 md:text-[16px]" style={{ color: "#dccfb2", textShadow: "0 1px 3px #000" }}>{info.desc}</p>
+        <p className="mt-3 max-w-[30rem] text-[15px] leading-6 md:text-[16px]" style={{ color: "#dccfb2", textShadow: "0 1px 3px #000" }}>{t(info.desc)}</p>
 
         {info.danger > 0 && (
           <div className="mt-4 flex items-center gap-2.5">
-            <span className="text-[12px] font-bold tracking-[0.2em]" style={{ color: "#b89a66" }}>위험도</span>
+            <span className="text-[12px] font-bold tracking-[0.2em]" style={{ color: "#b89a66" }}>{t("위험도")}</span>
             <span className="flex items-end gap-1">{[1, 2, 3, 4].map((i) => <DangerFlame key={i} lit={i <= info.danger} />)}</span>
           </div>
         )}
@@ -278,8 +279,8 @@ export default function LoadingScreen({ info, progress, label, done }: { info: L
             {info.trial.mods.map((m) => (
               <div key={m.id} className="flex w-[84px] flex-col items-center text-center">
                 <ModMedallion glyph={m.id} kind={m.kind} size={46} />
-                <span className="mt-1 text-[12px] font-bold" style={{ color: "#e8dcc0", fontFamily: TITLE_FONT, textShadow: "0 1px 2px #000" }}>{m.name}</span>
-                <span className="text-[10.5px] leading-[13px]" style={{ color: m.kind === "curse" ? "#e3a48e" : "#a9cfb4", textShadow: "0 1px 2px #000" }}>{m.effect}</span>
+                <span className="mt-1 text-[12px] font-bold" style={{ color: "#e8dcc0", fontFamily: TITLE_FONT, textShadow: "0 1px 2px #000" }}>{t(m.name)}</span>
+                <span className="text-[10.5px] leading-[13px]" style={{ color: m.kind === "curse" ? "#e3a48e" : "#a9cfb4", textShadow: "0 1px 2px #000" }}>{t(m.effect)}</span>
               </div>
             ))}
           </div>
@@ -292,12 +293,12 @@ export default function LoadingScreen({ info, progress, label, done }: { info: L
               <span className="absolute inset-[3px] overflow-hidden" style={{ clipPath: chamfer(10) }}><EmblemArt src={charEmblem(info.heroId)} className="h-full w-full" /></span>
             </span>
             <span className="min-w-0">
-              <span className="block text-[11px] font-bold tracking-[0.24em]" style={{ color: "#b89a66" }}>{info.mode === "challenge" ? "지정 영웅" : info.mode === "tutorial" ? "훈련 영웅" : "출전 영웅"}</span>
-              <span className="block truncate text-[18px] leading-tight" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#efe2c4", textShadow: "0 1px 2px #000" }}>{hero.name}</span>
+              <span className="block text-[11px] font-bold tracking-[0.24em]" style={{ color: "#b89a66" }}>{info.mode === "challenge" ? t("지정 영웅") : info.mode === "tutorial" ? t("훈련 영웅") : t("출전 영웅")}</span>
+              <span className="block truncate text-[18px] leading-tight" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#efe2c4", textShadow: "0 1px 2px #000" }}>{t(hero.name)}</span>
               <span className="mt-0.5 flex items-center gap-2 text-[12px]">
-                <span className="font-bold" style={{ color: g.c }}>{g.n}</span>
+                <span className="font-bold" style={{ color: g.c }}>{t(g.n)}</span>
                 <span aria-hidden className="h-3 w-px" style={{ background: "#5a4a32" }} />
-                <span className="font-bold tabular-nums" style={{ color: "#d8c9a6" }}>강화 Lv.{info.heroLevel}</span>
+                <span className="font-bold tabular-nums" style={{ color: "#d8c9a6" }}>{t("강화 Lv.{n}", { n: info.heroLevel })}</span>
               </span>
             </span>
           </div>
@@ -307,18 +308,18 @@ export default function LoadingScreen({ info, progress, label, done }: { info: L
       {/* 9) 아래 띠 — 모험 수칙 · 진행 홈 · 지금 하는 일 */}
       <div className="ls-ui absolute inset-x-0 bottom-0 flex flex-col items-center px-4 pb-[4.2vh] pt-[7vh]" style={{ background: "linear-gradient(180deg,transparent 0%,rgba(0,0,0,0.78) 38%,#000 100%)" }}>
         <div className="relative mb-4 h-11 w-full max-w-[760px]">
-          {TIPS.map((t, i) => (
+          {TIPS.map((tipText, i) => (
             <p key={i} className="absolute inset-0 flex items-center justify-center text-center text-[13.5px] leading-5 transition-opacity duration-700 md:text-[14.5px]" style={{ opacity: i === tip ? 1 : 0, color: "#cdbf9f", textShadow: "0 1px 3px #000" }}>
-              <span className="mr-2.5 hidden shrink-0 text-[11px] font-bold tracking-[0.3em] md:inline" style={{ color: "#c9a45c", fontFamily: TITLE_FONT }}>모험 수칙</span>
+              <span className="mr-2.5 hidden shrink-0 text-[11px] font-bold tracking-[0.3em] md:inline" style={{ color: "#c9a45c", fontFamily: TITLE_FONT }}>{t("모험 수칙")}</span>
               <span aria-hidden className="mr-2.5 hidden h-[5px] w-[5px] shrink-0 rotate-45 md:inline-block" style={{ background: "#8a6a3a" }} />
-              {t}
+              {t(tipText)}
             </p>
           ))}
         </div>
         <ProgressGroove p={progress} />
         <div className="mt-2.5 flex items-center justify-between" style={{ width: "min(980px, 74vw)" }}>
           <span className="flex items-center gap-1 text-[13px] font-bold tracking-[0.12em]" style={{ color: "#d6c29a", fontFamily: TITLE_FONT, textShadow: "0 1px 2px #000" }}>
-            {label}
+            {t(label)}
             <span aria-hidden className="ml-0.5 inline-flex gap-[3px]">{[0, 1, 2].map((i) => <span key={i} className="ls-anim inline-block h-[3px] w-[3px] rounded-full" style={{ background: "#d6c29a", animation: `ls-dot 1.2s ease-in-out ${i * 0.2}s infinite` }} />)}</span>
           </span>
           {/* 숫자는 메인 스레드라 엔진 첫 보고(실제 진행) 전엔 숨김 — 차오르는 막대와 '3%'가 어긋나 보이지 않게 */}

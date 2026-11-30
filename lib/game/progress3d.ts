@@ -3,6 +3,7 @@
 import { isAdminActive, type Rng, type SaveData } from "./save3d";
 import type { EngineOptions, GameResult3D } from "./engine3d";
 import { RS, RUNE_SKILL_LV, RUNE_SKILL_NAME as SN, runeSkillTier, type RuneSkillKey, type RuneSkillOpts } from "./runeSkills";
+import { t, tl, getLang, type Lang } from "@/lib/i18n";
 
 // ───────────────────────── 룬 ─────────────────────────
 // 공용 룬 = 스택 + 스킬: 레벨마다 스탯이 쌓이고(per), 각인 Lv 4·7·10(RUNE_SKILL_LV)에서 조건부 스킬이 깨어나 강해진다.
@@ -19,19 +20,21 @@ export interface RuneDef {
 export const RUNE_MAX = 10;
 const pct = (v: number) => `+${Math.round(v * 1000) / 10}%`;
 const p0 = (v: number) => `${Math.round(v * 100)}%`;
+const n0 = (v: number) => Math.round(v * 100); // 비율 → 정수 %(번역 문장의 {자리표시자}용)
+// 표시 문구는 t() 로 감싼다(클라이언트는 고른 언어, 서버는 한국어 — 안내 페이지가 표시할 때 다시 번역)
 export const RUNES: RuneDef[] = [
-  { id: "might", name: "힘의 룬",   stat: "공격력",       glyph: "ᚦ", per: 0.04,  fmt: pct, color: "#ff5a4a", glow: "rgba(255,90,74,0.7)",  desc: "모든 공격의 피해가 증가합니다.",
-    skill: { key: "execute", name: SN.execute, tiers: [0.2, 0.35, 0.5], text: (v) => `체력이 ${p0(RS.executeHp)} 이하인 적에게 주는 피해 +${p0(v)}`, short: (v) => `+${p0(v)}` } },
-  { id: "life",  name: "생명의 룬", stat: "최대 체력",    glyph: "ᛟ", per: 0.06,  fmt: pct, color: "#3fe08a", glow: "rgba(63,224,138,0.7)", desc: "최대 체력이 증가합니다.",
-    skill: { key: "undying", name: SN.undying, tiers: [0.3, 0.45, 0.6], text: (v) => `쓰러질 피해를 받으면 판마다 1번, 체력 ${p0(v)}로 버티고 ${RS.undyingInvuln}초간 무적`, short: (v) => `체력 ${p0(v)}` } },
-  { id: "swift", name: "신속의 룬", stat: "이동 속도",    glyph: "ᚱ", per: 0.025, fmt: pct, color: "#5ad7ff", glow: "rgba(90,215,255,0.7)", desc: "이동 속도가 빨라집니다.",
-    skill: { key: "desperate", name: SN.desperate, tiers: [0.2, 0.3, 0.4], text: (v) => `내 체력이 ${p0(RS.desperateHp)} 이하일 때 이동 속도 +${p0(v)}`, short: (v) => `+${p0(v)}` } },
-  { id: "fury",  name: "광폭의 룬", stat: "공격 속도",    glyph: "ᛉ", per: 0.03,  fmt: pct, color: "#ffb02e", glow: "rgba(255,176,46,0.7)", desc: "공격 속도가 빨라집니다.",
-    skill: { key: "frenzy", name: SN.frenzy, tiers: [5, 8, 10], text: (v) => `적을 처치할 때마다 공격 속도 +${p0(RS.frenzyPer)} 중첩 (최대 ${v}중첩 = +${p0(v * RS.frenzyPer)} · 마지막 처치 후 ${RS.frenzyDur}초 유지)`, short: (v) => `${v}중첩` } },
-  { id: "ward",  name: "수호의 룬", stat: "받는 피해",    glyph: "ᛞ", per: 0.025, fmt: (v) => `-${Math.round(v * 1000) / 10}%`, color: "#b48cff", glow: "rgba(180,140,255,0.7)", desc: "적에게 받는 피해가 감소합니다.",
-    skill: { key: "aegis", name: SN.aegis, tiers: [15, 11, 8], text: (v) => `${v}초마다 피해를 한 번 완전히 막아 내는 결계가 생깁니다`, short: (v) => `${v}초` } },
-  { id: "regen", name: "재생의 룬", stat: "초당 회복",    glyph: "ᛚ", per: 0.4,   fmt: (v) => `+${Math.round(v * 10) / 10}/s`, color: "#ff6fb0", glow: "rgba(255,111,176,0.7)", desc: "매 초 체력이 자연 회복됩니다.",
-    skill: { key: "firstAid", name: SN.firstAid, tiers: [0.2, 0.3, 0.4], text: (v) => `체력이 ${p0(RS.firstAidHp)} 이하로 떨어지면 최대 체력의 ${p0(v)}를 즉시 회복 (재사용 ${RS.firstAidCd}초)`, short: (v) => `${p0(v)} 회복` } },
+  { id: "might", name: t("힘의 룬"),   stat: t("공격력"),       glyph: "ᚦ", per: 0.04,  fmt: pct, color: "#ff5a4a", glow: "rgba(255,90,74,0.7)",  desc: t("모든 공격의 피해가 증가합니다."),
+    skill: { key: "execute", name: t(SN.execute), tiers: [0.2, 0.35, 0.5], text: (v) => t("체력이 {hp}% 이하인 적에게 주는 피해 +{v}%", { hp: n0(RS.executeHp), v: n0(v) }), short: (v) => `+${p0(v)}` } },
+  { id: "life",  name: t("생명의 룬"), stat: t("최대 체력"),    glyph: "ᛟ", per: 0.06,  fmt: pct, color: "#3fe08a", glow: "rgba(63,224,138,0.7)", desc: t("최대 체력이 증가합니다."),
+    skill: { key: "undying", name: t(SN.undying), tiers: [0.3, 0.45, 0.6], text: (v) => t("쓰러질 피해를 받으면 판마다 1번, 체력 {v}%로 버티고 {sec}초간 무적", { v: n0(v), sec: RS.undyingInvuln }), short: (v) => t("체력 {n}%", { n: n0(v) }) } },
+  { id: "swift", name: t("신속의 룬"), stat: t("이동 속도"),    glyph: "ᚱ", per: 0.025, fmt: pct, color: "#5ad7ff", glow: "rgba(90,215,255,0.7)", desc: t("이동 속도가 빨라집니다."),
+    skill: { key: "desperate", name: t(SN.desperate), tiers: [0.2, 0.3, 0.4], text: (v) => t("내 체력이 {hp}% 이하일 때 이동 속도 +{v}%", { hp: n0(RS.desperateHp), v: n0(v) }), short: (v) => `+${p0(v)}` } },
+  { id: "fury",  name: t("광폭의 룬"), stat: t("공격 속도"),    glyph: "ᛉ", per: 0.03,  fmt: pct, color: "#ffb02e", glow: "rgba(255,176,46,0.7)", desc: t("공격 속도가 빨라집니다."),
+    skill: { key: "frenzy", name: t(SN.frenzy), tiers: [5, 8, 10], text: (v) => t("적을 처치할 때마다 공격 속도 +{per}% 중첩 (최대 {n}중첩 = +{total}% · 마지막 처치 후 {dur}초 유지)", { per: n0(RS.frenzyPer), n: v, total: n0(v * RS.frenzyPer), dur: RS.frenzyDur }), short: (v) => t("{n}중첩", { n: v }) } },
+  { id: "ward",  name: t("수호의 룬"), stat: t("받는 피해"),    glyph: "ᛞ", per: 0.025, fmt: (v) => `-${Math.round(v * 1000) / 10}%`, color: "#b48cff", glow: "rgba(180,140,255,0.7)", desc: t("적에게 받는 피해가 감소합니다."),
+    skill: { key: "aegis", name: t(SN.aegis), tiers: [15, 11, 8], text: (v) => t("{n}초마다 피해를 한 번 완전히 막아 내는 결계가 생깁니다", { n: v }), short: (v) => t("{n}초", { n: v }) } },
+  { id: "regen", name: t("재생의 룬"), stat: t("초당 회복"),    glyph: "ᛚ", per: 0.4,   fmt: (v) => `+${Math.round(v * 10) / 10}/s`, color: "#ff6fb0", glow: "rgba(255,111,176,0.7)", desc: t("매 초 체력이 자연 회복됩니다."),
+    skill: { key: "firstAid", name: t(SN.firstAid), tiers: [0.2, 0.3, 0.4], text: (v) => t("체력이 {hp}% 이하로 떨어지면 최대 체력의 {v}%를 즉시 회복 (재사용 {cd}초)", { hp: n0(RS.firstAidHp), v: n0(v), cd: RS.firstAidCd }), short: (v) => t("{n}% 회복", { n: n0(v) }) } },
 ];
 export const RUNE_BY_ID = Object.fromEntries(RUNES.map((r) => [r.id, r])) as Record<RuneId, RuneDef>;
 /** 스킬 키 → 룬(엔진 HUD·빌드 화면에서 이름·색을 찾을 때) */
@@ -57,25 +60,25 @@ export function runeCost(lv: number): { shards: number; gold: number } {
 // ───────────────────────── 영웅 전용 룬 ─────────────────────────
 export type HeroStat = "dmg" | "hp" | "speed" | "rate" | "ward" | "regen" | "crit" | "lifesteal" | "killHeal" | "skill" | "cdr" | "xp" | "boss";
 export const HERO_STAT: Record<HeroStat, { label: string; fmt: (v: number) => string }> = {
-  dmg: { label: "공격력", fmt: pct }, hp: { label: "최대 체력", fmt: pct }, speed: { label: "이동 속도", fmt: pct }, rate: { label: "공격 속도", fmt: pct },
-  ward: { label: "받는 피해", fmt: (v) => `-${Math.round(v * 1000) / 10}%` }, regen: { label: "초당 회복", fmt: (v) => `+${Math.round(v * 10) / 10}/s` },
-  crit: { label: "치명타 확률", fmt: pct }, lifesteal: { label: "피해 흡혈", fmt: pct }, killHeal: { label: "처치 시 회복", fmt: (v) => `+${Math.round(v * 10) / 10} HP` },
-  skill: { label: "스킬 피해", fmt: pct }, cdr: { label: "스킬 쿨타임", fmt: (v) => `-${Math.round(v * 1000) / 10}%` }, xp: { label: "경험치 획득", fmt: pct },
-  boss: { label: "보스 피해", fmt: pct },
+  dmg: { label: t("공격력"), fmt: pct }, hp: { label: t("최대 체력"), fmt: pct }, speed: { label: t("이동 속도"), fmt: pct }, rate: { label: t("공격 속도"), fmt: pct },
+  ward: { label: t("받는 피해"), fmt: (v) => `-${Math.round(v * 1000) / 10}%` }, regen: { label: t("초당 회복"), fmt: (v) => `+${Math.round(v * 10) / 10}/s` },
+  crit: { label: t("치명타 확률"), fmt: pct }, lifesteal: { label: t("피해 흡혈"), fmt: pct }, killHeal: { label: t("처치 시 회복"), fmt: (v) => `+${Math.round(v * 10) / 10} HP` },
+  skill: { label: t("스킬 피해"), fmt: pct }, cdr: { label: t("스킬 쿨타임"), fmt: (v) => `-${Math.round(v * 1000) / 10}%` }, xp: { label: t("경험치 획득"), fmt: pct },
+  boss: { label: t("보스 피해"), fmt: pct },
 };
 export interface HeroRuneDef { charId: string; name: string; title: string; glyph: string; color: string; glow: string; lore: string; stats: { k: HeroStat; per: number }[]; }
 export const HERO_RUNE_MAX = 5;
 export const HERO_RUNES: HeroRuneDef[] = [
-  { charId: "knight", name: "불굴의 성벽", title: "수호기사의 맹세", glyph: "ᛉ", color: "#9fc4ff", glow: "rgba(140,190,255,0.75)", lore: "무너지지 않는 방패에 새겨진 맹세의 각인.", stats: [{ k: "ward", per: 0.04 }, { k: "hp", per: 0.05 }] },
-  { charId: "skiskel", name: "철갑탄 개조", title: "전장의 탄도학", glyph: "ᛏ", color: "#c8d27a", glow: "rgba(200,210,120,0.75)", lore: "총열을 개조해 더 빠르고 무겁게 쏟아붓는다.", stats: [{ k: "rate", per: 0.05 }, { k: "skill", per: 0.04 }] },
-  { charId: "archer", name: "매의 눈", title: "명사수의 시야", glyph: "ᚨ", color: "#9be86a", glow: "rgba(150,232,106,0.75)", lore: "바람마저 읽어내는 사냥꾼의 눈동자.", stats: [{ k: "crit", per: 0.04 }, { k: "rate", per: 0.02 }] },
-  { charId: "frost", name: "영구동토", title: "얼어붙은 시간", glyph: "ᛁ", color: "#8fe4ff", glow: "rgba(143,228,255,0.8)", lore: "결코 녹지 않는 서리가 마력의 흐름을 가속한다.", stats: [{ k: "cdr", per: 0.04 }, { k: "skill", per: 0.04 }] },
-  { charId: "pyro", name: "업화", title: "지옥불의 계약", glyph: "ᚲ", color: "#ff8a3a", glow: "rgba(255,120,40,0.8)", lore: "모든 것을 태우고서야 꺼지는 업보의 불꽃.", stats: [{ k: "skill", per: 0.08 }] },
-  { charId: "mechanic", name: "과부하 코어", title: "한계 돌파 회로", glyph: "ᛜ", color: "#55dcff", glow: "rgba(85,220,255,0.8)", lore: "안전장치를 해제한 동력로가 포탑을 폭주시킨다.", stats: [{ k: "cdr", per: 0.05 }, { k: "rate", per: 0.03 }] },
-  { charId: "chrono", name: "시간 가속", title: "흐름을 비트는 자", glyph: "ᛃ", color: "#b5a6ff", glow: "rgba(170,150,255,0.8)", lore: "남들보다 조금 더 빨리 흐르는 시간 속에서 성장한다.", stats: [{ k: "xp", per: 0.08 }, { k: "speed", per: 0.02 }] },
-  { charId: "onepunch", name: "파괴의 주먹", title: "한계를 넘은 일격", glyph: "ᚢ", color: "#ffd84a", glow: "rgba(255,216,74,0.8)", lore: "보스라 해도 예외는 없다. 단지 조금 더 단단할 뿐.", stats: [{ k: "boss", per: 0.10 }, { k: "speed", per: 0.02 }] },
-  { charId: "bloodmage", name: "혈계 각성", title: "피의 군주", glyph: "ᛒ", color: "#ff4a6a", glow: "rgba(255,60,90,0.8)", lore: "흘린 피는 모두 군주의 것이 된다.", stats: [{ k: "lifesteal", per: 0.01 }, { k: "killHeal", per: 0.3 }] },
-  { charId: "rift", name: "차원 공명", title: "멸망의 서약", glyph: "ᛞ", color: "#c48bff", glow: "rgba(190,120,255,0.85)", lore: "찢어진 차원의 틈에서 멸망의 공명이 울린다.", stats: [{ k: "skill", per: 0.05 }, { k: "cdr", per: 0.03 }] },
+  { charId: "knight", name: t("불굴의 성벽"), title: t("수호기사의 맹세"), glyph: "ᛉ", color: "#9fc4ff", glow: "rgba(140,190,255,0.75)", lore: t("무너지지 않는 방패에 새겨진 맹세의 각인."), stats: [{ k: "ward", per: 0.04 }, { k: "hp", per: 0.05 }] },
+  { charId: "skiskel", name: t("철갑탄 개조"), title: t("전장의 탄도학"), glyph: "ᛏ", color: "#c8d27a", glow: "rgba(200,210,120,0.75)", lore: t("총열을 개조해 더 빠르고 무겁게 쏟아붓는다."), stats: [{ k: "rate", per: 0.05 }, { k: "skill", per: 0.04 }] },
+  { charId: "archer", name: t("매의 눈"), title: t("명사수의 시야"), glyph: "ᚨ", color: "#9be86a", glow: "rgba(150,232,106,0.75)", lore: t("바람마저 읽어내는 사냥꾼의 눈동자."), stats: [{ k: "crit", per: 0.04 }, { k: "rate", per: 0.02 }] },
+  { charId: "frost", name: t("영구동토"), title: t("얼어붙은 시간"), glyph: "ᛁ", color: "#8fe4ff", glow: "rgba(143,228,255,0.8)", lore: t("결코 녹지 않는 서리가 마력의 흐름을 가속한다."), stats: [{ k: "cdr", per: 0.04 }, { k: "skill", per: 0.04 }] },
+  { charId: "pyro", name: t("업화"), title: t("지옥불의 계약"), glyph: "ᚲ", color: "#ff8a3a", glow: "rgba(255,120,40,0.8)", lore: t("모든 것을 태우고서야 꺼지는 업보의 불꽃."), stats: [{ k: "skill", per: 0.08 }] },
+  { charId: "mechanic", name: t("과부하 코어"), title: t("한계 돌파 회로"), glyph: "ᛜ", color: "#55dcff", glow: "rgba(85,220,255,0.8)", lore: t("안전장치를 해제한 동력로가 포탑을 폭주시킨다."), stats: [{ k: "cdr", per: 0.05 }, { k: "rate", per: 0.03 }] },
+  { charId: "chrono", name: t("시간 가속"), title: t("흐름을 비트는 자"), glyph: "ᛃ", color: "#b5a6ff", glow: "rgba(170,150,255,0.8)", lore: t("남들보다 조금 더 빨리 흐르는 시간 속에서 성장한다."), stats: [{ k: "xp", per: 0.08 }, { k: "speed", per: 0.02 }] },
+  { charId: "onepunch", name: t("파괴의 주먹"), title: t("한계를 넘은 일격"), glyph: "ᚢ", color: "#ffd84a", glow: "rgba(255,216,74,0.8)", lore: t("보스라 해도 예외는 없다. 단지 조금 더 단단할 뿐."), stats: [{ k: "boss", per: 0.10 }, { k: "speed", per: 0.02 }] },
+  { charId: "bloodmage", name: t("혈계 각성"), title: t("피의 군주"), glyph: "ᛒ", color: "#ff4a6a", glow: "rgba(255,60,90,0.8)", lore: t("흘린 피는 모두 군주의 것이 된다."), stats: [{ k: "lifesteal", per: 0.01 }, { k: "killHeal", per: 0.3 }] },
+  { charId: "rift", name: t("차원 공명"), title: t("멸망의 서약"), glyph: "ᛞ", color: "#c48bff", glow: "rgba(190,120,255,0.85)", lore: t("찢어진 차원의 틈에서 멸망의 공명이 울린다."), stats: [{ k: "skill", per: 0.05 }, { k: "cdr", per: 0.03 }] },
 ];
 export const HERO_RUNE_BY_CHAR = Object.fromEntries(HERO_RUNES.map((r) => [r.charId, r])) as Record<string, HeroRuneDef>;
 export function heroRuneCost(lv: number): { shards: number; gold: number } { return { shards: 5 + 5 * lv, gold: 200 * (lv + 1) }; }
@@ -91,6 +94,10 @@ export const SURV_TIERS: SurvTier[] = [
   { id: "master", name: "마스터", min: 1200, color: "#d27bff", glow: "rgba(210,123,255,0.85)", reward: 80 },
 ];
 export function tierOf(sec: number): number { let i = 0; SURV_TIERS.forEach((t, k) => { if (sec >= t.min) i = k; }); return i; }
+// "골드" 티어는 용어집의 재화 "골드"(중국어 金币)와 뜻이 달라 사전 대신 여기서 번역한다(중국어 黄金)
+const GOLD_TIER: Record<Lang, string> = { ko: "골드", en: "Gold", zh: "黄金", ja: "ゴールド", ar: "ذهبي" };
+/** 생존 티어 표시 이름 — name 은 한국어 원문 그대로 두고 표시할 때 이걸 쓴다(안내 페이지는 lang 을 넘긴다) */
+export function survTierName(tier: SurvTier, lang: Lang = getLang()): string { return tier.id === "gold" ? GOLD_TIER[lang] : tl(lang, tier.name); }
 
 export interface Progress {
   shards: number;                       // 룬 조각
@@ -255,11 +262,11 @@ export async function fetchRanking(): Promise<RankRecord[]> {
 }
 
 export type Board = "score" | "survival" | "kills" | "challenge";
-export const BOARDS: { id: Board; label: string; unit: string }[] = [
-  { id: "score", label: "최고 점수", unit: "점" },
-  { id: "survival", label: "오래 생존", unit: "" },
-  { id: "kills", label: "최다 처치", unit: "킬" },
-  { id: "challenge", label: "주간 도전", unit: "" },
+export const BOARDS: { id: Board; label: string }[] = [
+  { id: "score", label: t("최고 점수") },
+  { id: "survival", label: t("오래 생존") },
+  { id: "kills", label: t("최다 처치") },
+  { id: "challenge", label: t("주간 도전") },
 ];
 const boardVal = (b: Board, r: RankRecord) => b === "score" ? r.score : b === "survival" || b === "challenge" ? r.time : r.kills;
 

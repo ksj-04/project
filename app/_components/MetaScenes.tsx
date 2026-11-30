@@ -6,9 +6,10 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { menuAudio } from "@/lib/game/menuAudio";
 import {
   RUNES, RUNE_MAX, RUNE_BY_ID, BOARDS, HERO_RUNES, HERO_RUNE_MAX, HERO_RUNE_BY_CHAR, HERO_STAT, SURV_TIERS, RUNE_SKILL_LV,
-  runeCost, heroRuneCost, runeTotal, runeChance, leaderboard, boardValue, loadRanking, fetchRanking, runePower, tierOf, runeSkillTier,
+  runeCost, heroRuneCost, runeTotal, runeChance, leaderboard, boardValue, loadRanking, fetchRanking, runePower, tierOf, runeSkillTier, survTierName,
   type Progress, type RuneId, type RuneDef, type Board, type RankRecord,
 } from "@/lib/game/progress3d";
+import { t, tj } from "@/lib/i18n";
 import type { SaveData } from "@/lib/game/save3d";
 import { upgradeRune, claimTier } from "@/lib/game/actions";
 import { challengeFor, BRACKETS, bracketOf, type WeeklyStatus } from "@/lib/game/weekly";
@@ -33,23 +34,23 @@ const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60
 const fmtDate = (t: number) => { const d = new Date(t); return `${d.getMonth() + 1}.${String(d.getDate()).padStart(2, "0")}`; };
 // 등급색 — 원색 대신 한 톤 눌러서 글자에만 사용
 const GRADE_COL: Record<Grade, { c: string; name: string }> = {
-  common: { c: "#b9c0c8", name: "일반" }, epic: { c: "#b79be0", name: "에픽" }, legendary: { c: "#e0b862", name: "레전드" }, mythic: { c: "#e07a78", name: "신화" },
+  common: { c: "#b9c0c8", name: t("일반") }, epic: { c: "#b79be0", name: t("에픽") }, legendary: { c: "#e0b862", name: t("레전드") }, mythic: { c: "#e07a78", name: t("신화") },
 };
 const charOf = (id: string) => CHARACTERS.find((c) => c.id === id);
 // 1~3위 표식(금·은·동, 무광)
 const MEDAL = ["#d9b46a", "#b9c0c8", "#c08a5a"];
 
 // ═════════════════════════════════ 룬 각인소 ═════════════════════════════════
-const COMMON_RARITY = (lv: number) => lv >= 10 ? { n: "전설", c: "#e0b862" } : lv >= 7 ? { n: "영웅", c: "#b79be0" } : lv >= 4 ? { n: "희귀", c: "#8ab4dc" } : lv >= 1 ? { n: "고급", c: "#a9d38c" } : { n: "미각인", c: UI.faint };
-const HERO_RARITY = (lv: number) => lv >= 5 ? { n: "신화", c: "#e07a78" } : lv >= 3 ? { n: "전설", c: "#e0b862" } : lv >= 1 ? { n: "영웅", c: "#b79be0" } : { n: "미각인", c: UI.faint };
+const COMMON_RARITY = (lv: number) => lv >= 10 ? { n: t("전설"), c: "#e0b862" } : lv >= 7 ? { n: t("영웅"), c: "#b79be0" } : lv >= 4 ? { n: t("희귀"), c: "#8ab4dc" } : lv >= 1 ? { n: t("고급"), c: "#a9d38c" } : { n: t("미각인"), c: UI.faint };
+const HERO_RARITY = (lv: number) => lv >= 5 ? { n: t("신화"), c: "#e07a78" } : lv >= 3 ? { n: t("전설"), c: "#e0b862" } : lv >= 1 ? { n: t("영웅"), c: "#b79be0" } : { n: t("미각인"), c: UI.faint };
 
 type Pick = { kind: "common"; id: RuneId } | { kind: "hero"; id: string };
 const ROMAN = ["I", "II", "III", "IV", "V"];
 /** 공용 룬이 lv 에 막 도달했을 때 스킬 변화 문구(해금·강화) — 아니면 "" */
 function skillNote(id: RuneId, lv: number): string {
-  const t = runeSkillTier(lv); if (!t || runeSkillTier(lv - 1) === t) return "";
+  const tier = runeSkillTier(lv); if (!tier || runeSkillTier(lv - 1) === tier) return "";
   const s = RUNE_BY_ID[id].skill;
-  return `「${s.name}」 ${t === 1 ? "해금" : `${ROMAN[t - 1]}단계`}`;
+  return tier === 1 ? t("「{name}」 해금", { name: s.name }) : t("「{name}」 {tier}단계", { name: s.name, tier: ROMAN[tier - 1] });
 }
 
 export function RuneScene({ progress, save, onChange, onBack }: { progress: Progress; save: SaveData; onChange: (p: Progress, s: SaveData) => void; onBack: () => void }) {
@@ -60,7 +61,7 @@ export function RuneScene({ progress, save, onChange, onBack }: { progress: Prog
   // 각인 연출: charge(기운 모으기 1초) → success/fail(결과 1.9초) → null
   const [forge, setForge] = useState<ForgeState | null>(null);
   const timers = useRef<number[]>([]);
-  useEffect(() => () => { timers.current.forEach((t) => window.clearTimeout(t)); }, []);
+  useEffect(() => () => { timers.current.forEach((id) => window.clearTimeout(id)); }, []);
   const pick: Pick = tab === "common" ? { kind: "common", id: common } : { kind: "hero", id: hero };
   const pickColor = pick.kind === "common" ? RUNE_BY_ID[pick.id].color : HERO_RUNE_BY_CHAR[pick.id]?.color ?? UI.gold;
 
@@ -90,23 +91,23 @@ export function RuneScene({ progress, save, onChange, onBack }: { progress: Prog
     <section className="relative z-10 flex w-full max-w-[1280px] flex-1 flex-col items-center gap-4 pb-4">
       <UiStyles />
       <SceneBackdrop img="/ui/gacha-bg.jpg" />
-      <SceneTitle title="룬 각인소" desc="룬 조각과 골드로 룬을 새겨 모든 영웅의 능력치를 영구히 올립니다. 각인 Lv 4·7·10에서 룬 스킬이 깨어납니다." />
+      <SceneTitle title={t("룬 각인소")} desc={t("룬 조각과 골드로 룬을 새겨 모든 영웅의 능력치를 영구히 올립니다. 각인 Lv 4·7·10에서 룬 스킬이 깨어납니다.")} />
 
       <div className="relative z-10 w-full">
         {/* 탭 + 재화 */}
         <div className="flex flex-wrap items-end justify-between gap-2">
-          <Tabs value={tab} onChange={setTab} tabs={[{ id: "common", label: "공용 룬" }, { id: "hero", label: "영웅 전용 룬" }]} />
+          <Tabs value={tab} onChange={setTab} tabs={[{ id: "common", label: t("공용 룬") }, { id: "hero", label: t("영웅 전용 룬") }]} />
           <div className="flex flex-wrap items-center gap-1.5 pb-1.5">
-            <ResChip icon={<IconSwords className="h-4 w-4" />} label="룬 전투력" value={runePower(progress).toLocaleString()} />
-            <ResChip icon={<ShardIcon className="h-4 w-4" />} label="룬 조각" value={progress.shards.toLocaleString()} />
-            <ResChip icon={<CoinIcon className="h-4 w-4" />} label="골드" value={save.gold.toLocaleString()} />
+            <ResChip icon={<IconSwords className="h-4 w-4" />} label={t("룬 전투력")} value={runePower(progress).toLocaleString()} />
+            <ResChip icon={<ShardIcon className="h-4 w-4" />} label={t("룬 조각")} value={progress.shards.toLocaleString()} />
+            <ResChip icon={<CoinIcon className="h-4 w-4" />} label={t("골드")} value={save.gold.toLocaleString()} />
           </div>
         </div>
 
         <div key={tab} className="uiIn grid w-full grid-cols-1 gap-3 lg:grid-cols-[290px_minmax(0,1fr)_340px]">
           {tab === "common" ? (
             <>
-              <Panel title="룬 목록" className="order-2 lg:order-1">
+              <Panel title={t("룬 목록")} className="order-2 lg:order-1">
                 <div className="space-y-[3px]">
                   {RUNES.map((r) => {
                     const lv = progress.runes[r.id], on = r.id === common, rar = COMMON_RARITY(lv);
@@ -122,20 +123,20 @@ export function RuneScene({ progress, save, onChange, onBack }: { progress: Prog
                     );
                   })}
                 </div>
-                <SubHead className="!mt-4">각인 효과 합계</SubHead>
+                <SubHead className="!mt-4">{t("각인 효과 합계")}</SubHead>
                 <div className="grid grid-cols-1 gap-px text-[12px] font-bold">
                   {RUNES.map((x) => (
                     <div key={x.id} className="flex justify-between px-1 py-[3px]"><span style={{ color: UI.dim }}>{x.stat}</span><span className="tabular-nums" style={{ color: progress.runes[x.id] ? UI.good : UI.faint }}>{progress.runes[x.id] ? x.fmt(runeTotal(progress, x.id)) : "-"}</span></div>
                   ))}
                 </div>
-                <SubHead className="!mt-4">룬 스킬</SubHead>
+                <SubHead className="!mt-4">{t("룬 스킬")}</SubHead>
                 <div className="grid grid-cols-1 gap-px text-[12px] font-bold">
                   {RUNES.map((x) => {
-                    const t = runeSkillTier(progress.runes[x.id]);
+                    const tier = runeSkillTier(progress.runes[x.id]);
                     return (
                       <div key={x.id} className="flex justify-between gap-2 px-1 py-[3px]">
-                        <span className="truncate" style={{ color: t ? x.color : UI.faint }}>{x.skill.name}</span>
-                        <span className="shrink-0 tabular-nums" style={{ color: t ? UI.good : UI.faint }}>{t ? `${ROMAN[t - 1]} · ${x.skill.short(x.skill.tiers[t - 1])}` : `Lv.${RUNE_SKILL_LV[0]} 해금`}</span>
+                        <span className="truncate" style={{ color: tier ? x.color : UI.faint }}>{x.skill.name}</span>
+                        <span className="shrink-0 tabular-nums" style={{ color: tier ? UI.good : UI.faint }}>{tier ? `${ROMAN[tier - 1]} · ${x.skill.short(x.skill.tiers[tier - 1])}` : t("Lv.{n} 해금", { n: RUNE_SKILL_LV[0] })}</span>
                       </div>
                     );
                   })}
@@ -148,19 +149,19 @@ export function RuneScene({ progress, save, onChange, onBack }: { progress: Prog
             </>
           ) : (
             <>
-              <Panel title="영웅 선택" className="order-2 lg:order-1">
+              <Panel title={t("영웅 선택")} className="order-2 lg:order-1">
                 <div className="grid grid-cols-5 gap-1.5 lg:grid-cols-1 lg:gap-[3px]">
                   {HERO_RUNES.map((h) => {
                     const c = charOf(h.charId); if (!c) return null;
                     const owned = save.owned.includes(h.charId), on = h.charId === hero, lv = progress.heroRunes[h.charId] ?? 0, g = GRADE_COL[c.grade];
                     return (
-                      <ListRow key={h.charId} on={on} onClick={() => { if (!forge) setHero(h.charId); }} title={c.name}>
+                      <ListRow key={h.charId} on={on} onClick={() => { if (!forge) setHero(h.charId); }} title={t(c.name)}>
                         <Slot size={36} color={g.c} dim={!owned}>
                           <EmblemArt src={charEmblem(h.charId)} className="h-full w-full" />
                           {!owned && <span className="absolute inset-0 flex items-center justify-center"><IconLock className="h-4 w-4" /></span>}
                         </Slot>
                         <span className="hidden min-w-0 flex-1 lg:block">
-                          <span className="block truncate text-[13px] font-bold" style={{ color: owned ? UI.text : UI.faint }}>{c.name}{save.selected === h.charId && <span className="ml-1.5 text-[10px]" style={{ color: UI.gold }}>출전</span>}</span>
+                          <span className="block truncate text-[13px] font-bold" style={{ color: owned ? UI.text : UI.faint }}>{t(c.name)}{save.selected === h.charId && <span className="ml-1.5 text-[10px]" style={{ color: UI.gold }}>{t("출전")}</span>}</span>
                           <span className="block truncate text-[11px]" style={{ color: owned && lv ? UI.dim : UI.faint }}>{h.name}</span>
                         </span>
                         <span className="hidden shrink-0 gap-[3px] pr-1 lg:flex">{Array.from({ length: HERO_RUNE_MAX }, (_, i) => <span key={i} className="h-1.5 w-1.5 rotate-45" style={{ background: i < lv ? UI.gold : "rgba(255,255,255,0.1)" }} />)}</span>
@@ -168,7 +169,7 @@ export function RuneScene({ progress, save, onChange, onBack }: { progress: Prog
                     );
                   })}
                 </div>
-                <p className="mt-3 text-[11px] leading-4" style={{ color: UI.dim }}>영웅 전용 룬은 해당 영웅으로 플레이할 때만 적용됩니다. 보유한 영웅만 각인할 수 있습니다.</p>
+                <p className="mt-3 text-[11px] leading-4" style={{ color: UI.dim }}>{t("영웅 전용 룬은 해당 영웅으로 플레이할 때만 적용됩니다. 보유한 영웅만 각인할 수 있습니다.")}</p>
               </Panel>
               <div className={`relative order-1 flex items-center justify-center lg:order-2 ${forgeShake(forge)}`}>
                 <HeroShowcase charId={hero} lv={progress.heroRunes[hero] ?? 0} owned={save.owned.includes(hero)} fx={forge?.phase === "success" ? fx.n : 0} />
@@ -221,7 +222,7 @@ function ForgeFx({ state, cy = "50%" }: { state: ForgeState; cy?: string }) {
           </span>
         ))}
         {parts.map((p, i) => <span key={i} className="forgeSpark absolute rounded-full" style={{ ...center, width: p.s, height: p.s, background: "#fff6d8", boxShadow: `0 0 10px 3px ${C}`, ["--a" as string]: `${p.a}deg`, ["--r" as string]: `${150 + p.d * 130}px`, animationDelay: `${p.t * 0.5}s` }} />)}
-        <ForgeBanner title="각인 성공" sub={`Lv.${state.level - 1} → Lv.${state.level}${state.note ? ` · ${state.note}` : ""}`} tone="success" cy={cy} />
+        <ForgeBanner title={t("각인 성공")} sub={`Lv.${state.level - 1} → Lv.${state.level}${state.note ? ` · ${state.note}` : ""}`} tone="success" cy={cy} />
       </>}
 
       {state.phase === "fail" && <>
@@ -230,7 +231,7 @@ function ForgeFx({ state, cy = "50%" }: { state: ForgeState; cy?: string }) {
           {CRACKS.map((d, i) => <g key={i}><path d={d} fill="none" stroke="#0c0604" strokeWidth="1.6" strokeLinejoin="bevel" pathLength={1} /><path d={d} fill="none" stroke="rgba(255,120,80,0.55)" strokeWidth="0.4" strokeLinejoin="bevel" pathLength={1} transform="translate(0.5 0.5)" /></g>)}
         </svg>
         {parts.slice(0, 16).map((p, i) => <span key={i} className="forgeDust absolute rounded-[1px]" style={{ ...center, width: p.s, height: p.s, background: i % 3 ? "#6b645a" : "#8a8276", ["--dx" as string]: `${p.x * 90}px`, ["--sx" as string]: `${p.x * 40}px`, animationDelay: `${p.t}s`, animationDuration: `${1 + p.d * 0.5}s` }} />)}
-        <ForgeBanner title="각인 실패" sub={`장인의 기운 +${state.pity}% · 다음 확률 ${Math.min(100, state.chance + state.pity)}%`} tone="fail" cy={cy} />
+        <ForgeBanner title={t("각인 실패")} sub={t("장인의 기운 +{p}% · 다음 확률 {n}%", { p: state.pity, n: Math.min(100, state.chance + state.pity) })} tone="fail" cy={cy} />
       </>}
     </div>
   );
@@ -299,7 +300,7 @@ function ChanceBar({ base, bonus }: { base: number; bonus: number }) {
   const total = Math.min(100, base + bonus);
   return (
     <>
-      <SubHead>성공 확률</SubHead>
+      <SubHead>{t("성공 확률")}</SubHead>
       <div className="flex items-center gap-2">
         <div className="relative h-3 flex-1 overflow-hidden rounded-[2px] border" style={{ borderColor: "#4a3c28", background: "#0a0806" }}>
           <div className="absolute inset-y-0 left-0" style={{ width: `${base}%`, background: "linear-gradient(180deg,#b8955a,#6e5228)" }} />
@@ -308,8 +309,8 @@ function ChanceBar({ base, bonus }: { base: number; bonus: number }) {
         <span className="w-11 text-right text-[15px] font-bold tabular-nums" style={{ color: total >= 70 ? UI.good : total >= 40 ? UI.text : UI.bad }}>{total}%</span>
       </div>
       <div className="mt-1 flex justify-between text-[11px]">
-        <span style={{ color: UI.dim }}>기본 {base}%</span>
-        {bonus > 0 ? <span style={{ color: "#f1ddb0" }}>장인의 기운 +{bonus}%</span> : <span style={{ color: UI.faint }}>실패 시 재료 소모 · 장인의 기운 누적</span>}
+        <span style={{ color: UI.dim }}>{t("기본 {n}%", { n: base })}</span>
+        {bonus > 0 ? <span style={{ color: "#f1ddb0" }}>{t("장인의 기운 +{n}%", { n: bonus })}</span> : <span style={{ color: UI.faint }}>{t("실패 시 재료 소모 · 장인의 기운 누적")}</span>}
       </div>
     </>
   );
@@ -422,12 +423,12 @@ function HeroShowcase({ charId, lv, owned, fx }: { charId: string; lv: number; o
         <div key={fx} className={`relative h-full w-full overflow-hidden ${fx ? "uiFlash" : ""}`} style={{ background: "#0c0a08", boxShadow: "inset 0 0 0 2px #120c06" }}>
           <EmblemArt src={charEmblem(charId)} dim={!owned} className="h-full w-full" />
           <span className="pointer-events-none absolute inset-0" style={{ boxShadow: "inset 0 0 40px rgba(0,0,0,0.85)" }} />
-          {!owned && <div className="absolute inset-0 flex flex-col items-center justify-center"><IconLock className="h-12 w-12" /><span className="mt-1 text-xs font-bold" style={{ color: UI.text }}>미보유 영웅</span></div>}
+          {!owned && <div className="absolute inset-0 flex flex-col items-center justify-center"><IconLock className="h-12 w-12" /><span className="mt-1 text-xs font-bold" style={{ color: UI.text }}>{t("미보유 영웅")}</span></div>}
         </div>
         <div className="absolute -bottom-6 left-1/2 w-[26%] -translate-x-1/2"><RuneGem color={h.color} glyph={h.glyph} level={lv} max={HERO_RUNE_MAX} active small /></div>
       </div>
       <div className="mt-9 text-center">
-        <div className="text-[12px] font-bold" style={{ color: g.c }}>{g.name} · {c.name}</div>
+        <div className="text-[12px] font-bold" style={{ color: g.c }}>{g.name} · {t(c.name)}</div>
         <div className="mt-0.5 text-2xl" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#ecdcb4", textShadow: "0 2px 3px #000" }}>{h.name}</div>
         <div className="text-[13px] italic" style={{ color: UI.dim }}>「{h.title}」</div>
       </div>
@@ -455,29 +456,29 @@ function RuneTooltip({ pick, progress, save, onUpgrade, err, errKey, forge }: { 
   let cost: { shards: number; gold: number }, locked = false;
   if (pick.kind === "common") {
     const r = RUNE_BY_ID[pick.id]; lv = progress.runes[pick.id]; max = RUNE_MAX;
-    name = r.name; color = r.color; glyph = r.glyph; type = "공용 룬 · 모든 영웅 적용"; lore = r.desc; rar = COMMON_RARITY(lv);
+    name = r.name; color = r.color; glyph = r.glyph; type = t("공용 룬 · 모든 영웅 적용"); lore = r.desc; rar = COMMON_RARITY(lv);
     lines = [{ label: r.stat, cur: lv ? r.fmt(lv * r.per) : "-", next: lv >= max ? "MAX" : r.fmt((lv + 1) * r.per) }];
     cost = runeCost(lv);
   } else {
     const h = HERO_RUNE_BY_CHAR[pick.id], c = charOf(pick.id)!; lv = progress.heroRunes[pick.id] ?? 0; max = HERO_RUNE_MAX;
-    name = h.name; color = h.color; glyph = h.glyph; type = `영웅 전용 룬 · ${c.name}`; lore = h.lore; rar = HERO_RARITY(lv);
+    name = h.name; color = h.color; glyph = h.glyph; type = t("영웅 전용 룬 · {name}", { name: t(c.name) }); lore = h.lore; rar = HERO_RARITY(lv);
     lines = h.stats.map((s) => ({ label: HERO_STAT[s.k].label, cur: lv ? HERO_STAT[s.k].fmt(s.per * lv) : "-", next: lv >= max ? "MAX" : HERO_STAT[s.k].fmt(s.per * (lv + 1)) }));
     cost = heroRuneCost(lv); locked = !save.owned.includes(pick.id);
   }
   const maxed = lv >= max;
   const ch = runeChance(progress, pick.kind, pick.id);
   return (
-    <Panel title="룬 정보" className="h-full">
+    <Panel title={t("룬 정보")} className="h-full">
       <div className="flex items-start gap-3">
         <Slot size={64} color={rar.c}><span className="w-[52px]"><RuneGem color={color} glyph={glyph} level={lv} max={max} small /></span></Slot>
         <div className="min-w-0">
           <div className="truncate text-lg font-bold" style={{ color: rar.c, fontFamily: TITLE_FONT }}>{name}</div>
           <div className="text-[11px]" style={{ color: UI.dim }}>{type}</div>
-          <div className="text-[11px] font-bold" style={{ color: rar.c }}>{rar.n} · 각인 {lv}/{max}</div>
+          <div className="text-[11px] font-bold" style={{ color: rar.c }}>{rar.n} · {t("각인 {lv}/{max}", { lv, max })}</div>
         </div>
       </div>
       <div className="mt-3"><Pips n={lv} max={max} marks={pick.kind === "common" ? RUNE_SKILL_LV : undefined} /></div>
-      <SubHead>각인 효과</SubHead>
+      <SubHead>{t("각인 효과")}</SubHead>
       <div className="space-y-1">
         {lines.map((l) => (
           <div key={l.label} className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-2 text-[13px]">
@@ -491,24 +492,25 @@ function RuneTooltip({ pick, progress, save, onUpgrade, err, errKey, forge }: { 
       {pick.kind === "common" && <RuneSkillInfo rune={RUNE_BY_ID[pick.id]} lv={lv} />}
       <p className="mt-3 text-[12px] italic leading-5" style={{ color: "#bfae8a" }}>“{lore}”</p>
       {!maxed && <ChanceBar base={ch.base} bonus={ch.bonus} />}
-      <SubHead>각인 비용</SubHead>
+      <SubHead>{t("각인 비용")}</SubHead>
       {maxed ? (
-        <div className="py-1 text-center text-sm font-bold" style={{ color: UI.gold }}>최대 각인 달성</div>
+        <div className="py-1 text-center text-sm font-bold" style={{ color: UI.gold }}>{t("최대 각인 달성")}</div>
       ) : (
         <div className="space-y-1">
-          <CostLine icon={<ShardIcon className="h-4 w-4" />} label="룬 조각" have={progress.shards} need={cost.shards} />
-          <CostLine icon={<CoinIcon className="h-4 w-4" />} label="골드" have={save.gold} need={cost.gold} />
+          <CostLine icon={<ShardIcon className="h-4 w-4" />} label={t("룬 조각")} have={progress.shards} need={cost.shards} />
+          <CostLine icon={<CoinIcon className="h-4 w-4" />} label={t("골드")} have={save.gold} need={cost.gold} />
         </div>
       )}
       <Btn disabled={maxed || locked || !!forge} onClick={onUpgrade} className="mt-4 w-full py-3 text-base">
-        {locked ? <><IconLock className="h-4 w-4" />미보유 영웅</> : maxed ? "각인 완료" : forge?.phase === "charge" ? "각인 중…" : <>룬 각인<span className="text-[13px] opacity-80">· {ch.total}%</span></>}
+        {locked ? <><IconLock className="h-4 w-4" />{t("미보유 영웅")}</> : maxed ? t("각인 완료") : forge?.phase === "charge" ? t("각인 중…") : <>{t("룬 각인")}<span className="text-[13px] opacity-80">· {ch.total}%</span></>}
       </Btn>
       <div className="mt-2 h-5 text-center text-[13px] font-bold">
-        {err ? <span key={errKey} className="uiToast" style={{ color: UI.bad }}>{err}</span>
-          : forge?.phase === "success" ? <span key={`ok${forge.n}`} className="uiToast" style={{ color: UI.gold }}>각인 성공 — Lv.{forge.level} 달성{forge.note ? ` · ${forge.note}` : ""}</span>
-          : forge?.phase === "fail" ? <span key={`ng${forge.n}`} className="uiToast" style={{ color: UI.bad }}>각인 실패 — 재료가 소모되었습니다</span> : null}
+        {/* err = 서버 오류 문구(한국어 원문) → 표시할 때 번역 */}
+        {err ? <span key={errKey} className="uiToast" style={{ color: UI.bad }}>{t(err)}</span>
+          : forge?.phase === "success" ? <span key={`ok${forge.n}`} className="uiToast" style={{ color: UI.gold }}>{t("각인 성공 — Lv.{n} 달성", { n: forge.level })}{forge.note ? ` · ${forge.note}` : ""}</span>
+          : forge?.phase === "fail" ? <span key={`ng${forge.n}`} className="uiToast" style={{ color: UI.bad }}>{t("각인 실패 — 재료가 소모되었습니다")}</span> : null}
       </div>
-      {pick.kind === "common" && <p className="mt-1 text-[11px] leading-4" style={{ color: UI.faint }}>룬 조각은 게임이 끝날 때 생존 시간·처치 수에 비례해 지급되며, 오래 생존하기에서 더 많이 얻습니다.</p>}
+      {pick.kind === "common" && <p className="mt-1 text-[11px] leading-4" style={{ color: UI.faint }}>{t("룬 조각은 게임이 끝날 때 생존 시간·처치 수에 비례해 지급되며, 오래 생존하기에서 더 많이 얻습니다.")}</p>}
     </Panel>
   );
 }
@@ -517,11 +519,11 @@ function RuneSkillInfo({ rune, lv }: { rune: RuneDef; lv: number }) {
   const s = rune.skill, tier = runeSkillTier(lv);
   return (
     <>
-      <SubHead>룬 스킬</SubHead>
+      <SubHead>{t("룬 스킬")}</SubHead>
       <div className="rounded-[2px] px-2.5 py-2" style={{ border: `1px solid ${tier ? `${rune.color}66` : "#3a3022"}`, background: tier ? `linear-gradient(90deg, ${rune.color}1f, transparent 75%)` : "rgba(10,9,8,0.5)" }}>
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-[14px] font-bold" style={{ color: tier ? rune.color : UI.dim, fontFamily: TITLE_FONT }}>{s.name}</span>
-          <span className="shrink-0 text-[11px] font-bold" style={{ color: tier ? UI.gold : UI.faint }}>{tier ? `${ROMAN[tier - 1]}단계` : `Lv.${RUNE_SKILL_LV[0]}에 해금`}</span>
+          <span className="shrink-0 text-[11px] font-bold" style={{ color: tier ? UI.gold : UI.faint }}>{tier ? t("{tier}단계", { tier: ROMAN[tier - 1] }) : t("Lv.{n}에 해금", { n: RUNE_SKILL_LV[0] })}</span>
         </div>
         <p className="mt-1 text-[12px] leading-[18px]" style={{ color: tier ? UI.text : UI.dim }}>{s.text(s.tiers[Math.max(0, tier - 1)])}</p>
       </div>
@@ -546,7 +548,7 @@ function CostLine({ icon, label, have, need }: { icon: React.ReactNode; label: s
     <div className="flex items-center gap-2 text-[13px]">
       {icon}<span style={{ color: UI.dim }}>{label}</span>
       <span className="ml-auto font-bold tabular-nums" style={{ color: ok ? UI.text : UI.bad }}>{need.toLocaleString()}</span>
-      <span className="w-24 text-right text-[11px] tabular-nums" style={{ color: UI.faint }}>보유 {have.toLocaleString()}</span>
+      <span className="w-24 text-right text-[11px] tabular-nums" style={{ color: UI.faint }}>{t("보유 {n}", { n: have.toLocaleString() })}</span>
     </div>
   );
 }
@@ -564,9 +566,9 @@ export function RankingScene({ me, onBack, initialBoard = "score", initialPeriod
   const weekly = board === "challenge" || period === "week"; // 주간 도전은 항상 이번 주
   const filter = useMemo(() => (board === "challenge" ? { week } : period === "week" ? { since: weekStartMs(week) } : {}), [board, period, week]);
   const rows = useMemo(() => leaderboard(board, cls === "all" ? all : all.filter((r) => r.charId === cls), filter), [board, cls, all, filter]);
-  const unit = BOARDS.find((b) => b.id === board)!.unit;
   const label = BOARDS.find((b) => b.id === board)!.label;
-  const fmt = (r: RankRecord) => board === "survival" || board === "challenge" ? fmtTime(r.time) : `${boardValue(board, r).toLocaleString()}${unit}`;
+  const fmt = (r: RankRecord) => board === "survival" || board === "challenge" ? fmtTime(r.time)
+    : board === "score" ? t("{n}점", { n: boardValue(board, r).toLocaleString() }) : t("{n}킬", { n: boardValue(board, r).toLocaleString() });
   const myIdx = rows.findIndex((r) => r.username === me);
   const shown = rows.slice(0, 100);
   const pctile = myIdx >= 0 ? Math.max(1, Math.ceil(((myIdx + 1) / rows.length) * 100)) : null;
@@ -580,7 +582,7 @@ export function RankingScene({ me, onBack, initialBoard = "score", initialPeriod
     <section className="relative z-10 flex w-full max-w-5xl flex-1 flex-col items-center gap-4 pb-4">
       <UiStyles />
       <SceneBackdrop img="/login-castle.webp" pos="50% 60%" soft />
-      <SceneTitle title="명예의 전당" desc="모든 모험가의 최고 기록이 새겨지는 곳. 부문과 클래스별로 순위를 확인하세요." />
+      <SceneTitle title={t("명예의 전당")} desc={t("모든 모험가의 최고 기록이 새겨지는 곳. 부문과 클래스별로 순위를 확인하세요.")} />
 
       <div className="relative z-10 w-full">
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -592,7 +594,7 @@ export function RankingScene({ me, onBack, initialBoard = "score", initialPeriod
                 {(["all", "week"] as const).map((p) => (
                   <button key={p} onClick={() => setPeriod(p)} className="h-8 rounded-[3px] border px-2.5 text-[12px] font-bold transition"
                     style={period === p ? { color: "#f1ddb0", borderColor: "#8a6a3a", background: "rgba(60,48,32,0.9)" } : { color: UI.dim, borderColor: "#3a3022", background: "rgba(10,9,8,0.75)" }}>
-                    {p === "all" ? "전체 기간" : "이번 주"}
+                    {p === "all" ? t("전체 기간") : t("이번 주")}
                   </button>
                 ))}
               </div>
@@ -600,9 +602,9 @@ export function RankingScene({ me, onBack, initialBoard = "score", initialPeriod
           {/* 클래스 필터 */}
           <div className="flex max-w-full items-center gap-1 overflow-x-auto">
             <button onClick={() => setCls("all")} className="h-8 shrink-0 rounded-[3px] border px-2.5 text-[12px] font-bold transition"
-              style={cls === "all" ? { color: "#f1ddb0", borderColor: "#8a6a3a", background: "rgba(60,48,32,0.9)" } : { color: UI.dim, borderColor: "#3a3022", background: "rgba(10,9,8,0.75)" }}>전체</button>
+              style={cls === "all" ? { color: "#f1ddb0", borderColor: "#8a6a3a", background: "rgba(60,48,32,0.9)" } : { color: UI.dim, borderColor: "#3a3022", background: "rgba(10,9,8,0.75)" }}>{t("전체")}</button>
             {CHARACTERS.map((c) => (
-              <button key={c.id} onClick={() => setCls(c.id)} title={c.name}
+              <button key={c.id} onClick={() => setCls(c.id)} title={t(c.name)}
                 className="h-8 w-8 shrink-0 overflow-hidden rounded-[3px] border transition"
                 style={{ borderColor: cls === c.id ? UI.gold : "#3a3022", opacity: cls === c.id ? 1 : 0.65 }}>
                 <EmblemArt src={charEmblem(c.id)} className="h-full w-full" />
@@ -615,8 +617,8 @@ export function RankingScene({ me, onBack, initialBoard = "score", initialPeriod
         {/* 주간 보드 — 정산까지 남은 시간 + 순위 보상 구간 */}
         {weekly && (
           <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-[3px] border px-3 py-2" style={{ borderColor: "#4d3e28", background: "linear-gradient(90deg,rgba(52,40,24,0.9),rgba(14,12,9,0.88))" }}>
-            <span className="text-[13px]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#e7cf9c" }}>{board === "challenge" ? `시련 · ${ch.title}` : "이번 주 순위"}</span>
-            <span className="text-[12px]" style={{ color: UI.dim }}>정산까지 <b className="tabular-nums" style={{ color: UI.text }}>{remainText(ready, msToNextWeek(now), fmtRemain)}</b></span>
+            <span className="text-[13px]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#e7cf9c" }}>{board === "challenge" ? t("시련 · {title}", { title: ch.title }) : t("이번 주 순위")}</span>
+            <span className="text-[12px]" style={{ color: UI.dim }}>{tj("정산까지 {time}", { time: <b className="tabular-nums" style={{ color: UI.text }}>{remainText(ready, msToNextWeek(now), fmtRemain)}</b> })}</span>
             {rewardBoard ? (
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {BRACKETS[rewardBoard].slice(0, 4).map((b) => (
@@ -625,22 +627,22 @@ export function RankingScene({ me, onBack, initialBoard = "score", initialPeriod
                     <RewardList reward={{ tickets: b.reward.tickets }} size={14} className="[&_span]:!text-[11px]" />
                   </span>
                 ))}
-                <span className="text-[11px]" style={{ color: UI.faint }}>… 참가만 해도 보상</span>
+                <span className="text-[11px]" style={{ color: UI.faint }}>{t("… 참가만 해도 보상")}</span>
               </span>
-            ) : <span className="text-[11px]" style={{ color: UI.faint }}>주간 보상은 &lsquo;최고 점수&rsquo;와 &lsquo;주간 도전&rsquo; 순위로 정산됩니다</span>}
+            ) : <span className="text-[11px]" style={{ color: UI.faint }}>{t("주간 보상은 ‘최고 점수’와 ‘주간 도전’ 순위로 정산됩니다")}</span>}
           </div>
         )}
 
         <Panel bodyClass="!p-0" className="uiIn" key={board + cls + period}>
           {rows.length === 0 ? (
             <div className="py-16 text-center">
-              <div className="text-base font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{weekly ? "이번 주 등록된 기록이 없습니다" : "아직 등록된 기록이 없습니다"}</div>
-              <div className="mt-1 text-[13px]" style={{ color: UI.dim }}>{board === "challenge" ? "오래 생존하기 화면의 주간 도전에서 시련에 입장하세요." : board === "survival" ? "오래 생존하기에 도전해 전당에 이름을 새기세요." : "게임을 플레이하면 기록이 등록됩니다."}</div>
+              <div className="text-base font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{weekly ? t("이번 주 등록된 기록이 없습니다") : t("아직 등록된 기록이 없습니다")}</div>
+              <div className="mt-1 text-[13px]" style={{ color: UI.dim }}>{board === "challenge" ? t("오래 생존하기 화면의 주간 도전에서 시련에 입장하세요.") : board === "survival" ? t("오래 생존하기에 도전해 전당에 이름을 새기세요.") : t("게임을 플레이하면 기록이 등록됩니다.")}</div>
             </div>
           ) : (
             <>
               <div className="grid grid-cols-[2.5rem_1fr_6.5rem] gap-2 border-b px-2 sm:px-4 py-2 text-[12px] font-bold sm:grid-cols-[3.5rem_1fr_9rem_6rem_5rem]" style={{ borderColor: "#3f3322", color: "#b89a66", background: "rgba(40,33,24,0.6)" }}>
-                <span className="text-center">순위</span><span>모험가</span><span className="text-right">{label}</span><span className="hidden text-right sm:block">진행</span><span className="hidden text-right sm:block">달성일</span>
+                <span className="text-center">{t("순위")}</span><span>{t("모험가")}</span><span className="text-right">{label}</span><span className="hidden text-right sm:block">{t("진행")}</span><span className="hidden text-right sm:block">{t("달성일")}</span>
               </div>
               <div className="max-h-[46vh] overflow-y-auto">
                 {shown.map((r, k) => <RankRow key={r.username} rank={k + 1} r={r} mine={r.username === me} value={fmt(r)} />)}
@@ -649,18 +651,18 @@ export function RankingScene({ me, onBack, initialBoard = "score", initialPeriod
           )}
           {/* 내 순위 — 창 하단 고정 줄 */}
           <div className="flex items-center gap-3 border-t px-4 py-2.5" style={{ borderColor: "#5f4b2e", background: "linear-gradient(180deg,rgba(52,43,31,0.85),rgba(24,20,15,0.9))" }}>
-            <span className="text-[13px]" style={{ color: "#dcc59a", fontFamily: TITLE_FONT, fontWeight: 800 }}>내 순위</span>
+            <span className="text-[13px]" style={{ color: "#dcc59a", fontFamily: TITLE_FONT, fontWeight: 800 }}>{t("내 순위")}</span>
             {myIdx >= 0 ? (
               <>
-                <span className="text-lg font-bold tabular-nums" style={{ color: "#f1ddb0" }}>{myIdx + 1}위</span>
+                <span className="text-lg font-bold tabular-nums" style={{ color: "#f1ddb0" }}>{t("{n}위", { n: myIdx + 1 })}</span>
                 <Slot size={30}><EmblemArt src={charEmblem(rows[myIdx].charId)} className="h-full w-full" /></Slot>
-                <span className="min-w-0 flex-1 truncate text-[13px] font-bold" style={{ color: UI.text }}>{rows[myIdx].displayName}<span className="ml-2 text-[11px] font-normal" style={{ color: UI.dim }}>{rows[myIdx].charName}</span></span>
-                <span className="text-right"><span className="block text-[15px] font-bold tabular-nums" style={{ color: UI.text }}>{fmt(rows[myIdx])}</span><span className="block text-[11px]" style={{ color: UI.dim }}>상위 {pctile}%</span></span>
+                <span className="min-w-0 flex-1 truncate text-[13px] font-bold" style={{ color: UI.text }}>{rows[myIdx].displayName}<span className="ml-2 text-[11px] font-normal" style={{ color: UI.dim }}>{t(rows[myIdx].charName)}</span></span>
+                <span className="text-right"><span className="block text-[15px] font-bold tabular-nums" style={{ color: UI.text }}>{fmt(rows[myIdx])}</span><span className="block text-[11px]" style={{ color: UI.dim }}>{t("상위 {n}%", { n: pctile ?? 0 })}</span></span>
               </>
-            ) : <span className="flex-1 text-[13px]" style={{ color: UI.dim }}>이 부문에 등록된 내 기록이 없습니다</span>}
+            ) : <span className="flex-1 text-[13px]" style={{ color: UI.dim }}>{t("이 부문에 등록된 내 기록이 없습니다")}</span>}
           </div>
         </Panel>
-        <p className="mt-2 text-center text-[11px] text-slate-300/70 [text-shadow:0_1px_2px_#000]">{board === "challenge" ? "주간 도전 = 이번 주 시련의 최고 생존 시간 · 같은 기록이면 먼저 달성한 순" : "점수 = 처치×10 + 챕터×1000 + 레벨×50 + 생존(초) · 주간 도전 기록은 일반 부문에 포함되지 않습니다"}</p>
+        <p className="mt-2 text-center text-[11px] text-slate-300/70 [text-shadow:0_1px_2px_#000]">{board === "challenge" ? t("주간 도전 = 이번 주 시련의 최고 생존 시간 · 같은 기록이면 먼저 달성한 순") : t("점수 = 처치×10 + 챕터×1000 + 레벨×50 + 생존(초) · 주간 도전 기록은 일반 부문에 포함되지 않습니다")}</p>
       </div>
       <div className="relative z-10"><BackBtn onClick={onBack} /></div>
     </section>
@@ -681,12 +683,12 @@ function RankRow({ rank, r, mine, value }: { rank: number; r: RankRecord; mine: 
       <span className="flex min-w-0 items-center gap-2.5">
         <Slot size={32} color={g}><EmblemArt src={charEmblem(r.charId)} className="h-full w-full" /></Slot>
         <span className="min-w-0">
-          <span className="block truncate font-bold" style={{ color: medal ? "#f1ddb0" : UI.text }}>{r.displayName}{mine && <span className="ml-1.5 text-[10px]" style={{ color: UI.gold }}>나</span>}</span>
-          <span className="block truncate text-[11px]" style={{ color: UI.dim }}>{r.charName} · Lv.{r.level}</span>
+          <span className="block truncate font-bold" style={{ color: medal ? "#f1ddb0" : UI.text }}>{r.displayName}{mine && <span className="ml-1.5 text-[10px]" style={{ color: UI.gold }}>{t("나")}</span>}</span>
+          <span className="block truncate text-[11px]" style={{ color: UI.dim }}>{t(r.charName)} · Lv.{r.level}</span>
         </span>
       </span>
       <span className="text-right font-bold tabular-nums" style={{ color: UI.text }}>{value}</span>
-      <span className="hidden text-right text-[12px] tabular-nums sm:block" style={{ color: UI.dim }}>{r.mode === "stage" ? `${r.chapter} 챕터` : `${r.chapter} 웨이브`}</span>
+      <span className="hidden text-right text-[12px] tabular-nums sm:block" style={{ color: UI.dim }}>{r.mode === "stage" ? t("{n} 챕터", { n: r.chapter }) : t("{n} 웨이브", { n: r.chapter })}</span>
       <span className="hidden text-right text-[12px] tabular-nums sm:block" style={{ color: UI.faint }}>{fmtDate(r.at)}</span>
     </div>
   );
@@ -709,115 +711,115 @@ export function SurvivalScene({ me, progress, heroId, heroName, weekly, onStart,
   const toNext = next ? Math.min(1, (progress.bestSurvival - tier.min) / (next.min - tier.min)) : 1;
   const c = charOf(heroId), hr = HERO_RUNE_BY_CHAR[heroId], hrLv = progress.heroRunes[heroId] ?? 0;
   const rules: [React.ReactNode, string, string][] = [
-    [<IconHourglass key="h" className="h-5 w-5" />, "끝없는 웨이브", "포탈이 없습니다. 쓰러질 때까지 버티세요."],
-    [<IconSkull key="s" className="h-5 w-5" />, "150초마다 보스 강림", "처치 시 다음 웨이브 · 적 강화 · 체력 25% 회복"],
-    [<IconBolt key="b" className="h-5 w-5" />, "가속하는 침공", "시간이 흐를수록 적이 더 빠르게, 더 많이 몰려옵니다."],
-    [<IconMedal key="g" className="h-5 w-5" />, "룬 조각 대량 획득", "생존 시간·웨이브에 따라 일반 게임보다 많이 지급"],
+    [<IconHourglass key="h" className="h-5 w-5" />, t("끝없는 웨이브"), t("포탈이 없습니다. 쓰러질 때까지 버티세요.")],
+    [<IconSkull key="s" className="h-5 w-5" />, t("{n}초마다 보스 강림", { n: 150 }), t("처치 시 다음 웨이브 · 적 강화 · 체력 {n}% 회복", { n: 25 })],
+    [<IconBolt key="b" className="h-5 w-5" />, t("가속하는 침공"), t("시간이 흐를수록 적이 더 빠르게, 더 많이 몰려옵니다.")],
+    [<IconMedal key="g" className="h-5 w-5" />, t("룬 조각 대량 획득"), t("생존 시간·웨이브에 따라 일반 게임보다 많이 지급")],
   ];
   return (
     <section className="relative z-10 flex w-full max-w-[1280px] flex-1 flex-col items-center gap-4 pb-4">
       <UiStyles />
       <SceneBackdrop img="/ui/stage-select-bg.jpg" />
-      <SceneTitle title="오래 생존하기" desc="포탈 없는 무한의 전장. 쓰러질 때까지 버틴 시간이 기록이 됩니다." />
+      <SceneTitle title={t("오래 생존하기")} desc={t("포탈 없는 무한의 전장. 쓰러질 때까지 버틴 시간이 기록이 됩니다.")} />
 
       <div className="uiIn relative z-10 grid w-full grid-cols-1 gap-3 lg:grid-cols-[290px_minmax(0,1fr)_336px]">
         {/* 던전 정보 */}
-        <Panel title="던전 정보">
+        <Panel title={t("던전 정보")}>
           <div className="relative h-28 overflow-hidden rounded-[2px] border" style={{ borderColor: "#5a4a32" }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/ui/stage-select-bg.jpg" alt="" className="h-full w-full object-cover" style={{ objectPosition: "50% 35%" }} />
             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
             <div className="absolute inset-x-3 bottom-2">
-              <div className="text-lg" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#ecdcb4", textShadow: "0 2px 3px #000" }}>무한의 전장</div>
-              <div className="text-[11px]" style={{ color: UI.dim }}>난이도 ∞ · 랜덤 지역 · 솔로</div>
+              <div className="text-lg" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#ecdcb4", textShadow: "0 2px 3px #000" }}>{t("무한의 전장")}</div>
+              <div className="text-[11px]" style={{ color: UI.dim }}>{t("난이도 ∞ · 랜덤 지역 · 솔로")}</div>
             </div>
           </div>
-          <SubHead className="!mt-4">던전 규칙</SubHead>
+          <SubHead className="!mt-4">{t("던전 규칙")}</SubHead>
           <div className="space-y-2.5">
-            {rules.map(([ic, t, d]) => (
-              <div key={t} className="flex items-start gap-2.5">
+            {rules.map(([ic, title, d]) => (
+              <div key={title} className="flex items-start gap-2.5">
                 <span className="mt-0.5 shrink-0">{ic}</span>
-                <span><span className="block text-[13px] font-bold" style={{ color: UI.text }}>{t}</span><span className="block text-[11px] leading-4" style={{ color: UI.dim }}>{d}</span></span>
+                <span><span className="block text-[13px] font-bold" style={{ color: UI.text }}>{title}</span><span className="block text-[11px] leading-4" style={{ color: UI.dim }}>{d}</span></span>
               </div>
             ))}
           </div>
-          <SubHead>획득 가능 보상</SubHead>
+          <SubHead>{t("획득 가능 보상")}</SubHead>
           <div className="flex gap-2">
-            {[[<CoinIcon key="c" className="h-7 w-7" />, "골드"], [<ShardIcon key="s" className="h-7 w-7" />, "룬 조각"], [<IconTicket key="t" className="h-7 w-7" />, "뽑기권"], [<IconMedal key="m" className="h-7 w-7" />, "티어"]].map(([ic, l]) => (
+            {[[<CoinIcon key="c" className="h-7 w-7" />, t("골드")], [<ShardIcon key="s" className="h-7 w-7" />, t("룬 조각")], [<IconTicket key="t" className="h-7 w-7" />, t("뽑기권")], [<IconMedal key="m" className="h-7 w-7" />, t("티어")]].map(([ic, l]) => (
               <div key={String(l)} className="flex flex-col items-center gap-1"><Slot size={46}>{ic}</Slot><span className="text-[11px]" style={{ color: UI.dim }}>{l}</span></div>
             ))}
           </div>
         </Panel>
 
         {/* 나의 기록 + 입장 */}
-        <Panel title="나의 기록">
+        <Panel title={t("나의 기록")}>
           <div className="flex flex-col items-center gap-4 sm:flex-row">
             <div className="flex flex-col items-center">
               <TierCrest tier={ti} className="h-28 w-24" />
-              <div className="text-[15px] font-bold" style={{ color: tier.color, fontFamily: TITLE_FONT }}>{tier.name}</div>
+              <div className="text-[15px] font-bold" style={{ color: tier.color, fontFamily: TITLE_FONT }}>{survTierName(tier)}</div>
             </div>
             <div className="w-full flex-1">
-              <div className="text-[12px] font-bold" style={{ color: "#b89a66" }}>최고 생존 기록</div>
+              <div className="text-[12px] font-bold" style={{ color: "#b89a66" }}>{t("최고 생존 기록")}</div>
               <div className="text-5xl font-bold tabular-nums leading-tight" style={{ color: "#f0e6cf", textShadow: "0 2px 3px #000" }}>{fmtTime(progress.bestSurvival)}</div>
               <div className="mt-2">
-                <div className="mb-1 flex justify-between text-[11px] font-bold"><span style={{ color: UI.dim }}>{tier.name}</span><span style={{ color: UI.dim }}>{next ? `${next.name}까지 ${fmtTime(Math.max(0, next.min - progress.bestSurvival))}` : "최고 티어 달성"}</span></div>
+                <div className="mb-1 flex justify-between text-[11px] font-bold"><span style={{ color: UI.dim }}>{survTierName(tier)}</span><span style={{ color: UI.dim }}>{next ? t("{tier}까지 {time}", { tier: survTierName(next), time: fmtTime(Math.max(0, next.min - progress.bestSurvival)) }) : t("최고 티어 달성")}</span></div>
                 <div className="h-2.5 overflow-hidden rounded-[2px] border" style={{ borderColor: "#4a3c28", background: "#0a0806" }}>
                   <div className="h-full transition-all duration-700" style={{ width: `${toNext * 100}%`, background: "linear-gradient(180deg,#c9a45c,#7a5a2a)" }} />
                 </div>
               </div>
               <div className="mt-3 grid grid-cols-3 divide-x text-center" style={{ borderColor: UI.line }}>
-                {[["최고 웨이브", progress.bestSurvivalWave || "-"], ["도전 횟수", progress.survivalRuns], ["룬 전투력", runePower(progress, heroId).toLocaleString()]].map(([k, v]) => (
+                {[[t("최고 웨이브"), progress.bestSurvivalWave || "-"], [t("도전 횟수"), progress.survivalRuns], [t("룬 전투력"), runePower(progress, heroId).toLocaleString()]].map(([k, v]) => (
                   <div key={String(k)} className="px-2" style={{ borderColor: UI.line }}><div className="text-[11px]" style={{ color: UI.dim }}>{k}</div><div className="text-lg font-bold tabular-nums" style={{ color: UI.text }}>{v}</div></div>
                 ))}
               </div>
             </div>
           </div>
 
-          <SubHead>티어 달성 보상</SubHead>
+          <SubHead>{t("티어 달성 보상")}</SubHead>
           <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-            {SURV_TIERS.map((t, i) => {
-              const reached = progress.bestSurvival >= t.min, claimed = progress.tierClaimed.includes(t.id) || t.reward === 0, can = reached && !claimed;
+            {SURV_TIERS.map((st, i) => {
+              const reached = progress.bestSurvival >= st.min, claimed = progress.tierClaimed.includes(st.id) || st.reward === 0, can = reached && !claimed;
               return (
-                <button key={t.id} disabled={!can} onClick={() => { void claimTier(t.id).then((p) => { if (p) onProgress(p); }); }}
+                <button key={st.id} disabled={!can} onClick={() => { void claimTier(st.id).then((p) => { if (p) onProgress(p); }); }}
                   className={`relative flex flex-col items-center rounded-[3px] border px-1 pb-1.5 pt-1.5 transition ${can ? "cursor-pointer hover:brightness-125" : "cursor-default"}`}
                   style={{ borderColor: can ? UI.gold : "#3a3022", background: can ? "linear-gradient(180deg,rgba(90,70,36,0.55),rgba(20,16,10,0.85))" : "rgba(10,9,8,0.7)" }}>
                   <TierCrest tier={i} className={`h-10 w-9 ${reached ? "" : "opacity-35 grayscale"}`} />
-                  <span className="text-[11px] font-bold" style={{ color: reached ? t.color : UI.faint }}>{t.name}</span>
-                  <span className="text-[10px] tabular-nums" style={{ color: UI.faint }}>{fmtTime(t.min)}</span>
-                  <span className="mt-0.5 flex items-center gap-0.5 text-[11px] font-bold" style={{ color: claimed && t.reward ? UI.faint : UI.text }}>
-                    {t.reward ? <><ShardIcon className="h-3 w-3" />{t.reward}</> : "기본"}
+                  <span className="text-[11px] font-bold" style={{ color: reached ? st.color : UI.faint }}>{survTierName(st)}</span>
+                  <span className="text-[10px] tabular-nums" style={{ color: UI.faint }}>{fmtTime(st.min)}</span>
+                  <span className="mt-0.5 flex items-center gap-0.5 text-[11px] font-bold" style={{ color: claimed && st.reward ? UI.faint : UI.text }}>
+                    {st.reward ? <><ShardIcon className="h-3 w-3" />{st.reward}</> : t("기본")}
                   </span>
-                  {can && <span className="absolute -top-2 rounded-[2px] border px-1 text-[10px] font-bold" style={{ color: "#1a1206", background: UI.gold, borderColor: "#5a4020" }}>수령</span>}
-                  {claimed && t.reward > 0 && reached && <span className="absolute right-1 top-0.5 text-[11px]" style={{ color: UI.good }}>✓</span>}
+                  {can && <span className="absolute -top-2 rounded-[2px] border px-1 text-[10px] font-bold" style={{ color: "#1a1206", background: UI.gold, borderColor: "#5a4020" }}>{t("수령")}</span>}
+                  {claimed && st.reward > 0 && reached && <span className="absolute right-1 top-0.5 text-[11px]" style={{ color: UI.good }}>✓</span>}
                 </button>
               );
             })}
           </div>
 
-          <SubHead>출전 영웅</SubHead>
+          <SubHead>{t("출전 영웅")}</SubHead>
           <div className="flex items-center gap-3">
             <Slot size={52} color={c ? GRADE_COL[c.grade].c : undefined}><EmblemArt src={charEmblem(heroId)} className="h-full w-full" /></Slot>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-base font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{heroName}</div>
-              {hr && <div className="text-[11px]" style={{ color: hrLv ? UI.dim : UI.faint }}>{hr.name} {hrLv ? `Lv.${hrLv}` : "(미각인)"}</div>}
+              <div className="truncate text-base font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{t(heroName)}</div>
+              {hr && <div className="text-[11px]" style={{ color: hrLv ? UI.dim : UI.faint }}>{hr.name} {hrLv ? `Lv.${hrLv}` : t("(미각인)")}</div>}
             </div>
             <div className="hidden text-right text-[11px] leading-4 sm:block">
               {RUNES.filter((x) => progress.runes[x.id]).slice(0, 3).map((x) => <div key={x.id}><span style={{ color: UI.dim }}>{x.stat} </span><span style={{ color: UI.good }}>{x.fmt(runeTotal(progress, x.id))}</span></div>)}
             </div>
           </div>
-          <Btn onClick={onStart} className="mt-4 w-full py-3.5 text-lg">던전 입장</Btn>
+          <Btn onClick={onStart} className="mt-4 w-full py-3.5 text-lg">{t("던전 입장")}</Btn>
 
-          <SubHead>최근 도전 기록</SubHead>
-          {recent.length === 0 ? <div className="py-2 text-center text-[12px]" style={{ color: UI.faint }}>아직 도전 기록이 없습니다</div> : (
+          <SubHead>{t("최근 도전 기록")}</SubHead>
+          {recent.length === 0 ? <div className="py-2 text-center text-[12px]" style={{ color: UI.faint }}>{t("아직 도전 기록이 없습니다")}</div> : (
             <div>
               {recent.map((r) => {
-                const t = SURV_TIERS[tierOf(r.time)], best = r.time === progress.bestSurvival;
+                const st = SURV_TIERS[tierOf(r.time)], best = r.time === progress.bestSurvival;
                 return (
                   <div key={r.at} className="grid grid-cols-[1.8rem_1fr_auto_auto_auto] items-center gap-3 border-b py-1 text-[12px]" style={{ borderColor: "rgba(255,255,255,0.05)" }}>
                     <Slot size={26}><EmblemArt src={charEmblem(r.charId)} className="h-full w-full" /></Slot>
-                    <span className="min-w-0 truncate font-bold" style={{ color: UI.text }}>{r.charName}{best && <span className="ml-1.5 text-[10px]" style={{ color: UI.gold }}>최고</span>}</span>
-                    <span style={{ color: t.color }}>{t.name}</span>
-                    <span className="tabular-nums" style={{ color: UI.dim }}>{r.chapter}웨이브 · {r.kills.toLocaleString()}킬</span>
+                    <span className="min-w-0 truncate font-bold" style={{ color: UI.text }}>{t(r.charName)}{best && <span className="ml-1.5 text-[10px]" style={{ color: UI.gold }}>{t("최고")}</span>}</span>
+                    <span style={{ color: st.color }}>{survTierName(st)}</span>
+                    <span className="tabular-nums" style={{ color: UI.dim }}>{t("{w}웨이브 · {k}킬", { w: r.chapter, k: r.kills.toLocaleString() })}</span>
                     <span className="w-12 text-right font-bold tabular-nums" style={{ color: UI.text }}>{fmtTime(r.time)}</span>
                   </div>
                 );
@@ -829,16 +831,16 @@ export function SurvivalScene({ me, progress, heroId, heroName, weekly, onStart,
         {/* 우측: 주간 도전(상단) + 생존 랭킹 — 좁은 화면에선 맨 위로 */}
         <div className="order-first flex min-w-0 flex-col gap-4 lg:order-none">
         <WeeklyChallengeCard ch={ch} status={weekly} records={all} me={me} onEnter={onChallenge} onDetail={() => setDetail(true)} onSettle={onSettle} />
-        <Panel title="생존 랭킹" bodyClass="!px-2 !py-2">
-          {top.length === 0 ? <div className="py-10 text-center text-[13px]" style={{ color: UI.faint }}>첫 번째 기록의<br />주인공이 되세요</div> : (
+        <Panel title={t("생존 랭킹")} bodyClass="!px-2 !py-2">
+          {top.length === 0 ? <div className="py-10 text-center text-[13px]" style={{ color: UI.faint }}>{tj("첫 번째 기록의{br}주인공이 되세요", { br: <br /> })}</div> : (
             <div className="max-h-[340px] overflow-y-auto">
               {top.map((r, i) => {
-                const t = tierOf(r.time);
+                const ti = tierOf(r.time);
                 return (
                   <div key={r.username} className="flex items-center gap-2 border-b px-1.5 py-1.5" style={{ borderColor: "rgba(255,255,255,0.04)", background: r.username === me ? "rgba(214,183,122,0.1)" : undefined }}>
                     <span className="w-6 text-center text-[13px] font-bold tabular-nums" style={{ color: MEDAL[i] ?? UI.dim, fontFamily: i < 3 ? TITLE_FONT : undefined }}>{i + 1}</span>
                     <Slot size={30}><EmblemArt src={charEmblem(r.charId)} className="h-full w-full" /></Slot>
-                    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-bold" style={{ color: UI.text }}>{r.displayName}</span><span className="block text-[10px]" style={{ color: UI.dim }}>{SURV_TIERS[t].name} · {r.chapter}웨이브</span></span>
+                    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-bold" style={{ color: UI.text }}>{r.displayName}</span><span className="block text-[10px]" style={{ color: UI.dim }}>{survTierName(SURV_TIERS[ti])} · {t("{n}웨이브", { n: r.chapter })}</span></span>
                     <span className="text-[13px] font-bold tabular-nums" style={{ color: UI.text }}>{fmtTime(r.time)}</span>
                   </div>
                 );

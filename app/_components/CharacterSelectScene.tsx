@@ -1,7 +1,8 @@
 "use client";
 
 import CharacterPreview from "./CharacterPreview";
-import { FrameButton, TopResources } from "./hudFrames";
+import { FrameButton, PlateButton, TopResources } from "./hudFrames";
+import { t, getLang } from "@/lib/i18n";
 import {
   CHARACTERS, getCharacter, charEmblem, GRADE_META, CHAR_MAX_LEVEL, upgradeCopyCost, upgradeGoldCost,
 } from "@/lib/game/content3d";
@@ -28,6 +29,8 @@ export type CharacterSelectSceneProps = {
 
 export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
   const { save, user, shards = 0, preview, grade, onPreview, onSelect, onUpgrade, onClaim, onBack, onLogout } = props;
+  // 타이틀·로그아웃·뒤로 그림에 한국어 글자가 그려져 있음 → 다른 언어는 HTML 글자로
+  const ko = getLang() === "ko";
   const pc = getCharacter(preview);
 
   return (
@@ -52,17 +55,23 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
         <div className="relative aspect-[16/9] [container-type:size]" style={{ width: "min(100vw, calc(100dvh * 16 / 9))" }}>
 
           {/* 로고 */}
-          <img src="/ui/logo-pandus.webp" alt="팬더스" draggable={false} className="absolute left-[2.5%] top-[2.5%] select-none" style={{ width: "15cqw", height: "auto", filter: "drop-shadow(0 0.3cqw 0.6cqw rgba(0,0,0,0.7))" }} />
+          <img src="/ui/logo-pandus.webp" alt={t("팬더스")} draggable={false} className="absolute left-[2.5%] top-[2.5%] select-none" style={{ width: "15cqw", height: "auto", filter: "drop-shadow(0 0.3cqw 0.6cqw rgba(0,0,0,0.7))" }} />
 
           {/* 상단바 */}
           {/* 재화 3 + 이름 + 로그아웃 = 5개가 한 줄에 들어가도록 축소(줄바꿈 금지) */}
           <div className="pointer-events-auto absolute z-20 flex flex-nowrap items-center justify-end" style={{ right: "calc((100cqw - 100vw) / 2 + 1.2cqw)", top: "calc((56.25cqw - 100dvh) / 2 + 1cqw)", gap: "0.5cqw" }}>
-            <TopResources gold={save.gold} tickets={save.tickets} shards={shards} name={user ? (user.isAdmin ? "관리자" : user.displayName) : null} size="3.4cqw" fontSize="0.95cqw" nameFont="0.9cqw" />
-            <FrameButton src="/ui/btn-logout.webp" size="2.7cqw" onClick={onLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
+            <TopResources gold={save.gold} tickets={save.tickets} shards={shards} name={user ? (user.isAdmin ? t("관리자") : user.displayName) : null} size="3.4cqw" fontSize="0.95cqw" nameFont="0.9cqw" />
+            {ko
+              ? <FrameButton src="/ui/btn-logout.webp" size="2.7cqw" onClick={onLogout} title={t("로그아웃")} glow="rgba(255,120,40,0.6)" />
+              : <PlateButton icon={null} label={t("로그아웃")} size="2.7cqw" onClick={onLogout} />}
           </div>
 
           {/* 타이틀(이미지) */}
-          <img src="/ui/title-charselect.webp" alt="캐릭터 선택" draggable={false} className="absolute left-1/2 top-[2.5%] -translate-x-1/2 select-none" style={{ width: "25cqw", height: "auto", filter: "drop-shadow(0 0.3cqw 0.6cqw rgba(0,0,0,0.7))" }} />
+          {ko ? (
+            <img src="/ui/title-charselect.webp" alt={t("캐릭터 선택")} draggable={false} className="absolute left-1/2 top-[2.5%] -translate-x-1/2 select-none" style={{ width: "25cqw", height: "auto", filter: "drop-shadow(0 0.3cqw 0.6cqw rgba(0,0,0,0.7))" }} />
+          ) : (
+            <h1 className="pointer-events-none absolute left-1/2 top-[3.5%] -translate-x-1/2 whitespace-nowrap bg-clip-text font-black text-transparent" style={{ fontSize: "2.6cqw", lineHeight: 1.1, backgroundImage: "linear-gradient(180deg,#fff6d0 10%,#e0b25a 55%,#8a5a14 100%)", filter: "drop-shadow(0 0.3cqw 0.6cqw rgba(0,0,0,0.7))" }}>{t("캐릭터 선택")}</h1>
+          )}
 
           {/* 캐릭터 그리드 */}
           <div className="pointer-events-auto absolute left-[9%] top-[21%]" style={{ width: "50cqw" }}>
@@ -89,7 +98,9 @@ export default function CharacterSelectScene(props: CharacterSelectSceneProps) {
 
           {/* 뒤로 */}
           <div className="pointer-events-auto absolute bottom-[4%] left-[34%] -translate-x-1/2">
-            <FrameButton src="/ui/btn-back.webp" size="4.2cqw" onClick={onBack} title="뒤로" glow="rgba(255,120,40,0.6)" />
+            {ko
+              ? <FrameButton src="/ui/btn-back.webp" size="4.2cqw" onClick={onBack} title={t("뒤로")} glow="rgba(255,120,40,0.6)" />
+              : <PlateButton icon={<span aria-hidden>←</span>} label={t("뒤로")} size="4.2cqw" onClick={onBack} />}
           </div>
 
           {/* ══ 우측 영웅 정보 패널 ══ */}
@@ -144,7 +155,8 @@ function HeroPanel({ pc, save, gradeLabel, onSelect, onUpgrade, onClaim }: HeroP
   const upCopies = upgradeCopyCost(pc.grade, lv);
   const upGold = upgradeGoldCost(pc.grade, lv);
   const canUpgrade = owned && !maxed && copies >= upCopies && save.gold >= upGold;
-  const status = !owned ? { t: "미보유", col: "#94a3b8" } : isSel ? { t: "사용 중", col: "#4ade80" } : { t: "보유", col: "#7dd3fc" };
+  // "보유"는 사전에 "You have"(수량 앞)로 있어 상태 표시엔 "보유 중"(Owned)을 쓴다
+  const status = !owned ? { t: t("미보유"), col: "#94a3b8" } : isSel ? { t: t("사용 중"), col: "#4ade80" } : { t: t("보유 중"), col: "#7dd3fc" };
 
   return (
     <div className="pointer-events-auto absolute" style={{ right: "calc((100cqw - 100vw) / 2 + 2.2cqw)", top: "6.4cqw", width: "30.5cqw", height: "47.6cqw" }}>
@@ -209,10 +221,10 @@ function HeroPanel({ pc, save, gradeLabel, onSelect, onUpgrade, onClaim }: HeroP
 
             {/* ── 스탯 ── */}
             <div className="relative flex flex-col" style={{ gap: "0.36cqw" }}>
-              <HeroStat icon="hp" label="체력" value={pc.stats.maxHp} pct={pc.stats.maxHp / 180} color="#fb4f6e" />
-              <HeroStat icon="spd" label="이동" value={pc.stats.moveSpeed} pct={pc.stats.moveSpeed / 12} color="#34d399" />
-              <HeroStat icon="atk" label="공격" value={`x${pc.stats.damageMult}`} pct={pc.stats.damageMult / 1.5} color="#fbbf24" />
-              <HeroStat icon="rate" label="연사" value={`x${pc.stats.fireRateMult}`} pct={pc.stats.fireRateMult / 1.5} color="#38bdf8" />
+              <HeroStat icon="hp" label={t("체력")} value={pc.stats.maxHp} pct={pc.stats.maxHp / 180} color="#fb4f6e" />
+              <HeroStat icon="spd" label={t("이동")} value={pc.stats.moveSpeed} pct={pc.stats.moveSpeed / 12} color="#34d399" />
+              <HeroStat icon="atk" label={t("공격")} value={`x${pc.stats.damageMult}`} pct={pc.stats.damageMult / 1.5} color="#fbbf24" />
+              <HeroStat icon="rate" label={t("연사")} value={`x${pc.stats.fireRateMult}`} pct={pc.stats.fireRateMult / 1.5} color="#38bdf8" />
             </div>
 
             {/* ── 고유 능력 ── */}
@@ -221,7 +233,7 @@ function HeroPanel({ pc, save, gradeLabel, onSelect, onUpgrade, onClaim }: HeroP
                 <svg viewBox="0 0 24 24" style={{ width: "1.3cqw", height: "1.3cqw", transform: "rotate(-45deg)" }} fill="#1a1206"><path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.600-2.400z" /></svg>
               </span>
               <div className="min-w-0">
-                <div className="font-black" style={{ fontSize: "0.62cqw", letterSpacing: "0.28em", color: rgba(c, 0.85) }}>고유 능력</div>
+                <div className="font-black" style={{ fontSize: "0.62cqw", letterSpacing: "0.28em", color: rgba(c, 0.85) }}>{t("고유 능력")}</div>
                 <div className="truncate font-black text-white" style={{ fontSize: "1.02cqw", lineHeight: 1.2 }}>{pc.abilityName}</div>
                 <div className="truncate text-slate-300/90" style={{ fontSize: "0.78cqw", lineHeight: 1.25 }}>{pc.desc}</div>
               </div>
@@ -229,13 +241,13 @@ function HeroPanel({ pc, save, gradeLabel, onSelect, onUpgrade, onClaim }: HeroP
 
             {/* ── 성장 재료 / 해금 진행 ── */}
             {!owned ? (
-              <HeroReq label="해금 진행 — 사본" have={copies} need={need} color={c} wide />
+              <HeroReq label={t("해금 진행 — 사본")} have={copies} need={need} color={c} wide />
             ) : maxed ? (
               <div className="relative text-center font-black" style={{ padding: "0.42cqw", fontSize: "0.86cqw", letterSpacing: "0.3em", color: "#ffe9a8", background: "linear-gradient(90deg,transparent,rgba(240,180,60,0.22),transparent)", borderTop: "0.06cqw solid rgba(255,214,130,0.45)", borderBottom: "0.06cqw solid rgba(255,214,130,0.45)", textShadow: "0 0 0.6cqw rgba(255,200,90,0.7)" }}>★ MAX LEVEL ★</div>
             ) : (
               <div className="relative grid grid-cols-2" style={{ gap: "0.6cqw" }}>
-                <HeroReq label="강화 사본" have={copies} need={upCopies} color="#a78bfa" />
-                <HeroReq label="강화 골드" have={save.gold} need={upGold} color="#fbbf24" />
+                <HeroReq label={t("강화 사본")} have={copies} need={upCopies} color="#a78bfa" />
+                <HeroReq label={t("강화 골드")} have={save.gold} need={upGold} color="#fbbf24" />
               </div>
             )}
 
@@ -243,13 +255,13 @@ function HeroPanel({ pc, save, gradeLabel, onSelect, onUpgrade, onClaim }: HeroP
             <div className="relative mt-auto flex flex-col" style={{ gap: "0.5cqw" }}>
               {owned ? (
                 <>
-                  <HeroBtn variant={isSel ? "active" : "gold"} disabled={isSel} onClick={() => onSelect(pc.id)}>{isSel ? "✓ 출전 중인 영웅" : "이 영웅 선택"}</HeroBtn>
-                  <HeroBtn variant="steel" small disabled={maxed || !canUpgrade} onClick={() => onUpgrade(pc.id)}>{maxed ? "최대 강화 완료" : `강화  Lv.${lv} → ${lv + 1}`}</HeroBtn>
+                  <HeroBtn variant={isSel ? "active" : "gold"} disabled={isSel} onClick={() => onSelect(pc.id)}>{isSel ? t("✓ 출전 중인 영웅") : t("이 영웅 선택")}</HeroBtn>
+                  <HeroBtn variant="steel" small disabled={maxed || !canUpgrade} onClick={() => onUpgrade(pc.id)}>{maxed ? t("최대 강화 완료") : t("강화  Lv.{lv} → {next}", { lv, next: lv + 1 })}</HeroBtn>
                 </>
               ) : save.selectorTickets > 0 ? (
-                <HeroBtn variant="gold" onClick={() => onClaim(pc.id)}>지정 선택권으로 해금</HeroBtn>
+                <HeroBtn variant="gold" onClick={() => onClaim(pc.id)}>{t("지정 선택권으로 해금")}</HeroBtn>
               ) : (
-                <HeroBtn variant="steel" disabled onClick={() => {}}>뽑기로 사본 {need.toLocaleString()}개 모으면 해금</HeroBtn>
+                <HeroBtn variant="steel" disabled onClick={() => {}}>{t("뽑기로 사본 {n}개 모으면 해금", { n: need.toLocaleString() })}</HeroBtn>
               )}
             </div>
           </div>
@@ -288,7 +300,10 @@ function HeroStat({ icon, label, value, pct, color }: { icon: string; label: str
 function HeroReq({ label, have, need, color, wide }: { label: string; have: number; need: number; color: string; wide?: boolean }) {
   const ok = have >= need;
   const pct = need > 0 ? Math.min(100, (have / need) * 100) : 100;
-  const fmt = (n: number) => (n >= 1e8 ? `${(Math.floor(n / 1e7) / 10).toFixed(1)}억` : n >= 1e4 ? `${(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)}만` : n.toLocaleString());
+  // 억·만 단위는 한국어 전용 — 다른 언어는 K/M 축약
+  const fmt = (n: number) => getLang() === "ko"
+    ? (n >= 1e8 ? `${(Math.floor(n / 1e7) / 10).toFixed(1)}억` : n >= 1e4 ? `${(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)}만` : n.toLocaleString())
+    : (n >= 1e6 ? `${(Math.floor(n / 1e5) / 10).toFixed(1)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(n >= 1e5 ? 0 : 1)}K` : n.toLocaleString());
   return (
     <div className="relative" style={{ padding: "0.38cqw 0.6cqw 0.45cqw", background: "rgba(3,6,13,0.6)", boxShadow: "inset 0 0 0 0.06cqw rgba(148,163,184,0.2)" }}>
       <div className="flex items-baseline justify-between">

@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { TITLE_FONT, UI, IconTicket, CoinIcon } from "./mmoUi";
 import { chamfer } from "./questUi";
 import { MENU_TOUR, TUT_STEPS, TUTORIAL_REWARD, type TutStep } from "@/lib/game/tutorial";
+import { t, tj } from "@/lib/i18n";
 
 const NOISE = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.45 0 0 0 0 0.38 0 0 0 0.09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")`;
 const RIM = "linear-gradient(180deg,#c9a45c 0%,#5a4022 40%,#2a1d0e 58%,#8a6a3a 100%)"; // 청동 테
@@ -75,6 +76,10 @@ function GoalBar({ prog, need, done }: { prog: number; need: number; done: boole
 }
 const fmtProg = (st: TutStep, prog: number) => {
   const g = st.goal!; const v = g.unit === "m" || g.unit === "°" ? Math.floor(prog) : g.unit === "초" ? Math.min(g.need, Math.floor(prog * 10) / 10).toFixed(1) : Math.floor(prog);
+  // 단위가 한국어(초·회·마리)면 언어마다 어순·표기가 달라 단위별 문장으로 번역
+  if (g.unit === "초") return t("{v} / {need} 초", { v, need: g.need });
+  if (g.unit === "회") return t("{v} / {need} 회", { v, need: g.need });
+  if (g.unit === "마리") return t("{v} / {need} 마리", { v, need: g.need });
   return `${v} / ${g.need}${g.unit ? ` ${g.unit}` : ""}`;
 };
 
@@ -83,7 +88,7 @@ function DoneStamp() {
   return (
     <span className="tut-anim pointer-events-none inline-flex items-center px-2 py-[2px] text-[12px] font-bold tracking-[0.2em]"
       style={{ fontFamily: TITLE_FONT, color: "#c9e3a2", border: "1.5px solid #8fae64", borderRadius: 2, background: "rgba(40,52,26,0.55)", textShadow: "0 1px 1px #000", animation: "tut-stamp 420ms cubic-bezier(.2,1.3,.4,1) both" }}>
-      완료
+      {t("완료")}
     </span>
   );
 }
@@ -97,7 +102,7 @@ export function TutorialGuide({ index, prog, done, compact, touch, onNext, onFin
 }) {
   const st = TUT_STEPS[index]; if (!st) return null;
   const last = index === TUT_STEPS.length - 1, total = TUT_STEPS.length;
-  const text = touch && st.touch ? st.touch : st.text;
+  const title = t(st.title), text = t(touch && st.touch ? st.touch : st.text);
   const nextBtn = !st.goal || done;
 
   if (compact) return (
@@ -106,7 +111,7 @@ export function TutorialGuide({ index, prog, done, compact, touch, onNext, onFin
         <InstructorCrest size={38} />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            <span className="truncate text-[14px] tracking-[0.04em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#f0d9a6", textShadow: "0 1px 1px #000" }}>{st.title}</span>
+            <span className="truncate text-[14px] tracking-[0.04em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#f0d9a6", textShadow: "0 1px 1px #000" }}>{title}</span>
             <span className="ml-auto shrink-0 text-[11px] font-bold tabular-nums" style={{ color: UI.dim }}>{index + 1} / {total}</span>
           </div>
           <p className="line-clamp-2 text-[12px] leading-[17px]" style={{ color: "#dccdab" }}>{text}</p>
@@ -118,22 +123,22 @@ export function TutorialGuide({ index, prog, done, compact, touch, onNext, onFin
   return (
     // 터치 기기: 조이스틱·점프 단추를 가리지 않게(세로 화면은 그 위로, 가로 화면은 둘 사이로)
     <div key={index} className={`tut-anim pointer-events-none absolute bottom-3 left-1/2 z-40 w-[min(96vw,640px)] -translate-x-1/2 sm:bottom-6 ${touch ? "tut-touch" : ""}`} style={{ animation: "tut-in 360ms cubic-bezier(.2,.8,.3,1) both" }}>
-      <div className="p-[2px] drop-shadow-[0_10px_24px_rgba(0,0,0,0.7)]" style={{ clipPath: chamfer(11), background: RIM }} role="dialog" aria-label={`훈련 ${index + 1}단계 — ${st.title}`}>
+      <div className="p-[2px] drop-shadow-[0_10px_24px_rgba(0,0,0,0.7)]" style={{ clipPath: chamfer(11), background: RIM }} role="dialog" aria-label={t("훈련 {n}단계 — {title}", { n: index + 1, title })}>
         <div className="relative px-4 pb-3.5 pt-3 sm:px-5" style={{ clipPath: chamfer(10), ...FILL }}>
           {/* 머리: 교관 문장 · 이름 · 단계 */}
           <div className="flex items-start gap-3.5">
             <InstructorCrest />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <span className="text-[11px] font-bold tracking-[0.3em]" style={{ color: "#b89a66", fontFamily: TITLE_FONT }}>훈련 교관</span>
+                <span className="text-[11px] font-bold tracking-[0.3em]" style={{ color: "#b89a66", fontFamily: TITLE_FONT }}>{t("훈련 교관")}</span>
                 <span aria-hidden className="h-px flex-1" style={{ background: UI.line }} />
                 <span className="hidden sm:inline"><StepPips i={index} total={total} /></span>
                 <span className="shrink-0 text-[11px] font-bold tabular-nums" style={{ color: UI.dim }}>{index + 1} / {total}</span>
               </div>
-              <h3 className="mt-0.5 text-[19px] leading-tight tracking-[0.05em] sm:text-[21px]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#f2dcaa", textShadow: "0 -1px 0 rgba(0,0,0,0.9), 0 2px 3px rgba(0,0,0,0.7)" }}>{st.title}</h3>
+              <h3 className="mt-0.5 text-[19px] leading-tight tracking-[0.05em] sm:text-[21px]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#f2dcaa", textShadow: "0 -1px 0 rgba(0,0,0,0.9), 0 2px 3px rgba(0,0,0,0.7)" }}>{title}</h3>
               <p className="mt-1.5 text-[13.5px] leading-[21px] sm:text-[14px]" style={{ color: "#e3d5b5", textShadow: "0 1px 2px #000" }}>{text}</p>
               {!touch && st.keys && (
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">{st.keys.map((k) => <Keycap key={k} k={k} />)}</div>
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">{st.keys.map((k) => <Keycap key={k} k={t(k)} />)}</div>
               )}
             </div>
           </div>
@@ -143,7 +148,7 @@ export function TutorialGuide({ index, prog, done, compact, touch, onNext, onFin
             <div className="mt-3 border-t pt-2.5" style={{ borderColor: "#3a2f22" }}>
               <div className="mb-1.5 flex items-center gap-2 text-[12.5px]">
                 <span aria-hidden className="h-[6px] w-[6px] rotate-45" style={{ background: done ? "#a9d38c" : UI.gold }} />
-                <span className="font-bold" style={{ color: done ? "#c9e3a2" : "#e8d6ae" }}>{st.goal.label}</span>
+                <span className="font-bold" style={{ color: done ? "#c9e3a2" : "#e8d6ae" }}>{t(st.goal.label)}</span>
                 <span className="ml-auto font-bold tabular-nums" style={{ color: done ? "#c9e3a2" : "#d8c49a" }}>{fmtProg(st, prog)}</span>
                 {done && <DoneStamp />}
               </div>
@@ -154,20 +159,20 @@ export function TutorialGuide({ index, prog, done, compact, touch, onNext, onFin
           {/* 마지막 단계: 훈련 보상 */}
           {last && (
             <div className="mt-3 flex items-center gap-3 border-t pt-2.5 text-[12.5px]" style={{ borderColor: "#3a2f22" }}>
-              <span className="font-bold tracking-[0.16em]" style={{ color: "#b89a66", fontFamily: TITLE_FONT }}>훈련 보상</span>
-              <span className="flex items-center gap-1 font-bold" style={{ color: "#efe2c4" }}><IconTicket className="h-4 w-4" color="#d6b77a" />뽑기권 {TUTORIAL_REWARD.tickets}</span>
-              <span className="flex items-center gap-1 font-bold" style={{ color: "#efe2c4" }}><CoinIcon className="h-4 w-4" />골드 {TUTORIAL_REWARD.gold.toLocaleString()}</span>
+              <span className="font-bold tracking-[0.16em]" style={{ color: "#b89a66", fontFamily: TITLE_FONT }}>{t("훈련 보상")}</span>
+              <span className="flex items-center gap-1 font-bold" style={{ color: "#efe2c4" }}><IconTicket className="h-4 w-4" color="#d6b77a" />{t("뽑기권 {n}", { n: TUTORIAL_REWARD.tickets })}</span>
+              <span className="flex items-center gap-1 font-bold" style={{ color: "#efe2c4" }}><CoinIcon className="h-4 w-4" />{t("골드 {n}", { n: TUTORIAL_REWARD.gold.toLocaleString() })}</span>
             </div>
           )}
 
           {/* 다음 */}
           {nextBtn && (
             <div className="mt-3 flex items-center justify-end gap-2">
-              {!touch && <span className="flex items-center gap-1.5 text-[11.5px] font-bold" style={{ color: UI.dim }}><Keycap k="Enter" small /> 로 넘기기</span>}
+              {!touch && <span className="flex items-center gap-1.5 text-[11.5px] font-bold" style={{ color: UI.dim }}>{tj("{key} 로 넘기기", { key: <Keycap k="Enter" small /> })}</span>}
               <button type="button" onClick={last ? onFinish : onNext}
                 className="pointer-events-auto relative inline-flex items-center gap-2 px-5 py-1.5 text-[14px] font-bold tracking-[0.08em] transition hover:brightness-115 active:translate-y-px"
                 style={{ fontFamily: TITLE_FONT, color: "#f7e8c4", clipPath: chamfer(5), background: "linear-gradient(180deg,#8a6634 0%,#6a4c24 48%,#4a3416 100%)", boxShadow: "inset 0 1px 0 rgba(255,240,210,0.25), inset 0 -2px 0 rgba(0,0,0,0.35)", textShadow: "0 1px 1px #000" }}>
-                {last ? "훈련 마치기" : done ? "바로 다음으로" : "다음"}
+                {last ? t("훈련 마치기") : done ? t("바로 다음으로") : t("다음")}
                 <svg viewBox="0 0 10 10" className="h-2.5 w-2.5" aria-hidden><path d="M2 1l5 4-5 4z" fill="#f0d9a6" /></svg>
               </button>
             </div>
@@ -179,14 +184,14 @@ export function TutorialGuide({ index, prog, done, compact, touch, onNext, onFin
 }
 
 /** 화면 위 가운데 「튜토리얼 건너뛰기」 — 비회원 체험판도 같은 모양(label·z 만 바꿔서) 쓴다 */
-export function TutSkipButton({ onClick, label = "튜토리얼 건너뛰기", z = "z-30" }: { onClick: () => void; label?: string; z?: "z-30" | "z-[70]" }) {
+export function TutSkipButton({ onClick, label, z = "z-30" }: { onClick: () => void; label?: string; z?: "z-30" | "z-[70]" }) {
   return (
     <button type="button" onClick={onClick}
       // 좁은·중간 화면: 왼쪽 위 유닛 프레임 바로 아래 / 넓은 화면(lg): 위 가운데
       className={`pointer-events-auto absolute left-1.5 top-[92px] ${z} p-[1px] transition hover:brightness-125 sm:left-3 sm:top-[136px] lg:left-1/2 lg:top-3 lg:-translate-x-1/2`}
       style={{ clipPath: chamfer(6), background: "linear-gradient(180deg,#7a6440,#2a1d0e)" }}>
       <span className="flex items-center gap-2 px-3.5 py-1.5 text-[12.5px] font-bold tracking-[0.1em]" style={{ clipPath: chamfer(5), background: "rgba(14,11,8,0.88)", color: "#e0cfa6", fontFamily: TITLE_FONT }}>
-        {label}
+        {label ?? t("튜토리얼 건너뛰기")}
         <svg viewBox="0 0 14 10" className="h-2.5 w-3.5" aria-hidden><path d="M1 1l4.5 4L1 9zM7 1l4.5 4L7 9z" fill="#b89a66" /><path d="M12.6 1v8" stroke="#b89a66" strokeWidth="1.4" /></svg>
       </span>
     </button>
@@ -201,20 +206,20 @@ export function TutSkipConfirm({ onSkip, onCancel }: { onSkip: () => void; onCan
     return () => window.removeEventListener("keydown", k, true);
   }, [onCancel]);
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 px-4" role="dialog" aria-modal aria-label="튜토리얼 건너뛰기">
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 px-4" role="dialog" aria-modal aria-label={t("튜토리얼 건너뛰기")}>
       <div className="tut-anim w-full max-w-[400px] p-[2px] drop-shadow-[0_14px_30px_rgba(0,0,0,0.75)]" style={{ clipPath: chamfer(12), background: RIM, animation: "tut-in 260ms ease-out both" }}>
         <div className="px-6 pb-5 pt-5 text-center" style={{ clipPath: chamfer(11), ...FILL }}>
           <div className="flex justify-center"><InstructorCrest size={50} /></div>
-          <h3 className="mt-3 text-[20px] tracking-[0.06em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#f2dcaa", textShadow: "0 2px 3px rgba(0,0,0,0.7)" }}>훈련을 건너뛸까?</h3>
+          <h3 className="mt-3 text-[20px] tracking-[0.06em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#f2dcaa", textShadow: "0 2px 3px rgba(0,0,0,0.7)" }}>{t("훈련을 건너뛸까?")}</h3>
           <p className="mt-2 text-[13.5px] leading-[21px]" style={{ color: "#dccdab" }}>
-            끝까지 마치면 <b style={{ color: "#f0d9a6" }}>뽑기권 {TUTORIAL_REWARD.tickets}장 · 골드 {TUTORIAL_REWARD.gold.toLocaleString()}</b>을 준다.<br />
-            건너뛰어도 가이드에서 언제든 다시 훈련할 수 있다.
+            {tj("끝까지 마치면 {reward}을 준다.", { reward: <b style={{ color: "#f0d9a6" }}>{t("뽑기권 {n}장 · 골드 {gold}", { n: TUTORIAL_REWARD.tickets, gold: TUTORIAL_REWARD.gold.toLocaleString() })}</b> })}<br />
+            {t("건너뛰어도 가이드에서 언제든 다시 훈련할 수 있다.")}
           </p>
           <div className="mt-5 grid grid-cols-2 gap-2.5">
             <button type="button" onClick={onCancel} className="py-2 text-[14px] font-bold tracking-[0.06em] transition hover:brightness-115 active:translate-y-px"
-              style={{ fontFamily: TITLE_FONT, color: "#f7e8c4", clipPath: chamfer(5), background: "linear-gradient(180deg,#8a6634 0%,#6a4c24 48%,#4a3416 100%)", boxShadow: "inset 0 1px 0 rgba(255,240,210,0.25)", textShadow: "0 1px 1px #000" }}>계속 훈련하기</button>
+              style={{ fontFamily: TITLE_FONT, color: "#f7e8c4", clipPath: chamfer(5), background: "linear-gradient(180deg,#8a6634 0%,#6a4c24 48%,#4a3416 100%)", boxShadow: "inset 0 1px 0 rgba(255,240,210,0.25)", textShadow: "0 1px 1px #000" }}>{t("계속 훈련하기")}</button>
             <button type="button" onClick={onSkip} className="py-2 text-[14px] font-bold tracking-[0.06em] transition hover:brightness-125 active:translate-y-px"
-              style={{ fontFamily: TITLE_FONT, color: "#e2dccd", clipPath: chamfer(5), background: "linear-gradient(180deg,#45423d 0%,#2f2d29 50%,#201f1c 100%)", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.12)", textShadow: "0 1px 1px #000" }}>건너뛰기</button>
+              style={{ fontFamily: TITLE_FONT, color: "#e2dccd", clipPath: chamfer(5), background: "linear-gradient(180deg,#45423d 0%,#2f2d29 50%,#201f1c 100%)", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.12)", textShadow: "0 1px 1px #000" }}>{t("건너뛰기")}</button>
           </div>
         </div>
       </div>
@@ -323,7 +328,7 @@ export function MenuTour({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-[85]" role="dialog" aria-modal aria-label="메뉴 안내">
+    <div className="fixed inset-0 z-[85]" role="dialog" aria-modal aria-label={t("메뉴 안내")}>
       <TutStyles />
       {/* 어둠 + 비춘 구멍(테두리 그림자로 나머지를 덮음) — 클릭은 바닥 막이가 받는다 */}
       <div className="absolute inset-0" onClick={(e) => e.stopPropagation()} style={{ background: box ? "transparent" : "rgba(4,3,2,0.72)" }} />
@@ -337,22 +342,22 @@ export function MenuTour({ onDone }: { onDone: () => void }) {
       <div key={i} className="tut-anim absolute p-[2px] drop-shadow-[0_12px_26px_rgba(0,0,0,0.75)]" style={{ ...pos, width: W, clipPath: chamfer(10), background: RIM, animation: "tut-in 280ms ease-out both" }}>
         <div className="px-4 pb-3.5 pt-3" style={{ clipPath: chamfer(9), ...FILL }}>
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold tracking-[0.28em]" style={{ color: "#b89a66", fontFamily: TITLE_FONT }}>메뉴 안내</span>
+            <span className="text-[11px] font-bold tracking-[0.28em]" style={{ color: "#b89a66", fontFamily: TITLE_FONT }}>{t("메뉴 안내")}</span>
             <span aria-hidden className="h-px flex-1" style={{ background: UI.line }} />
             <span className="text-[11px] font-bold tabular-nums" style={{ color: UI.dim }}>{i + 1} / {MENU_TOUR.length}</span>
           </div>
-          <h3 className="mt-1 text-[19px] tracking-[0.05em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#f2dcaa", textShadow: "0 2px 3px rgba(0,0,0,0.7)" }}>{st.title}</h3>
-          <p className="mt-1.5 text-[13.5px] leading-[21px]" style={{ color: "#e3d5b5" }}>{st.text}</p>
+          <h3 className="mt-1 text-[19px] tracking-[0.05em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#f2dcaa", textShadow: "0 2px 3px rgba(0,0,0,0.7)" }}>{t(st.title)}</h3>
+          <p className="mt-1.5 text-[13.5px] leading-[21px]" style={{ color: "#e3d5b5" }}>{t(st.text)}</p>
           <div className="mt-3 flex items-center gap-2">
-            {!last && <button type="button" onClick={onDone} className="text-[12px] font-bold underline-offset-4 transition hover:underline" style={{ color: UI.dim }}>안내 건너뛰기</button>}
+            {!last && <button type="button" onClick={onDone} className="text-[12px] font-bold underline-offset-4 transition hover:underline" style={{ color: UI.dim }}>{t("안내 건너뛰기")}</button>}
             <span className="ml-auto" />
             {i > 0 && (
               <button type="button" onClick={prev} className="px-3.5 py-1.5 text-[13px] font-bold tracking-[0.06em] transition hover:brightness-125"
-                style={{ fontFamily: TITLE_FONT, color: "#e2dccd", clipPath: chamfer(5), background: "linear-gradient(180deg,#45423d 0%,#2f2d29 50%,#201f1c 100%)", textShadow: "0 1px 1px #000" }}>이전</button>
+                style={{ fontFamily: TITLE_FONT, color: "#e2dccd", clipPath: chamfer(5), background: "linear-gradient(180deg,#45423d 0%,#2f2d29 50%,#201f1c 100%)", textShadow: "0 1px 1px #000" }}>{t("이전")}</button>
             )}
             <button type="button" onClick={next} autoFocus className="px-4 py-1.5 text-[13px] font-bold tracking-[0.06em] transition hover:brightness-115 active:translate-y-px"
               style={{ fontFamily: TITLE_FONT, color: "#f7e8c4", clipPath: chamfer(5), background: "linear-gradient(180deg,#8a6634 0%,#6a4c24 48%,#4a3416 100%)", boxShadow: "inset 0 1px 0 rgba(255,240,210,0.25)", textShadow: "0 1px 1px #000" }}>
-              {last ? "모험 시작" : "다음"}
+              {last ? t("모험 시작") : t("다음")}
             </button>
           </div>
         </div>

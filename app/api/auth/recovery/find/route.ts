@@ -12,5 +12,5 @@ export async function POST(req: Request) {
     const acc = await findByRecoveryCode(b.code);
     if (!acc) return fail("복구 코드가 올바르지 않습니다.", 404);
     return Response.json({ username: acc.username, displayName: acc.display_name });
-  } catch (e) { console.error("recovery find failed:", e); return fail(`아이디 찾기 실패 — ${dbErrorReason(e)}`, 500); }
+  } catch (e) { console.error("recovery find failed:", e); return fail("아이디 찾기 실패" + " — " + dbErrorReason(e), 500); } // 앞뒤를 클라이언트가 따로 t()
 }

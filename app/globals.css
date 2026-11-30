@@ -19,6 +19,12 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* ───────── 다국어 ─────────
+   keep-all(어절 단위 줄바꿈)은 한국어 전용 — 띄어쓰기가 없는 중국어·일본어에선 줄이 안 바뀌어 넘치므로 해제 */
+html[data-lang="zh"] *, html[data-lang="ja"] * { word-break: normal !important; overflow-wrap: anywhere; }
+/* 아랍어: 레이아웃은 ltr 로 두고(게임 HUD 보호) 문장 단위로 방향을 자동 판단해 오른쪽→왼쪽으로 읽히게 */
+html[data-lang="ar"] :where(p, li, h1, h2, h3, h4, h5, h6, label, dd, dt, td, th, blockquote, figcaption) { unicode-bidi: plaintext; }
+
 /* Hide scrollbars on in-app scroll panes but keep scrolling */
 .scroll-slim::-webkit-scrollbar { width: 6px; height: 6px; }
 .scroll-slim::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 9999px; }

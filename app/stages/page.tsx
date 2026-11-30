@@ -3,13 +3,19 @@ import Link from "next/link";
 import InfoPage from "../_components/InfoPage";
 import { SITE_NAME } from "@/lib/site";
 import { STAGES } from "@/lib/game/content3d";
+import { getT } from "@/lib/i18n/server";
+import type { Lang } from "@/lib/i18n/core";
 
-export const metadata: Metadata = {
-  title: `스테이지 8개 | ${SITE_NAME}`,
-  description: "팬더스의 8개 스테이지 지형과 랜드마크, 스테이지 보스의 기술과 공략 팁을 정리했습니다.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getT();
+  return {
+    title: t("스테이지 8개 | {name}", { name: t(SITE_NAME) }),
+    description: t("팬더스의 8개 스테이지 지형과 랜드마크, 스테이지 보스의 기술과 공략 팁을 정리했습니다."),
+  };
+}
 
 // 스테이지별 지형·보스 설명(직접 작성). 키 = content3d STAGES의 id
+// land·tip 은 이 페이지 사전(pages2), boss·skills 는 엔진 보스 데이터와 같은 이름이라 엔진 사전 번역을 쓴다
 const INFO: Record<string, { land: string; boss: string; skills: string[]; tip: string }> = {
   plain: {
     land: "안개 낀 고대 숲이에요. 시작 지점은 들꽃이 핀 초원이고, 북쪽으로 판석이 깔린 참배로를 따라가면 거대한 기사 석상 두 개가 지키는 성소가 나옵니다. 동쪽 언덕엔 녹색 룬이 빛나는 환상열석이, 서쪽엔 가시덩굴이 감긴 돌 아치가 있어요. 스테이지 선택 화면의 그림을 보고 최대한 비슷하게 만들려고 했습니다.",
@@ -55,43 +61,46 @@ const INFO: Record<string, { land: string; boss: string; skills: string[]; tip: 
 
 const DIFF = ["", "쉬움", "보통", "어려움", "매우 어려움"];
 
-export default function StagesPage() {
+// 「이름」 인용부호·목록 구분자 — 언어별 표기
+const quote = (lang: Lang, s: string) => (lang === "en" ? `“${s}”` : lang === "ar" ? `«${s}»` : `「${s}」`);
+const listSep = (lang: Lang) => (lang === "zh" || lang === "ja" ? "、" : lang === "ar" ? "، " : ", ");
+
+export default async function StagesPage() {
+  const { t, tj, lang } = await getT();
   return (
-    <InfoPage title="스테이지 8개">
+    <InfoPage title={t("스테이지 8개")}>
       <p>
-        게임 시작을 누르면 스테이지 8개 중 하나를 골라 들어갈 수 있어요. 스테이지마다 지형이랑 랜드마크를 완전히 다르게 만들었고,
-        끝에 나오는 보스도 전부 다릅니다. 처음엔 초원 평원만 열려 있고, 보스를 잡으면 다음 스테이지가 열려요.
+        {t("게임 시작을 누르면 스테이지 8개 중 하나를 골라 들어갈 수 있어요. 스테이지마다 지형이랑 랜드마크를 완전히 다르게 만들었고, 끝에 나오는 보스도 전부 다릅니다. 처음엔 초원 평원만 열려 있고, 보스를 잡으면 다음 스테이지가 열려요.")}
       </p>
-      <h2>공통 진행 방식</h2>
+      <h2>{t("공통 진행 방식")}</h2>
       <p>
-        들어가면 몬스터가 사방에서 몰려옵니다. 40초마다 중간보스가 나오는데, 잡으면 열쇠를 떨어뜨려요. 맵 곳곳에 있는 보물상자를
-        열쇠로 열면 특성을 하나 더 받을 수 있고, 가끔 나오는 골드 상자에선 캐릭터 전용 전설 특성을 고를 수 있어요. 대신 골드 상자를
-        여는 순간 필드에 있는 적들이 두 배로 강해지니까, 체력이 넉넉할 때 여는 걸 추천합니다. 5분을 버티면 스테이지 보스가 등장하고,
-        보스를 쓰러뜨리면 포탈이 열려서 다음 챕터로 넘어갑니다. 포탈을 타면 체력이 40% 회복돼요.
+        {t("들어가면 몬스터가 사방에서 몰려옵니다. 40초마다 중간보스가 나오는데, 잡으면 열쇠를 떨어뜨려요. 맵 곳곳에 있는 보물상자를 열쇠로 열면 특성을 하나 더 받을 수 있고, 가끔 나오는 골드 상자에선 캐릭터 전용 전설 특성을 고를 수 있어요. 대신 골드 상자를 여는 순간 필드에 있는 적들이 두 배로 강해지니까, 체력이 넉넉할 때 여는 걸 추천합니다. 5분을 버티면 스테이지 보스가 등장하고, 보스를 쓰러뜨리면 포탈이 열려서 다음 챕터로 넘어갑니다. 포탈을 타면 체력이 40% 회복돼요.")}
       </p>
       <p>
-        바위나 기둥, 석상 같은 지형물은 몸으로 통과할 수 없고, 낮은 건 점프해서 위에 올라설 수 있어요. 적에게 둘러싸였을 때 바위 위로
-        올라가거나 좁은 길목으로 끌고 가면 훨씬 편하게 싸울 수 있습니다.
+        {t("바위나 기둥, 석상 같은 지형물은 몸으로 통과할 수 없고, 낮은 건 점프해서 위에 올라설 수 있어요. 적에게 둘러싸였을 때 바위 위로 올라가거나 좁은 길목으로 끌고 가면 훨씬 편하게 싸울 수 있습니다.")}
       </p>
 
       {STAGES.map((s, i) => {
         const d = INFO[s.id]; if (!d) return null;
+        const boss = t(d.boss);
         return (
           <section key={s.id}>
-            <h2>{i + 1}. {s.name}</h2>
-            <p><small>난이도 {DIFF[s.difficulty]} · {s.startChapter}챕터부터 시작 · 스테이지 보스 「{d.boss}」</small></p>
-            <p>{d.land}</p>
-            <h3>보스 — {d.boss}</h3>
-            <p>{d.boss}는 10초마다 기술을 씁니다: {d.skills.map((k) => `「${k}」`).join(", ")}. 체력이 절반 아래로 떨어지면 각성해서 기술을 더 자주 써요.</p>
-            <p>{d.tip}</p>
+            <h2>{i + 1}. {t(s.name)}</h2>
+            <p><small>{t("난이도 {diff} · {ch}챕터부터 시작 · 스테이지 보스 「{boss}」", { diff: t(DIFF[s.difficulty]), ch: s.startChapter, boss })}</small></p>
+            <p>{t(d.land)}</p>
+            <h3>{t("보스 — {boss}", { boss })}</h3>
+            <p>{t("{boss}는 10초마다 기술을 씁니다: {skills}. 체력이 절반 아래로 떨어지면 각성해서 기술을 더 자주 써요.", { boss, skills: d.skills.map((k) => quote(lang, t(k))).join(listSep(lang)) })}</p>
+            <p>{t(d.tip)}</p>
           </section>
         );
       })}
 
-      <h2>스테이지가 끝나면</h2>
+      <h2>{t("스테이지가 끝나면")}</h2>
       <p>
-        8개를 다 깨면 끝나는 게 아니라, 쓰러질 때까지 다음 챕터가 계속 이어지고 적도 점점 강해집니다. 얼마나 멀리 가는지 보고 싶다면
-        <Link href="/survival"> 오래 생존하기</Link> 모드도 해 보세요. 캐릭터별 특징은 <Link href="/characters">캐릭터 10종</Link>에 정리해 뒀습니다.
+        {tj("8개를 다 깨면 끝나는 게 아니라, 쓰러질 때까지 다음 챕터가 계속 이어지고 적도 점점 강해집니다. 얼마나 멀리 가는지 보고 싶다면 {survival} 모드도 해 보세요. 캐릭터별 특징은 {characters}에 정리해 뒀습니다.", {
+          survival: <Link href="/survival">{t("오래 생존하기")}</Link>,
+          characters: <Link href="/characters">{t("캐릭터 10종")}</Link>,
+        })}
       </p>
     </InfoPage>
   );

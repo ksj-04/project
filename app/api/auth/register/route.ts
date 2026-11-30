@@ -34,6 +34,7 @@ export async function POST(req: Request) {
     // 확인과 저장 사이에 다른 사람이 먼저 가져간 경우(DB UNIQUE 제약) — 어느 쪽이 겹쳤는지 알려 준다
     if (/unique|duplicate/i.test(msg)) return fail(/display_ci/i.test(msg) ? "이미 사용 중인 유저이름입니다." : /username_ci/i.test(msg) ? "이미 사용 중인 아이디입니다." : "이미 사용 중인 아이디 또는 유저이름입니다.", 409);
     console.error("register failed:", e);
-    return fail(`회원가입에 실패했습니다 — ${dbErrorReason(e)}`, 500);
+    // 「무엇 — 원인」 형식: 클라이언트(lib/game/auth3d serverError)가 앞뒤를 따로 t() 한다
+    return fail("회원가입에 실패했습니다" + " — " + dbErrorReason(e), 500);
   }
 }

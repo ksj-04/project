@@ -13,12 +13,13 @@ import {
   BRACKETS, BOARD_NAME, CHALLENGE_LEVEL, bracketOf, challengeFor,
   type ChallengeMod, type ModGlyph, type ModKind, type Standing, type WeeklyBoard, type WeeklyChallenge, type WeeklyStatus,
 } from "@/lib/game/weekly";
+import { t } from "@/lib/i18n";
 
 const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const GRADE_LINE: Record<Grade, string> = { common: "#b9c0c8", epic: "#b79be0", legendary: "#e0b862", mythic: "#e07a78" };
 const KIND_TONE: Record<ModKind, { label: string; text: string; tag: string; tagBorder: string }> = {
-  curse: { label: "저주", text: "#e3a48e", tag: "linear-gradient(180deg,#5a1a12,#2a0806)", tagBorder: "#8a3a28" },
-  bless: { label: "축복", text: "#a9cfb4", tag: "linear-gradient(180deg,#1d4238,#0a1c17)", tagBorder: "#3f7a66" },
+  curse: { label: t("저주"), text: "#e3a48e", tag: "linear-gradient(180deg,#5a1a12,#2a0806)", tagBorder: "#8a3a28" },
+  bless: { label: t("축복"), text: "#a9cfb4", tag: "linear-gradient(180deg,#1d4238,#0a1c17)", tagBorder: "#3f7a66" },
 };
 const hasReward = (r: Reward) => Object.values(r).some((v) => (v ?? 0) > 0);
 
@@ -209,7 +210,7 @@ function Countdown({ className = "" }: { className?: string }) {
   return (
     <div className={`flex items-center gap-2 px-3 py-1.5 ${className}`} style={{ background: "linear-gradient(180deg,#070605,#14110d)", boxShadow: "inset 0 1px 3px rgba(0,0,0,0.95), inset 0 -1px 0 rgba(255,225,170,0.07)" }}>
       <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke={UI.gold} strokeWidth="1.6" strokeLinecap="round" aria-hidden><path d="M6 3h12M6 21h12M7.5 3c0 4.5 4.5 6 4.5 9s-4.5 4.5-4.5 9M16.5 3c0 4.5-4.5 6-4.5 9s4.5 4.5 4.5 9" /><path d="M9.5 18.5h5" /></svg>
-      <span className="text-[11px] font-bold" style={{ color: UI.dim }}>시련 종료까지</span>
+      <span className="text-[11px] font-bold" style={{ color: UI.dim }}>{t("시련 종료까지")}</span>
       <span className="ml-auto text-[13px] font-bold tabular-nums tracking-wide" style={{ color: "#f1ddb0", textShadow: "0 1px 0 #000" }}>{remainText(ready, msToNextWeek(now), fmtRemain)}</span>
     </div>
   );
@@ -228,20 +229,20 @@ function TrialBanner({ ch, height = 168, big = false }: { ch: WeeklyChallenge; h
       <div className="absolute inset-x-0 top-0 h-px" style={{ background: "linear-gradient(90deg,transparent,rgba(240,215,156,0.5),transparent)" }} />
       {/* 회차 표식 — 노치 철판 */}
       <div className="absolute left-0 top-3 flex items-center pl-3 pr-4 py-1" style={{ clipPath: "polygon(0 0, 100% 0, calc(100% - 8px) 50%, 100% 100%, 0 100%)", background: "linear-gradient(180deg,rgba(58,15,8,0.95),rgba(30,8,4,0.95))", boxShadow: "inset 0 1px 0 rgba(255,200,160,0.2)" }}>
-        <span className="text-[11px] font-bold tracking-[0.18em]" style={{ color: "#f0cfa0", fontFamily: TITLE_FONT }}>제 {ch.no}회 시련</span>
+        <span className="text-[11px] font-bold tracking-[0.18em]" style={{ color: "#f0cfa0", fontFamily: TITLE_FONT }}>{t("제 {n}회 시련", { n: ch.no })}</span>
       </div>
       <div className="absolute right-3 top-3 text-[11px] font-bold tracking-wider" style={{ color: "#d8c8a4", textShadow: "0 1px 2px #000" }}>{ch.label}</div>
 
       <div className="absolute inset-x-3 bottom-3 flex items-end gap-3">
         <div className="flex flex-col items-center">
           <HeroCrest heroId={ch.heroId} size={big ? 84 : 66} />
-          <span className="-mt-2 relative px-2 py-px text-[10px] font-bold tracking-[0.12em]" style={{ clipPath: chamfer(3), background: "linear-gradient(180deg,#5a4426,#2a1d0e)", color: "#f0d79c", boxShadow: "inset 0 1px 0 rgba(255,230,180,0.25)" }}>지정 영웅</span>
+          <span className="-mt-2 relative px-2 py-px text-[10px] font-bold tracking-[0.12em]" style={{ clipPath: chamfer(3), background: "linear-gradient(180deg,#5a4426,#2a1d0e)", color: "#f0d79c", boxShadow: "inset 0 1px 0 rgba(255,230,180,0.25)" }}>{t("지정 영웅")}</span>
         </div>
         <div className="min-w-0 flex-1 pb-0.5">
           <h3 className={`${big ? "text-[30px]" : "text-[23px]"} leading-tight tracking-[0.06em]`} style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#f3dfb2", textShadow: "0 -1px 0 rgba(0,0,0,0.9), 0 1px 0 rgba(255,236,200,0.15), 0 3px 8px rgba(0,0,0,0.95)" }}>{ch.title}</h3>
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px]">
-            <span className="truncate font-bold" style={{ color: GRADE_LINE[c.grade], textShadow: "0 1px 2px #000" }}>{c.name}</span>
-            <span className="shrink-0" style={{ color: "#c9bb9a", textShadow: "0 1px 2px #000" }}>· 강화 Lv.{CHALLENGE_LEVEL}</span>
+            <span className="truncate font-bold" style={{ color: GRADE_LINE[c.grade], textShadow: "0 1px 2px #000" }}>{t(c.name)}</span>
+            <span className="shrink-0" style={{ color: "#c9bb9a", textShadow: "0 1px 2px #000" }}>· {t("강화 Lv.{n}", { n: CHALLENGE_LEVEL })}</span>
           </div>
         </div>
       </div>
@@ -251,18 +252,18 @@ function TrialBanner({ ch, height = 168, big = false }: { ch: WeeklyChallenge; h
 
 /** 시련 한 줄(메달리온 + 이름 + 효과) — 마우스를 올리면 설정 문구 */
 function ModCell({ mod }: { mod: ChallengeMod }) {
-  const t = KIND_TONE[mod.kind];
+  const tone = KIND_TONE[mod.kind];
   return (
     <div className="group relative flex min-w-0 flex-col items-center text-center">
-      <span className="mb-1 px-1.5 py-px text-[9px] font-bold tracking-[0.25em]" style={{ clipPath: chamfer(2), background: t.tag, color: t.text, boxShadow: `inset 0 0 0 1px ${t.tagBorder}` }}>{t.label}</span>
+      <span className="mb-1 px-1.5 py-px text-[9px] font-bold tracking-[0.25em]" style={{ clipPath: chamfer(2), background: tone.tag, color: tone.text, boxShadow: `inset 0 0 0 1px ${tone.tagBorder}` }}>{tone.label}</span>
       <ModMedallion glyph={mod.id} kind={mod.kind} size={50} />
       <span className="mt-1 text-[12px] font-bold leading-tight" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{mod.name}</span>
-      <span className="mt-0.5 text-[10.5px] leading-[13px]" style={{ color: t.text }}>{mod.effect}</span>
+      <span className="mt-0.5 text-[10.5px] leading-[13px]" style={{ color: tone.text }}>{mod.effect}</span>
       {/* 툴팁 */}
       <span className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-1 w-44 -translate-x-1/2 px-3 py-2 text-left opacity-0 transition-opacity duration-150 group-hover:opacity-100"
         style={{ clipPath: chamfer(4), backgroundColor: "#15110c", backgroundImage: NOISE, boxShadow: "inset 0 0 0 1px #6a5230" }}>
         <span className="block text-[12px] font-bold" style={{ color: "#f0d79c", fontFamily: TITLE_FONT }}>{mod.name}</span>
-        <span className="mt-0.5 block text-[11px]" style={{ color: t.text }}>{mod.effect}</span>
+        <span className="mt-0.5 block text-[11px]" style={{ color: tone.text }}>{mod.effect}</span>
         <span className="mt-1 block text-[11px] italic leading-4" style={{ color: UI.dim }}>“{mod.lore}”</span>
       </span>
     </div>
@@ -284,8 +285,8 @@ export function WeeklyChallengeCard({ ch, status, records, me, onEnter, onDetail
       {/* 머리판 */}
       <div className="flex h-10 items-center gap-2 border-b px-4" style={{ borderColor: "#3f3322", background: "linear-gradient(180deg,rgba(66,52,34,0.95),rgba(26,21,15,0.95))" }}>
         <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke={UI.gold} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3.5 17.5L2.5 7.5l5 4 4.5-6.5 4.5 6.5 5-4-1 10z" /><path d="M3.5 20.5h17" /></svg>
-        <span className="text-[16px] tracking-[0.14em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#e7cf9c", textShadow: "0 1px 0 #000" }}>주간 도전</span>
-        <span className="ml-auto text-[11px] font-bold" style={{ color: UI.dim }}>오래 생존하기 전용</span>
+        <span className="text-[16px] tracking-[0.14em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#e7cf9c", textShadow: "0 1px 0 #000" }}>{t("주간 도전")}</span>
+        <span className="ml-auto text-[11px] font-bold" style={{ color: UI.dim }}>{t("오래 생존하기 전용")}</span>
       </div>
 
       {settle && (
@@ -293,10 +294,10 @@ export function WeeklyChallengeCard({ ch, status, records, me, onEnter, onDetail
           style={{ borderColor: "#5f4b2e", background: "linear-gradient(90deg,rgba(122,90,40,0.45),rgba(40,30,16,0.2))" }}>
           <IronChest size={30} tier={1} />
           <span className="min-w-0 flex-1">
-            <span className="block text-[12px] font-bold" style={{ color: "#f1ddb0", fontFamily: TITLE_FONT }}>지난주 정산 보상 도착</span>
-            <span className="block truncate text-[11px]" style={{ color: UI.dim }}>순위에 따른 보상을 받으세요</span>
+            <span className="block text-[12px] font-bold" style={{ color: "#f1ddb0", fontFamily: TITLE_FONT }}>{t("지난주 정산 보상 도착")}</span>
+            <span className="block truncate text-[11px]" style={{ color: UI.dim }}>{t("순위에 따른 보상을 받으세요")}</span>
           </span>
-          <span className="text-[12px] font-bold" style={{ color: UI.gold }}>받기 ›</span>
+          <span className="text-[12px] font-bold" style={{ color: UI.gold }}>{t("받기 ›")}</span>
         </button>
       )}
 
@@ -307,7 +308,7 @@ export function WeeklyChallengeCard({ ch, status, records, me, onEnter, onDetail
       <div className="grid grid-cols-3 gap-1 px-3 pb-2 pt-3">
         {ch.mods.map((m) => <ModCell key={m.id} mod={m} />)}
       </div>
-      <p className="px-4 pb-1 text-center text-[10.5px] leading-4" style={{ color: UI.faint }}>개인 룬 미적용 · 영웅 강화 Lv.{CHALLENGE_LEVEL} 고정 · 모두 같은 조건</p>
+      <p className="px-4 pb-1 text-center text-[10.5px] leading-4" style={{ color: UI.faint }}>{t("개인 룬 미적용 · 영웅 강화 Lv.{n} 고정 · 모두 같은 조건", { n: CHALLENGE_LEVEL })}</p>
 
       <Divider className="mx-4 my-2" />
 
@@ -316,19 +317,19 @@ export function WeeklyChallengeCard({ ch, status, records, me, onEnter, onDetail
         {mine ? (
           <>
             <div className="min-w-0">
-              <div className="text-[11px] font-bold" style={{ color: "#b89a66" }}>나의 최고 기록</div>
+              <div className="text-[11px] font-bold" style={{ color: "#b89a66" }}>{t("나의 최고 기록")}</div>
               <div className="mt-0.5 text-[26px] font-bold tabular-nums leading-none" style={{ color: "#f3e6c6", textShadow: "0 2px 3px #000" }}>{fmtTime(mine.best)}</div>
-              <div className="mt-1 whitespace-nowrap text-[12px] font-bold tabular-nums" style={{ color: UI.text }}>{mine.rank}위<span style={{ color: UI.dim }}> / {mine.total}명</span></div>
+              <div className="mt-1 whitespace-nowrap text-[12px] font-bold tabular-nums" style={{ color: UI.text }}>{t("{n}위", { n: mine.rank })}<span style={{ color: UI.dim }}> / {t("{n}명", { n: mine.total })}</span></div>
             </div>
             <div className="flex flex-col items-end gap-1 text-right">
-              <div className="text-[10.5px] font-bold" style={{ color: UI.gold }}>{br ? `${br.label} 보상` : "예상 보상"}</div>
+              <div className="text-[10.5px] font-bold" style={{ color: UI.gold }}>{br ? t("{label} 보상", { label: br.label }) : t("예상 보상")}</div>
               {br && <RewardList reward={br.reward} size={16} className="max-w-[150px] justify-end [&_span]:!text-[11.5px]" />}
             </div>
           </>
         ) : (
           <div className="col-span-2 py-1 text-center">
-            <div className="text-[13px] font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>아직 이번 주 기록이 없습니다</div>
-            <div className="mt-0.5 text-[11px]" style={{ color: UI.dim }}>한 번만 도전해도 참가 보상을 받습니다</div>
+            <div className="text-[13px] font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{t("아직 이번 주 기록이 없습니다")}</div>
+            <div className="mt-0.5 text-[11px]" style={{ color: UI.dim }}>{t("한 번만 도전해도 참가 보상을 받습니다")}</div>
           </div>
         )}
       </div>
@@ -336,22 +337,22 @@ export function WeeklyChallengeCard({ ch, status, records, me, onEnter, onDetail
       {/* 상위 3명 */}
       <div className="px-3 pt-2">
         {rows.length === 0 ? (
-          <div className="py-2 text-center text-[11px]" style={{ color: UI.faint }}>이번 주 첫 기록의 주인공이 되세요</div>
+          <div className="py-2 text-center text-[11px]" style={{ color: UI.faint }}>{t("이번 주 첫 기록의 주인공이 되세요")}</div>
         ) : rows.slice(0, 3).map((r, i) => (
           <div key={r.username} className="flex items-center gap-2 border-b py-1.5 last:border-b-0" style={{ borderColor: "rgba(255,255,255,0.05)" }}>
             <RankCoin rank={i + 1} size={24} />
             <Slot size={26}><EmblemArt src={charEmblem(r.charId)} className="h-full w-full" /></Slot>
-            <span className="min-w-0 flex-1 truncate text-[12.5px] font-bold" style={{ color: r.username === me ? "#f1ddb0" : UI.text }}>{r.displayName}{r.username === me && <span className="ml-1 text-[10px]" style={{ color: UI.gold }}>나</span>}</span>
+            <span className="min-w-0 flex-1 truncate text-[12.5px] font-bold" style={{ color: r.username === me ? "#f1ddb0" : UI.text }}>{r.displayName}{r.username === me && <span className="ml-1 text-[10px]" style={{ color: UI.gold }}>{t("나")}</span>}</span>
             <span className="text-[13px] font-bold tabular-nums" style={{ color: UI.text }}>{fmtTime(r.time)}</span>
           </div>
         ))}
       </div>
 
       <div className="flex gap-2 p-3 pt-2.5">
-        <TrialButton onClick={onEnter}>시련 입장</TrialButton>
-        <PlateBtn onClick={onDetail} title="시련 상세 · 순위 · 보상">
+        <TrialButton onClick={onEnter}>{t("시련 입장")}</TrialButton>
+        <PlateBtn onClick={onDetail} title={t("시련 상세 · 순위 · 보상")}>
           <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="#d6b77a" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 4h11a2.5 2.5 0 0 1 0 5H8.5v9.5a2.5 2.5 0 0 1-5 0V16h2.5" /><path d="M8.5 9v9.5a2.5 2.5 0 0 0 2.5 2.5h8V6.5" /><path d="M11.5 12h5M11.5 15h5" /></svg>
-          상세
+          {t("상세")}
         </PlateBtn>
       </div>
       <WeeklyStyles />
@@ -374,7 +375,7 @@ function Modal({ children, onClose, width = 1120, title, sub }: { children: Reac
               <span className="truncate text-[19px] tracking-[0.12em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#ecd4a0", textShadow: "0 -1px 0 #000, 0 2px 4px rgba(0,0,0,0.8)" }}>{title}</span>
               {sub && <span className="hidden shrink-0 text-[12px] font-bold sm:inline" style={{ color: UI.dim }}>{sub}</span>}
             </div>
-            <button onClick={onClose} aria-label="닫기" data-sfx="uiBack" className="absolute right-3 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center transition hover:brightness-150"
+            <button onClick={onClose} aria-label={t("닫기")} data-sfx="uiBack" className="absolute right-3 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center transition hover:brightness-150"
               style={{ clipPath: chamfer(5), background: "linear-gradient(180deg,#3e3a33,#1a1814)", boxShadow: "inset 0 0 0 1px #6a5230" }}>
               <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="#d6b77a" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
@@ -401,7 +402,7 @@ function BracketTable({ board, myRank }: { board: WeeklyBoard; myRank: number | 
               <span className="whitespace-nowrap text-[12px] font-bold" style={{ color: on ? "#f1ddb0" : UI.text }}>{b.label}</span>
             </span>
             <RewardList reward={b.reward} size={17} className="[&_span]:!text-[12px]" />
-            {on && <span className="ml-auto shrink-0 text-[10px] font-bold" style={{ color: UI.gold }}>현재</span>}
+            {on && <span className="ml-auto shrink-0 text-[10px] font-bold" style={{ color: UI.gold }}>{t("현재")}</span>}
           </div>
         );
       })}
@@ -432,43 +433,43 @@ export function WeeklyChallengeModal({ ch, lastCh, status, records, me, onClose,
   const myRank = tab === "cur" ? (myIdx >= 0 ? myIdx + 1 : status?.cur.challenge?.rank ?? null) : status?.last.challenge?.rank ?? (myIdx >= 0 ? myIdx + 1 : null);
   const settle = status && !status.last.claimed && (status.last.challenge || status.last.score) && hasReward(status.last.reward);
   const rules: [string, string][] = [
-    ["지정 영웅 대여", "보유하지 않은 영웅이어도 이번 주에는 누구나 참가할 수 있습니다."],
-    [`강화 Lv.${CHALLENGE_LEVEL} 고정 · 개인 룬 미적용`, "성장 차이 없이 모두가 같은 조건에서 겨룹니다."],
-    ["오래 생존하기 규칙", "포탈 없는 무한 웨이브. 버틴 시간이 곧 순위입니다."],
-    ["매주 월요일 0시 갱신", "한국 시각 기준. 순위 보상은 다음 주 첫 접속 때 정산됩니다."],
+    [t("지정 영웅 대여"), t("보유하지 않은 영웅이어도 이번 주에는 누구나 참가할 수 있습니다.")],
+    [t("강화 Lv.{n} 고정 · 개인 룬 미적용", { n: CHALLENGE_LEVEL }), t("성장 차이 없이 모두가 같은 조건에서 겨룹니다.")],
+    [t("오래 생존하기 규칙"), t("포탈 없는 무한 웨이브. 버틴 시간이 곧 순위입니다.")],
+    [t("매주 월요일 0시 갱신"), t("한국 시각 기준. 순위 보상은 다음 주 첫 접속 때 정산됩니다.")],
   ];
   return (
-    <Modal onClose={onClose} title={`주간 도전 · ${ch.title}`} sub={`${ch.label} · 제 ${ch.no}회`}>
+    <Modal onClose={onClose} title={t("주간 도전 · {title}", { title: ch.title })} sub={t("{label} · 제 {n}회", { label: ch.label, n: ch.no })}>
       <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-[330px_minmax(0,1fr)_300px]">
         {/* 좌: 시련 정보 */}
         <div className="min-w-0">
           <div className="overflow-hidden" style={{ clipPath: chamfer(6), boxShadow: "inset 0 0 0 1px rgba(214,183,122,0.25)" }}><TrialBanner ch={ch} height={200} big /></div>
           <Countdown className="mt-px" />
-          <div className="mt-4"><SectionHead>시련 효과</SectionHead></div>
+          <div className="mt-4"><SectionHead>{t("시련 효과")}</SectionHead></div>
           <div className="space-y-2">
             {ch.mods.map((m) => {
-              const t = KIND_TONE[m.kind];
+              const tone = KIND_TONE[m.kind];
               return (
                 <div key={m.id} className="flex items-center gap-3 px-2 py-1.5" style={{ clipPath: chamfer(4), background: "linear-gradient(90deg,rgba(40,33,24,0.65),rgba(14,12,9,0.3))" }}>
                   <ModMedallion glyph={m.id} kind={m.kind} size={46} />
                   <span className="min-w-0">
                     <span className="flex items-center gap-1.5">
-                      <span className="px-1 text-[9px] font-bold tracking-[0.2em]" style={{ clipPath: chamfer(2), background: t.tag, color: t.text, boxShadow: `inset 0 0 0 1px ${t.tagBorder}` }}>{t.label}</span>
+                      <span className="px-1 text-[9px] font-bold tracking-[0.2em]" style={{ clipPath: chamfer(2), background: tone.tag, color: tone.text, boxShadow: `inset 0 0 0 1px ${tone.tagBorder}` }}>{tone.label}</span>
                       <span className="text-[14px] font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{m.name}</span>
                     </span>
-                    <span className="block text-[12px] font-bold" style={{ color: t.text }}>{m.effect}</span>
+                    <span className="block text-[12px] font-bold" style={{ color: tone.text }}>{m.effect}</span>
                     <span className="block text-[11px] italic" style={{ color: UI.dim }}>“{m.lore}”</span>
                   </span>
                 </div>
               );
             })}
           </div>
-          <div className="mt-4"><SectionHead>참가 규칙</SectionHead></div>
+          <div className="mt-4"><SectionHead>{t("참가 규칙")}</SectionHead></div>
           <ul className="space-y-1.5">
-            {rules.map(([t, d]) => (
-              <li key={t} className="flex gap-2 text-[12px] leading-[17px]">
+            {rules.map(([title, d]) => (
+              <li key={title} className="flex gap-2 text-[12px] leading-[17px]">
                 <span aria-hidden className="mt-[6px] h-[5px] w-[5px] shrink-0 rotate-45" style={{ background: "#8a6a3a" }} />
-                <span><b style={{ color: UI.text }}>{t}</b><span className="block" style={{ color: UI.dim }}>{d}</span></span>
+                <span><b style={{ color: UI.text }}>{title}</b><span className="block" style={{ color: UI.dim }}>{d}</span></span>
               </li>
             ))}
           </ul>
@@ -481,22 +482,22 @@ export function WeeklyChallengeModal({ ch, lastCh, status, records, me, onClose,
               {(["cur", "last"] as const).map((k) => (
                 <button key={k} onClick={() => setTab(k)} className="px-2.5 py-1 text-[11px] font-bold transition"
                   style={tab === k ? { clipPath: chamfer(3), color: "#f1ddb0", background: "linear-gradient(180deg,#4a3c28,#221b12)", boxShadow: "inset 0 0 0 1px #8a6a3a" } : { clipPath: chamfer(3), color: UI.dim, background: "rgba(10,9,8,0.75)", boxShadow: "inset 0 0 0 1px #3a3022" }}>
-                  {k === "cur" ? "이번 주" : "지난주"}
+                  {k === "cur" ? t("이번 주") : t("지난주")}
                 </button>
               ))}
             </span>}>
-            시련 순위
+            {t("시련 순위")}
           </SectionHead>
-          {tab === "last" && <div className="mb-2 text-[11px]" style={{ color: UI.dim }}>{lastCh.label} · {lastCh.title} · 지정 영웅 {getCharacter(lastCh.heroId).name}</div>}
+          {tab === "last" && <div className="mb-2 text-[11px]" style={{ color: UI.dim }}>{lastCh.label} · {lastCh.title} · {t("지정 영웅 {name}", { name: t(getCharacter(lastCh.heroId).name) })}</div>}
           <div className="flex min-h-[300px] flex-col" style={{ clipPath: chamfer(5), background: "rgba(8,7,6,0.7)", boxShadow: "inset 0 0 0 1px rgba(214,183,122,0.14)" }}>
             <div className="grid grid-cols-[3rem_1fr_4.2rem_4.4rem] gap-2 border-b px-3 py-2 text-[11px] font-bold" style={{ borderColor: "#3f3322", color: "#b89a66", background: "rgba(40,33,24,0.6)" }}>
-              <span className="text-center">순위</span><span>모험가</span><span className="text-right">웨이브</span><span className="text-right">생존</span>
+              <span className="text-center">{t("순위")}</span><span>{t("모험가")}</span><span className="text-right">{t("웨이브")}</span><span className="text-right">{t("생존")}</span>
             </div>
             <div className="max-h-[min(560px,58vh)] flex-1 overflow-y-auto">
               {rows.length === 0 ? (
                 <div className="py-16 text-center">
-                  <div className="text-[14px] font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{tab === "cur" ? "아직 이번 주 도전자가 없습니다" : "지난주 기록이 없습니다"}</div>
-                  {tab === "cur" && <div className="mt-1 text-[12px]" style={{ color: UI.dim }}>가장 먼저 시련에 이름을 새기세요.</div>}
+                  <div className="text-[14px] font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{tab === "cur" ? t("아직 이번 주 도전자가 없습니다") : t("지난주 기록이 없습니다")}</div>
+                  {tab === "cur" && <div className="mt-1 text-[12px]" style={{ color: UI.dim }}>{t("가장 먼저 시련에 이름을 새기세요.")}</div>}
                 </div>
               ) : rows.slice(0, 50).map((r, i) => {
                 const mine = r.username === me, br = bracketOf("challenge", i + 1);
@@ -507,8 +508,8 @@ export function WeeklyChallengeModal({ ch, lastCh, status, records, me, onClose,
                     <span className="flex min-w-0 items-center gap-2">
                       <Slot size={28}><EmblemArt src={charEmblem(r.charId)} className="h-full w-full" /></Slot>
                       <span className="min-w-0">
-                        <span className="block truncate font-bold" style={{ color: i < 3 ? "#f1ddb0" : UI.text }}>{r.displayName}{mine && <span className="ml-1 text-[10px]" style={{ color: UI.gold }}>나</span>}</span>
-                        <span className="block truncate text-[10.5px]" style={{ color: UI.faint }}>{br?.label ?? ""} 보상 구간 · Lv.{r.level}</span>
+                        <span className="block truncate font-bold" style={{ color: i < 3 ? "#f1ddb0" : UI.text }}>{r.displayName}{mine && <span className="ml-1 text-[10px]" style={{ color: UI.gold }}>{t("나")}</span>}</span>
+                        <span className="block truncate text-[10.5px]" style={{ color: UI.faint }}>{br && <>{t("{label} 보상 구간", { label: br.label })} · </>}Lv.{r.level}</span>
                       </span>
                     </span>
                     <span className="text-right tabular-nums" style={{ color: UI.dim }}>{r.chapter}</span>
@@ -518,41 +519,41 @@ export function WeeklyChallengeModal({ ch, lastCh, status, records, me, onClose,
               })}
             </div>
             <div className="flex items-center gap-3 border-t px-3 py-2" style={{ borderColor: "#5f4b2e", background: "linear-gradient(180deg,rgba(52,43,31,0.85),rgba(24,20,15,0.9))" }}>
-              <span className="text-[12px]" style={{ color: "#dcc59a", fontFamily: TITLE_FONT, fontWeight: 800 }}>내 순위</span>
+              <span className="text-[12px]" style={{ color: "#dcc59a", fontFamily: TITLE_FONT, fontWeight: 800 }}>{t("내 순위")}</span>
               {myIdx >= 0 ? (
                 <>
-                  <span className="text-[15px] font-bold tabular-nums" style={{ color: "#f1ddb0" }}>{myIdx + 1}위</span>
-                  <span className="text-[11px]" style={{ color: UI.dim }}>/ {rows.length}명</span>
+                  <span className="text-[15px] font-bold tabular-nums" style={{ color: "#f1ddb0" }}>{t("{n}위", { n: myIdx + 1 })}</span>
+                  <span className="text-[11px]" style={{ color: UI.dim }}>/ {t("{n}명", { n: rows.length })}</span>
                   <span className="ml-auto text-[14px] font-bold tabular-nums" style={{ color: UI.text }}>{fmtTime(rows[myIdx].time)}</span>
                 </>
-              ) : <span className="text-[12px]" style={{ color: UI.dim }}>{tab === "cur" ? "아직 기록이 없습니다" : "참가하지 않았습니다"}</span>}
+              ) : <span className="text-[12px]" style={{ color: UI.dim }}>{tab === "cur" ? t("아직 기록이 없습니다") : t("참가하지 않았습니다")}</span>}
             </div>
           </div>
         </div>
 
         {/* 우: 보상 */}
         <div className="min-w-0">
-          <SectionHead>순위 보상</SectionHead>
+          <SectionHead>{t("순위 보상")}</SectionHead>
           <div style={{ clipPath: chamfer(5), background: "rgba(8,7,6,0.7)", boxShadow: "inset 0 0 0 1px rgba(214,183,122,0.14)" }}>
             <BracketTable board="challenge" myRank={tab === "cur" ? myRank : status?.last.challenge?.rank ?? null} />
           </div>
-          <p className="mt-2 text-[11px] leading-4" style={{ color: UI.faint }}>순위는 한 주 동안의 최고 생존 시간으로 정합니다. 같은 기록이면 먼저 달성한 모험가가 앞섭니다.</p>
+          <p className="mt-2 text-[11px] leading-4" style={{ color: UI.faint }}>{t("순위는 한 주 동안의 최고 생존 시간으로 정합니다. 같은 기록이면 먼저 달성한 모험가가 앞섭니다.")}</p>
 
-          <div className="mt-4"><SectionHead>지난주 정산</SectionHead></div>
+          <div className="mt-4"><SectionHead>{t("지난주 정산")}</SectionHead></div>
           {status?.last && (status.last.challenge || status.last.score) ? (
             <div className="px-3 py-3" style={{ clipPath: chamfer(5), background: "linear-gradient(180deg,rgba(40,33,24,0.7),rgba(14,12,9,0.8))", boxShadow: "inset 0 0 0 1px rgba(214,183,122,0.16)" }}>
               <div className="flex items-center gap-3">
                 <IronChest size={44} tier={status.last.claimed ? 0 : 2} open={status.last.claimed} />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[13px] font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{status.last.claimed ? "정산 완료" : "받을 보상이 있습니다"}</span>
+                  <span className="block text-[13px] font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{status.last.claimed ? t("정산 완료") : t("받을 보상이 있습니다")}</span>
                   <RewardList reward={status.last.reward} size={16} dim={status.last.claimed} className="mt-0.5 [&_span]:!text-[11.5px]" />
                 </span>
               </div>
-              {settle && <button onClick={onSettle} className="mt-3 w-full py-2 text-[13px] font-bold transition hover:brightness-115" style={{ clipPath: chamfer(5), background: "linear-gradient(180deg,#8a6634,#4a3416)", color: "#f7e8c4", fontFamily: TITLE_FONT, boxShadow: "inset 0 1px 0 rgba(255,240,210,0.3)" }}>정산 보상 받기</button>}
+              {settle && <button onClick={onSettle} className="mt-3 w-full py-2 text-[13px] font-bold transition hover:brightness-115" style={{ clipPath: chamfer(5), background: "linear-gradient(180deg,#8a6634,#4a3416)", color: "#f7e8c4", fontFamily: TITLE_FONT, boxShadow: "inset 0 1px 0 rgba(255,240,210,0.3)" }}>{t("정산 보상 받기")}</button>}
             </div>
-          ) : <div className="py-3 text-center text-[12px]" style={{ color: UI.faint }}>지난주 기록이 없습니다</div>}
+          ) : <div className="py-3 text-center text-[12px]" style={{ color: UI.faint }}>{t("지난주 기록이 없습니다")}</div>}
 
-          <div className="mt-4"><TrialButton onClick={onEnter}>시련 입장</TrialButton></div>
+          <div className="mt-4"><TrialButton onClick={onEnter}>{t("시련 입장")}</TrialButton></div>
         </div>
       </div>
     </Modal>
@@ -570,11 +571,11 @@ export function WeeklySettlement({ status, onClaim, onClose }: { status: WeeklyS
         <span className="min-w-0">
           <span className="block text-[14px] font-bold" style={{ color: UI.text, fontFamily: TITLE_FONT }}>{BOARD_NAME[board]}</span>
           <span className="block text-[11.5px]" style={{ color: UI.dim }}>
-            {st ? <>{st.rank}위 / {st.total}명 · 최고 {board === "challenge" ? fmtTime(st.best) : `${st.best.toLocaleString()}점`}</> : "참가하지 않음"}
+            {st ? t("{rank}위 / {total}명 · 최고 {best}", { rank: st.rank, total: st.total, best: board === "challenge" ? fmtTime(st.best) : t("{n}점", { n: st.best.toLocaleString() }) }) : t("참가하지 않음")}
           </span>
         </span>
         <span className="text-right">
-          {b ? <><span className="block text-[10.5px] font-bold" style={{ color: UI.gold }}>{b.label}</span><RewardList reward={b.reward} size={16} className="justify-end [&_span]:!text-[11.5px]" /></> : <span className="text-[11px]" style={{ color: UI.faint }}>보상 없음</span>}
+          {b ? <><span className="block text-[10.5px] font-bold" style={{ color: UI.gold }}>{b.label}</span><RewardList reward={b.reward} size={16} className="justify-end [&_span]:!text-[11.5px]" /></> : <span className="text-[11px]" style={{ color: UI.faint }}>{t("보상 없음")}</span>}
         </span>
       </div>
     );
@@ -582,14 +583,14 @@ export function WeeklySettlement({ status, onClaim, onClose }: { status: WeeklyS
   const claim = async () => { if (phase !== "ready") return; setPhase("busy"); setPhase((await onClaim()) ? "done" : "ready"); };
   const last = challengeFor(status.last.week);
   return (
-    <Modal onClose={onClose} width={560} title="주간 정산" sub={`${last.label} 결과`}>
+    <Modal onClose={onClose} width={560} title={t("주간 정산")} sub={t("{label} 결과", { label: last.label })}>
       {/* 지난주 시련의 전장 그림 위에 놓인 궤짝 — 아래쪽만 촛불처럼 따뜻하게 밝힌다 */}
       <div className="relative h-[178px] overflow-hidden border-b" style={{ borderColor: "#3f3322" }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={last.art.src} alt="" draggable={false} className="wk-ken absolute inset-0 h-full w-full select-none object-cover" style={{ objectPosition: last.art.pos, filter: "saturate(0.7) brightness(0.62)" }} />
         <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(10,8,6,0.55) 0%, rgba(10,8,6,0.15) 40%, rgba(16,13,10,0.98) 100%)" }} />
         <div className="absolute inset-x-0 bottom-0 h-24" style={{ background: "radial-gradient(50% 70% at 50% 100%, rgba(255,186,96,0.22), transparent 70%)" }} />
-        <div className="absolute left-1/2 top-3 -translate-x-1/2 whitespace-nowrap text-[12px] font-bold tracking-[0.2em]" style={{ color: "#d8c8a4", fontFamily: TITLE_FONT, textShadow: "0 1px 3px #000" }}>시련 · {last.title}</div>
+        <div className="absolute left-1/2 top-3 -translate-x-1/2 whitespace-nowrap text-[12px] font-bold tracking-[0.2em]" style={{ color: "#d8c8a4", fontFamily: TITLE_FONT, textShadow: "0 1px 3px #000" }}>{t("시련 · {title}", { title: last.title })}</div>
         <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
           <div className="relative">
             <IronChest size={104} tier={2} open={phase === "done"} glow={phase !== "ready"} />
@@ -598,20 +599,20 @@ export function WeeklySettlement({ status, onClaim, onClose }: { status: WeeklyS
         </div>
       </div>
       <div className="p-5 pt-3">
-        <p className="mb-3 text-center text-[13px]" style={{ color: UI.dim }}>{phase === "done" ? "보상을 받았습니다. 이번 주에도 무운을 빕니다." : "한 주 동안의 활약이 집계되었습니다."}</p>
+        <p className="mb-3 text-center text-[13px]" style={{ color: UI.dim }}>{phase === "done" ? t("보상을 받았습니다. 이번 주에도 무운을 빕니다.") : t("한 주 동안의 활약이 집계되었습니다.")}</p>
         <div style={{ clipPath: chamfer(5), background: "rgba(8,7,6,0.75)", boxShadow: "inset 0 0 0 1px rgba(214,183,122,0.16)" }}>
           {row("challenge", status.last.challenge)}
           {row("score", status.last.score)}
         </div>
         <Divider className="my-4" />
         <div className="flex items-center justify-between gap-3">
-          <span className="text-[13px] font-bold" style={{ color: "#dcc59a", fontFamily: TITLE_FONT }}>합계</span>
+          <span className="text-[13px] font-bold" style={{ color: "#dcc59a", fontFamily: TITLE_FONT }}>{t("합계")}</span>
           <RewardList reward={status.last.reward} size={24} className="justify-end [&_span]:!text-[15px]" />
         </div>
         <div className="mt-5">
           {phase === "done"
-            ? <button onClick={onClose} className="w-full py-3 text-[15px] font-bold tracking-[0.15em]" style={{ clipPath: chamfer(8), background: "linear-gradient(180deg,#45423d,#201f1c)", color: "#e2dccd", fontFamily: TITLE_FONT, boxShadow: "inset 0 0 0 1px #77705f" }}>확인</button>
-            : <TrialButton icon="chest" onClick={() => { void claim(); }} disabled={phase === "busy"}>{phase === "busy" ? "정산 중…" : "보상 받기"}</TrialButton>}
+            ? <button onClick={onClose} className="w-full py-3 text-[15px] font-bold tracking-[0.15em]" style={{ clipPath: chamfer(8), background: "linear-gradient(180deg,#45423d,#201f1c)", color: "#e2dccd", fontFamily: TITLE_FONT, boxShadow: "inset 0 0 0 1px #77705f" }}>{t("확인")}</button>
+            : <TrialButton icon="chest" onClick={() => { void claim(); }} disabled={phase === "busy"}>{phase === "busy" ? t("정산 중…") : t("보상 받기")}</TrialButton>}
         </div>
       </div>
     </Modal>
@@ -622,7 +623,7 @@ export function WeeklySettlement({ status, onClaim, onClose }: { status: WeeklyS
 export function TrialHud({ ch }: { ch: WeeklyChallenge }) {
   return (
     <div className="pointer-events-auto mt-1.5 flex items-center gap-1.5 px-1">
-      <span className="shrink-0 px-1.5 py-0.5 text-[10px] font-bold tracking-[0.12em]" style={{ clipPath: chamfer(3), background: "linear-gradient(180deg,rgba(90,26,18,0.92),rgba(30,8,4,0.92))", color: "#f0cfa0", fontFamily: TITLE_FONT, boxShadow: "inset 0 0 0 1px #8a3a28" }}>시련 · {ch.title}</span>
+      <span className="shrink-0 px-1.5 py-0.5 text-[10px] font-bold tracking-[0.12em]" style={{ clipPath: chamfer(3), background: "linear-gradient(180deg,rgba(90,26,18,0.92),rgba(30,8,4,0.92))", color: "#f0cfa0", fontFamily: TITLE_FONT, boxShadow: "inset 0 0 0 1px #8a3a28" }}>{t("시련 · {title}", { title: ch.title })}</span>
       {ch.mods.map((m) => (
         <span key={m.id} className="group relative">
           <ModMedallion glyph={m.id} kind={m.kind} size={26} />

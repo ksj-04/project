@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { FrameButton, TopResources, useCountUp } from "./hudFrames";
+import { FrameButton, PlateButton, TopResources, useCountUp } from "./hudFrames";
 import CharacterPreview from "./CharacterPreview";
 import { PityBoard, SummonHistory } from "./SummonRecords";
 import type { PityState, PullLogEntry } from "@/lib/game/save3d";
 import { CHARACTERS, GACHA_RATES, GRADE_META, charEmblem, getCharacter, type Grade } from "@/lib/game/content3d";
+import { t, tj, getLang } from "@/lib/i18n";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 뽑기(차원 소환) 풀스크린 씬 — MMORPG 소환 로비 스타일.
@@ -137,6 +138,8 @@ export default function GachaScene(props: GachaSceneProps) {
   const discount = cost1 > 0 ? Math.round((1 - cost10 / (cost1 * 10)) * 100) : 0;
 
   const lineup = useMemo(() => GRADE_ORDER.flatMap((gr) => CHARACTERS.filter((c) => c.grade === gr)), []);
+  // 타이틀·로그아웃 그림(title-summon.webp · btn-logout.webp)에 한국어 글자가 그려져 있음 → 다른 언어는 HTML 글자로
+  const ko = getLang() === "ko";
 
   return (
     <div className="fixed inset-0 z-40 select-none overflow-hidden bg-black text-white" style={{ ["--gs-g" as string]: g }}>
@@ -162,20 +165,26 @@ export default function GachaScene(props: GachaSceneProps) {
           {/* 상단바 */}
           <header className="relative z-30 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pt-2 sm:px-5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/ui/logo-pandus.webp" alt="팬더스" draggable={false} className="h-10 w-auto select-none sm:h-14" />
+            <img src="/ui/logo-pandus.webp" alt={t("팬더스")} draggable={false} className="h-10 w-auto select-none sm:h-14" />
             <div className="flex flex-wrap items-center justify-end gap-1.5">
               {/* 좁은 화면: 이름 명판 생략 */}
               <span className="sm:hidden"><TopResources gold={gold} tickets={tickets} shards={shards} size="38px" fontSize="11px" /></span>
               <span className="hidden sm:inline">
-                <TopResources gold={gold} tickets={tickets} shards={shards} name={user ? (user.isAdmin ? "관리자" : user.displayName) : null}
+                <TopResources gold={gold} tickets={tickets} shards={shards} name={user ? (user.isAdmin ? t("관리자") : user.displayName) : null}
                   size="clamp(46px, 4.4vw, 58px)" fontSize="clamp(12px, 1.2vw, 16px)" nameFont="clamp(11px, 1.1vw, 15px)" />
               </span>
-              <FrameButton src="/ui/btn-logout.webp" size="clamp(32px, 3.4vw, 44px)" onClick={onLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
+              {ko
+                ? <FrameButton src="/ui/btn-logout.webp" size="clamp(32px, 3.4vw, 44px)" onClick={onLogout} title={t("로그아웃")} glow="rgba(255,120,40,0.6)" />
+                : <PlateButton icon={null} label={t("로그아웃")} size="clamp(32px, 3.4vw, 44px)" onClick={onLogout} />}
             </div>
             {/* 넓은 화면: 상단 중앙 타이틀 */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/ui/title-summon.webp" alt="차원 소환" draggable={false}
-              className="pointer-events-none absolute left-1/2 top-1 hidden w-[clamp(196px,14.5vw,264px)] -translate-x-1/2 select-none drop-shadow-[0_6px_14px_rgba(0,0,0,0.7)] 2xl:block" />
+            {ko ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img src="/ui/title-summon.webp" alt={t("차원 소환")} draggable={false}
+                className="pointer-events-none absolute left-1/2 top-1 hidden w-[clamp(196px,14.5vw,264px)] -translate-x-1/2 select-none drop-shadow-[0_6px_14px_rgba(0,0,0,0.7)] 2xl:block" />
+            ) : (
+              <h1 className="gs-gold-text pointer-events-none absolute left-1/2 top-5 hidden -translate-x-1/2 whitespace-nowrap text-[clamp(26px,2.2vw,38px)] font-black leading-tight drop-shadow-[0_6px_14px_rgba(0,0,0,0.7)] 2xl:block">{t("차원 소환")}</h1>
+            )}
           </header>
 
           {/* 본문 3단 */}
@@ -185,17 +194,17 @@ export default function GachaScene(props: GachaSceneProps) {
               <Corners />
               <div className="flex items-center justify-between">
                 <span className="gs-ribbon">★ PICK UP</span>
-                <span className="text-[11px] font-bold text-amber-100/60">상시 소환</span>
+                <span className="text-[11px] font-bold text-amber-100/60">{t("상시 소환")}</span>
               </div>
               <div>
                 <p className="text-[10px] font-black tracking-[0.32em] text-slate-300/60">DIMENSIONAL SUMMON</p>
-                <h2 className="gs-gold-text text-[26px] font-black leading-tight">차원의 균열</h2>
+                <h2 className="gs-gold-text text-[26px] font-black leading-tight">{t("차원의 균열")}</h2>
                 <p className="mt-0.5 text-xs font-semibold leading-snug text-slate-300/85">
-                  신화 영웅 <span className="font-black text-rose-300">「{getCharacter(FEATURED_ID).name}」</span> 출현!
+                  {tj("신화 영웅 {name} 출현!", { name: <span className="font-black text-rose-300">「{getCharacter(FEATURED_ID).name}」</span> })}
                 </p>
               </div>
 
-              <div className="gs-head mt-1">획득 가능 영웅</div>
+              <div className="gs-head mt-1">{t("획득 가능 영웅")}</div>
               <div className="grid grid-cols-5 gap-x-1.5 gap-y-2">
                 {lineup.map((c) => {
                   const on = c.id === focusId, has = owned.includes(c.id);
@@ -215,25 +224,29 @@ export default function GachaScene(props: GachaSceneProps) {
               <div key={hero.id} className="gs-fadein rounded-[2px] bg-black/35 p-3 ring-1 ring-white/[0.06]">
                 <div className="flex items-center gap-2">
                   <GradeChip grade={hero.grade} />
-                  <span className={`text-[11px] font-bold ${owned.includes(hero.id) ? "text-emerald-300" : "text-slate-400"}`}>{owned.includes(hero.id) ? "보유 중" : "미보유"}</span>
+                  <span className={`text-[11px] font-bold ${owned.includes(hero.id) ? "text-emerald-300" : "text-slate-400"}`}>{owned.includes(hero.id) ? t("보유 중") : t("미보유")}</span>
                 </div>
                 <p className="mt-1.5 text-[15px] font-black leading-tight">{hero.name}</p>
                 <p className="mt-1 text-xs leading-snug text-slate-300/85">{hero.desc}</p>
-                <p className="mt-2 text-[11px] font-bold text-amber-200/90">고유 능력 · {hero.abilityName}</p>
+                <p className="mt-2 text-[11px] font-bold text-amber-200/90">{t("고유 능력 · {name}", { name: hero.abilityName })}</p>
                 <div className="mt-2.5 grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1.5 text-[11px] font-bold text-slate-300">
-                  <Stat label="체력" value={hero.stats.maxHp} ratio={hero.stats.maxHp / 170} />
-                  <Stat label="공격" value={`×${hero.stats.damageMult}`} ratio={hero.stats.damageMult / 1.45} />
-                  <Stat label="공속" value={`×${hero.stats.fireRateMult}`} ratio={hero.stats.fireRateMult / 1.3} />
-                  <Stat label="이속" value={hero.stats.moveSpeed} ratio={hero.stats.moveSpeed / 8.6} />
+                  <Stat label={t("체력")} value={hero.stats.maxHp} ratio={hero.stats.maxHp / 170} />
+                  <Stat label={t("공격")} value={`×${hero.stats.damageMult}`} ratio={hero.stats.damageMult / 1.45} />
+                  <Stat label={t("공속")} value={`×${hero.stats.fireRateMult}`} ratio={hero.stats.fireRateMult / 1.3} />
+                  <Stat label={t("이속")} value={hero.stats.moveSpeed} ratio={hero.stats.moveSpeed / 8.6} />
                 </div>
               </div>
             </aside>
 
             {/* ── 중앙: 3D 영웅 무대 + 누적 보상 ── */}
             <section className="order-1 flex min-w-0 flex-col items-center lg:order-2">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/ui/title-summon.webp" alt="차원 소환" draggable={false}
-                className="pointer-events-none relative z-10 -mb-2 select-none drop-shadow-[0_6px_14px_rgba(0,0,0,0.7)] 2xl:hidden" style={{ width: "min(54vw, 224px)" }} />
+              {ko ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img src="/ui/title-summon.webp" alt={t("차원 소환")} draggable={false}
+                  className="pointer-events-none relative z-10 -mb-2 select-none drop-shadow-[0_6px_14px_rgba(0,0,0,0.7)] 2xl:hidden" style={{ width: "min(54vw, 224px)" }} />
+              ) : (
+                <h1 className="gs-gold-text pointer-events-none relative z-10 mb-1 text-center text-[clamp(22px,5vw,32px)] font-black leading-tight drop-shadow-[0_6px_14px_rgba(0,0,0,0.7)] 2xl:hidden">{t("차원 소환")}</h1>
+              )}
               <div className="relative h-[clamp(300px,50vh,520px)] w-full lg:h-auto lg:min-h-[320px] lg:flex-1">
                 <div className="gs-stage-aura transition-[background] duration-700" />
                 <div className="gs-sigil-back"><Sigil color={`rgb(${g})`} /></div>
@@ -249,7 +262,7 @@ export default function GachaScene(props: GachaSceneProps) {
                   <GradeChip grade={hero.grade} />
                   <p className="mt-1 px-2 text-[clamp(20px,3vw,32px)] font-black leading-tight" style={{ textShadow: `0 0 18px rgba(${g}, 0.85), 0 2px 3px #000` }}>{hero.name}</p>
                   <p className="text-xs font-bold text-slate-200/75 [text-shadow:_0_1px_2px_#000]">
-                    개별 확률 <span style={{ color: `rgb(${g})` }}>{fmtPct(GACHA_RATES[hero.grade] / CHARACTERS.filter((c) => c.grade === hero.grade).length)}</span>
+                    {tj("개별 확률 {pct}", { pct: <span style={{ color: `rgb(${g})` }}>{fmtPct(GACHA_RATES[hero.grade] / CHARACTERS.filter((c) => c.grade === hero.grade).length)}</span> })}
                   </p>
                 </div>
               </div>
@@ -263,7 +276,7 @@ export default function GachaScene(props: GachaSceneProps) {
             {/* ── 우: 확률 + 보유 현황 ── */}
             <aside className="gs-panel order-3 flex flex-col gap-3 p-4 lg:self-start">
               <Corners />
-              <div className="gs-head">소환 확률</div>
+              <div className="gs-head">{t("소환 확률")}</div>
               <div className="flex flex-col gap-2.5">
                 {GRADE_ORDER.map((gr) => {
                   const rate = GACHA_RATES[gr];
@@ -273,25 +286,25 @@ export default function GachaScene(props: GachaSceneProps) {
                       <div className="flex items-center gap-2">
                         <Diamond rgb={GRADE_RGB[gr]} />
                         <span className="text-sm font-black" style={{ color: `rgb(${GRADE_RGB[gr]})` }}>{GRADE_META[gr].label}</span>
-                        <span className="text-[11px] font-bold text-slate-400">{n}종</span>
+                        <span className="text-[11px] font-bold text-slate-400">{t("{n}종", { n })}</span>
                         <span className="ml-auto text-base font-black tabular-nums" style={{ color: `rgb(${GRADE_RGB[gr]})`, textShadow: `0 0 10px rgba(${GRADE_RGB[gr]}, 0.5)` }}>{fmtPct(rate)}</span>
                       </div>
                       <div className="gs-statbar mt-1.5" style={{ ["--gs-g" as string]: GRADE_RGB[gr] }}>
                         <i style={{ width: `${Math.max(3, Math.sqrt(rate / 0.7) * 100)}%` }} />
                       </div>
-                      <p className="mt-1 text-right text-[10.5px] font-semibold text-slate-400">영웅별 {fmtPct(rate / n)}</p>
+                      <p className="mt-1 text-right text-[10.5px] font-semibold text-slate-400">{t("영웅별 {pct}", { pct: fmtPct(rate / n) })}</p>
                     </div>
                   );
                 })}
               </div>
 
-              <div className="gs-head mt-1">보유 현황</div>
+              <div className="gs-head mt-1">{t("보유 현황")}</div>
               <div className="grid grid-cols-2 gap-2 text-center">
-                <Owned label="뽑기권" value={tickets} color="#d4efff" />
-                <Owned label="지정 선택권 ★" value={selectorTickets} color="#f5c6ff" />
+                <Owned label={t("뽑기권")} value={tickets} color="#d4efff" />
+                <Owned label={t("지정 선택권 ★")} value={selectorTickets} color="#f5c6ff" />
               </div>
               <p className="text-[11px] font-semibold leading-relaxed text-slate-400">
-                지정 선택권(★)은 캐릭터 선택 픽업에서 원하는 캐릭터를 즉시 획득하는 데 쓸 수 있습니다. 중복 획득 시 사본으로 전환되어 강화에 사용됩니다.
+                {t("지정 선택권(★)은 캐릭터 선택 픽업에서 원하는 캐릭터를 즉시 획득하는 데 쓸 수 있습니다. 중복 획득 시 사본으로 전환되어 강화에 사용됩니다.")}
               </p>
             </aside>
           </main>
@@ -301,12 +314,12 @@ export default function GachaScene(props: GachaSceneProps) {
             <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-center gap-x-6 gap-y-3 px-3 sm:px-5">
               {/* 뒤로 + 재화 선택 */}
               <div className="flex w-full items-center gap-2.5 md:w-auto">
-                <button onClick={onBack} aria-label="뒤로" className="gs-back shrink-0 px-3 sm:px-5" style={{ minHeight: 48 }}>
-                  <span aria-hidden>←</span><span className="hidden sm:inline">뒤로</span>
+                <button onClick={onBack} aria-label={t("뒤로")} className="gs-back shrink-0 px-3 sm:px-5" style={{ minHeight: 48 }}>
+                  <span aria-hidden>←</span><span className="hidden sm:inline">{t("뒤로")}</span>
                 </button>
-                <div className="gc-tabs min-w-0 flex-1 md:flex-none" role="group" aria-label="결제 재화">
-                  <CurrencyTab kind="ticket" label="뽑기권" value={tickets} active={isTicket} onClick={() => setCurrency("ticket")} />
-                  <CurrencyTab kind="gold" label="골드" value={gold} active={!isTicket} onClick={() => setCurrency("gold")} />
+                <div className="gc-tabs min-w-0 flex-1 md:flex-none" role="group" aria-label={t("결제 재화")}>
+                  <CurrencyTab kind="ticket" label={t("뽑기권")} value={tickets} active={isTicket} onClick={() => setCurrency("ticket")} />
+                  <CurrencyTab kind="gold" label={t("골드")} value={gold} active={!isTicket} onClick={() => setCurrency("gold")} />
                 </div>
               </div>
               {/* 소환 버튼 */}
@@ -314,7 +327,7 @@ export default function GachaScene(props: GachaSceneProps) {
                 <SummonButton count={1} cost={cost1} have={have} currency={currency}
                   onClick={() => handlePull(1, currency)} />
                 <SummonButton count={10} cost={cost10} have={have} currency={currency}
-                  badge={discount > 0 ? `${discount}% 할인` : undefined}
+                  badge={discount > 0 ? t("{n}% 할인", { n: discount }) : undefined}
                   onClick={() => handlePull(10, currency)} />
               </div>
             </div>
@@ -414,7 +427,7 @@ function SummonButton({ count, cost, have, currency, badge, onClick }:
   return (
     <button onClick={onClick} disabled={short} data-sfx="uiMagic" data-hover=""
       className={`gb ${ten ? "gb--ten" : ""}`}
-      aria-label={`${count}회 소환 — ${currency === "ticket" ? "뽑기권" : "골드"} ${cost.toLocaleString()} 소모${short ? " (재화 부족)" : ""}`}>
+      aria-label={t(short ? "{n}회 소환 — {cur} {cost} 소모 (재화 부족)" : "{n}회 소환 — {cur} {cost} 소모", { n: count, cur: currency === "ticket" ? t("뽑기권") : t("골드"), cost: cost.toLocaleString() })}>
       {ten && <span className="gb-aura" aria-hidden />}
       <span className="gb-body" aria-hidden>
         <i className="gb-frame" />
@@ -433,7 +446,7 @@ function SummonButton({ count, cost, have, currency, badge, onClick }:
       <span className="gb-gem" aria-hidden><Jewel ten={ten} /></span>
       <span className="gb-content" aria-hidden>
         <span className="gb-sub">{ten ? "SUMMON × 10" : "SUMMON × 1"}</span>
-        <span className="gb-title">{count}회 소환</span>
+        <span className="gb-title">{t("{n}회 소환", { n: count })}</span>
         <span className="gb-cost" data-short={short ? "true" : "false"}>
           <CurIcon kind={currency} /><b>{cost.toLocaleString()}</b>
         </span>

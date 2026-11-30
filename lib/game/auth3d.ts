@@ -1,5 +1,7 @@
 // 계정 — 서버(DB) 기반. 회원가입/로그인하면 세션 쿠키가 발급되고,
 // 세이브·진행 데이터는 서버에 저장되어 어느 기기에서 로그인해도 이어서 할 수 있다.
+// 오류 문구는 한국어 원문으로 돌려주고 표시하는 쪽(AuthScreen 등)에서 t() 한다(사전 lib/i18n/dict/app.ts).
+import { t } from "@/lib/i18n";
 
 export interface SessionUser { username: string; displayName: string; isAdmin: boolean; needsRecovery?: boolean; }
 /** recoveryCode: 회원가입·비밀번호 재설정 직후 한 번만 내려오는 복구 코드 */
@@ -22,9 +24,17 @@ async function post(url: string, data?: unknown): Promise<{ status: number; json
   let json: Record<string, unknown> = {}; try { json = await r.json(); } catch { /* 빈 응답 */ }
   return { status: r.status, json };
 }
+// 서버 오류 중 「무엇 실패 — 원인」(원인은 DB 상태에 따라 달라 한 문장 키로 못 맞춤)은 앞뒤를 따로 번역해 둔다.
+// 그 밖의 한 문장 오류는 원문 그대로(표시할 때 t()). 이미 번역된 문자열을 다시 t() 해도 그대로라 안전하다.
+function serverError(msg: string): string {
+  const i = msg.indexOf(" — ");
+  if (i < 0) return msg;
+  const why = msg.slice(i + 3), db = /^DB 오류: ([\s\S]*)$/.exec(why);
+  return t("{what} — {why}", { what: t(msg.slice(0, i)), why: db ? t("DB 오류: {detail}", { detail: db[1] }) : t(why) });
+}
 function toResult(status: number, json: Record<string, unknown>): AuthResult {
   if (status >= 200 && status < 300 && json.user) return { ok: true, user: json.user as SessionUser, save: json.save ?? null, progress: json.progress ?? null, recoveryCode: typeof json.recoveryCode === "string" ? json.recoveryCode : undefined };
-  return { ok: false, error: typeof json.error === "string" ? json.error : "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요." };
+  return { ok: false, error: typeof json.error === "string" ? serverError(json.error) : "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요." };
 }
 
 export async function register(username: string, password: string, displayName?: string): Promise<AuthResult> {
@@ -45,7 +55,7 @@ export async function fetchMe(): Promise<{ user: SessionUser; save: unknown; pro
 export async function logout(): Promise<void> { try { await post("/api/auth/logout"); } catch { /* ignore */ } }
 
 // ───── 계정 찾기(복구 코드) ─────
-const errOf = (json: Record<string, unknown>) => (typeof json.error === "string" ? json.error : "서버에 연결할 수 없습니다.");
+const errOf = (json: Record<string, unknown>) => (typeof json.error === "string" ? serverError(json.error) : "서버에 연결할 수 없습니다.");
 /** 로그인 상태에서 복구 코드 (재)발급 */
 export async function issueRecovery(): Promise<{ ok: true; code: string } | { ok: false; error: string }> {
   try { const { status, json } = await post("/api/auth/recovery/issue"); return status === 200 && typeof json.recoveryCode === "string" ? { ok: true, code: json.recoveryCode } : { ok: false, error: errOf(json) }; }

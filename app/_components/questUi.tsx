@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { UI, TITLE_FONT } from "./mmoUi";
 import { rewardEntries, REWARD_NAME, type Reward, type RewardKind } from "@/lib/game/quest";
+import { t } from "@/lib/i18n";
 
 export const NOISE = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.45 0 0 0 0 0.38 0 0 0 0.1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")`;
 /** 모서리를 c(px) 깎은 팔각 */
@@ -39,7 +40,7 @@ export function RewardList({ reward, size = 22, dim = false, className = "" }: {
   return (
     <span className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 ${className}`}>
       {rewardEntries(reward).map((e) => (
-        <span key={e.kind} className="inline-flex items-center gap-1" title={REWARD_NAME[e.kind]}>
+        <span key={e.kind} className="inline-flex items-center gap-1" title={t(REWARD_NAME[e.kind])}>
           <RewardIcon kind={e.kind} size={size} dim={dim} />
           <span className="text-[13px] font-bold tabular-nums" style={{ color: dim ? UI.faint : "#f1e3bf", textShadow: "0 1px 1px #000" }}>{e.amount.toLocaleString()}</span>
         </span>
@@ -172,7 +173,7 @@ export function Groove({ value, max, h = 8, color = "#d9a948", className = "" }:
 export function AlertGem({ count, className = "" }: { count: number; className?: string }) {
   if (count <= 0) return null;
   return (
-    <span className={`pointer-events-none absolute grid h-[22px] w-[22px] place-items-center ${className}`} aria-label={`받을 보상 ${count}개`}>
+    <span className={`pointer-events-none absolute grid h-[22px] w-[22px] place-items-center ${className}`} aria-label={t("받을 보상 {n}개", { n: count })}>
       <span className="qa-gem absolute inset-[2px] rotate-45" style={{ background: "linear-gradient(135deg,#ff8a7a 0%,#d8261c 45%,#6a0805 100%)", boxShadow: "0 0 0 1px #2a0302, inset 0 1px 1px rgba(255,220,210,0.7), 0 2px 4px rgba(0,0,0,0.8)" }} />
       <span className="relative text-[11px] font-black leading-none text-white" style={{ textShadow: "0 1px 1px #000" }}>{count > 9 ? "9+" : count}</span>
     </span>
@@ -189,7 +190,7 @@ export function RewardBanner({ title, reward, onDone }: { title: string; reward:
         <div className="p-[2px]" style={{ clipPath: plate, background: "linear-gradient(180deg,#e9cf8f,#7a5a28 50%,#c9a45c)" }}>
           <div className="flex flex-col items-center px-14 py-3" style={{ clipPath: plate, backgroundColor: "#1a1510", backgroundImage: `${NOISE}, linear-gradient(180deg,#3a3127,#15110c)`, boxShadow: "inset 0 1px 0 rgba(255,236,190,0.2)" }}>
             <span className="text-[11px] font-bold tracking-[0.5em]" style={{ color: "#b89a66" }}>REWARD</span>
-            <span className="text-xl tracking-[0.18em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#f0d9a4", textShadow: "0 -1px 0 #000, 0 2px 4px rgba(0,0,0,0.8)" }}>{title}</span>
+            <span className="text-xl tracking-[0.18em]" style={{ fontFamily: TITLE_FONT, fontWeight: 800, color: "#f0d9a4", textShadow: "0 -1px 0 #000, 0 2px 4px rgba(0,0,0,0.8)" }}>{t(title)}</span>
             <RewardList reward={reward} size={30} className="mt-1.5 justify-center [&_span]:text-[16px]" />
           </div>
         </div>

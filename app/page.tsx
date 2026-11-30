@@ -34,10 +34,13 @@ import RecoveryCodeModal from "./_components/RecoveryCodeModal";
 import { issueRecovery } from "@/lib/game/auth3d";
 import { menuAudio } from "@/lib/game/menuAudio";
 import SoundToggle from "./_components/SoundToggle";
+import { useT } from "@/lib/i18n/react";
+import { t, getLang } from "@/lib/i18n";
 
 type Screen = "menu" | "select" | "stages" | "gacha" | "game" | "runes" | "ranking" | "survival" | "guide" | "attend" | "missions" | "tutorial";
 
 // 메인 메뉴 버튼(public/menu-btn/v3 — 불꽃/덩굴/수정 프레임 아트, 영문+한글 라벨 포함, 배경 투명)
+// label 은 표시할 때 t()(aria-label·alt). GRADE.label 도 표시하는 쪽(CharacterSelectScene)에서 t()
 const MENU_ITEMS: { key: string; label: string; glow: string }[] = [
   { key: "start", label: "게임 시작", glow: "rgba(255,140,30,0.6)" },
   { key: "hero", label: "캐릭터 선택", glow: "rgba(16,185,129,0.6)" },
@@ -65,6 +68,8 @@ function trialSeen(): boolean { try { return window.localStorage.getItem(TRIAL_S
 function markTrialSeen() { try { window.localStorage.setItem(TRIAL_SEEN_KEY, "1"); } catch { /* 저장 불가(사생활 보호 모드 등) — 다음 방문에 다시 체험 */ } }
 
 export default function Home() {
+  // 로그인 확인 전 화면은 서버에서도 렌더링되므로 useT()(서버·클라이언트 같은 언어). 그 뒤 화면은 전역 t() 사용
+  const { t: ssrT } = useT();
   const [save, setSave] = useState<SaveData>(emptySave);
   const [screen, setScreen] = useState<Screen>("menu");
   const [runKey, setRunKey] = useState(0);
@@ -99,7 +104,7 @@ export default function Home() {
     setExpired(false);
     setUser(u); setSave(loadSave()); setProgress(loadProgress());
     // 지난번에 서버로 못 보낸 판 결과가 있으면 다시 보낸다
-    void flushPendingRuns().then((applied) => { if (applied) { setSave(loadSave()); setProgress(loadProgress()); setToast("지난번에 저장하지 못한 전투 기록을 반영했습니다."); } });
+    void flushPendingRuns().then((applied) => { if (applied) { setSave(loadSave()); setProgress(loadProgress()); setToast(t("지난번에 저장하지 못한 전투 기록을 반영했습니다.")); } });
     // 복구 코드가 없는 계정(복구 기능 이전에 가입) → 자동 발급해 안내
     if (u.needsRecovery) void issueRecovery().then((r) => { if (r.ok) setRecovery({ code: r.code, reason: "first" }); });
     // 주간 시즌 — 지난주 정산 보상이 있으면 접속 직후 한 번 정산 창을 띄운다
@@ -117,12 +122,12 @@ export default function Home() {
     void finishTutorial(completed).then((o) => {
       if (!o.ok) return;
       setSave(o.save);
-      if (o.granted.tickets || o.granted.gold) setToast(`훈련 완료 보상 — 뽑기권 ${o.granted.tickets ?? 0}장 · 골드 ${(o.granted.gold ?? 0).toLocaleString()}`);
+      if (o.granted.tickets || o.granted.gold) setToast(t("훈련 완료 보상 — 뽑기권 {tickets}장 · 골드 {gold}", { tickets: o.granted.tickets ?? 0, gold: (o.granted.gold ?? 0).toLocaleString() }));
     });
   };
   const claimSettlement = async (): Promise<boolean> => {
     const o = await claimWeekly();
-    if (!o.ok) { setToast(o.error); return false; }
+    if (!o.ok) { setToast(t(o.error)); return false; }
     setSave(o.save); setProgress(o.progress);
     void refreshWeekly();
     return true;
@@ -132,7 +137,7 @@ export default function Home() {
   const [toast, setToast] = useState("");
   useEffect(() => {
     const offE = onSessionExpired(() => setExpired(true));
-    const offT = onActionError((m) => setToast(m));
+    const offT = onActionError((m) => setToast(t(m))); // 서버·연결 오류 문구(한국어 원문) → 번역
     return () => { offE(); offT(); };
   }, []);
   useEffect(() => { if (!toast) return; const id = window.setTimeout(() => setToast(""), 4500); return () => window.clearTimeout(id); }, [toast]);
@@ -148,17 +153,17 @@ export default function Home() {
       {expired && (
         <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-sm rounded-lg border border-amber-500/50 bg-[#120e09] p-5 text-center text-white shadow-2xl">
-            <p className="text-base font-black text-amber-200">로그인이 만료되었습니다</p>
-            <p className="mt-2 text-[13px] leading-5 text-slate-300">다시 로그인하면 이어서 할 수 있어요.<br />저장하지 못한 전투 기록은 로그인 후 자동으로 반영됩니다.</p>
-            <button onClick={relogin} className="mt-4 w-full rounded-md bg-amber-500 py-2.5 text-sm font-black text-stone-900 hover:bg-amber-400">다시 로그인</button>
+            <p className="text-base font-black text-amber-200">{t("로그인이 만료되었습니다")}</p>
+            <p className="mt-2 text-[13px] leading-5 text-slate-300">{t("다시 로그인하면 이어서 할 수 있어요.")}<br />{t("저장하지 못한 전투 기록은 로그인 후 자동으로 반영됩니다.")}</p>
+            <button onClick={relogin} className="mt-4 w-full rounded-md bg-amber-500 py-2.5 text-sm font-black text-stone-900 hover:bg-amber-400">{t("다시 로그인")}</button>
           </div>
         </div>
       )}
     </>
   );
   const reissueRecovery = () => {
-    if (!window.confirm("복구 코드를 새로 발급할까요?\n이전 복구 코드는 더 이상 쓸 수 없게 됩니다.")) return;
-    void issueRecovery().then((r) => { if (r.ok) setRecovery({ code: r.code, reason: "issue" }); else window.alert(r.error); });
+    if (!window.confirm(t("복구 코드를 새로 발급할까요?\n이전 복구 코드는 더 이상 쓸 수 없게 됩니다."))) return;
+    void issueRecovery().then((r) => { if (r.ok) setRecovery({ code: r.code, reason: "issue" }); else window.alert(t(r.error)); });
   };
   // 로그인 세션 복원(서버 세션 쿠키) — 예전 브라우저 저장 계정은 폐기
   useEffect(() => {
@@ -206,7 +211,7 @@ export default function Home() {
   // 로그인 확인 전(서버 HTML 포함)에도 게임 소개·안내 링크를 보여 줌 — 가입 전 방문자와 검색엔진이 읽을 수 있는 내용
   if (!authReady) return (
     <main className="flex min-h-[100dvh] w-full flex-col items-center bg-[#05070f] text-white">
-      <span className="mt-[30vh] text-sm font-bold text-slate-400">불러오는 중…</span>
+      <span className="mt-[30vh] text-sm font-bold text-slate-400">{ssrT("불러오는 중…")}</span>
       <SiteFooter plain intro className="relative z-[1] mb-4 mt-[20vh] px-4" />
     </main>
   );
@@ -218,7 +223,7 @@ export default function Home() {
         <Game3D
           key={`guest-${guestKey}`}
           opts={{ ...applyRunes(buildEngineOptions(char, 1)), startTheme: first.theme, startChapter: first.startChapter }}
-          loadInfo={{ mode: "stage", artId: first.id, kicker: "체험 플레이 · 제 1 전장", title: first.name, desc: "가입 없이 한 판 — 영웅이 쓰러질 때까지 싸워 보세요. 체험 기록은 저장되지 않습니다.", danger: first.difficulty, heroId: char.id, heroLevel: 1 }}
+          loadInfo={{ mode: "stage", artId: first.id, kicker: t("체험 플레이 · 제 1 전장"), title: first.name, desc: t("가입 없이 한 판 — 영웅이 쓰러질 때까지 싸워 보세요. 체험 기록은 저장되지 않습니다."), danger: first.difficulty, heroId: char.id, heroLevel: 1 }}
           onResult={() => { markTrialSeen(); return null; }} // 한 판을 끝까지 했으면 결과 창에서 탭을 닫아도 다음엔 로그인 화면
           guest={{ onAuth: endTrial }}
         />
@@ -235,7 +240,7 @@ export default function Home() {
         <Game3D
           key={`tut-${runKey}`}
           opts={{ ...applyRunes(buildEngineOptions(char, lv)), sensitivity: save.sensitivity, tutorial: true }}
-          loadInfo={{ mode: "tutorial", artId: "trial", kicker: "기초 훈련", title: "훈련장", desc: "훈련 교관과 함께 이동 · 전투 · 성장의 기본을 하나씩 익힙니다. 언제든 건너뛸 수 있습니다.", danger: 0, heroId: char.id, heroLevel: lv }}
+          loadInfo={{ mode: "tutorial", artId: "trial", kicker: t("기초 훈련"), title: t("훈련장"), desc: t("훈련 교관과 함께 이동 · 전투 · 성장의 기본을 하나씩 익힙니다. 언제든 건너뛸 수 있습니다."), danger: 0, heroId: char.id, heroLevel: lv }}
           sensitivity={save.sensitivity}
           onSensitivity={(v) => setSave(setSensitivity(v))}
           onTutorialEnd={finishTraining}
@@ -262,12 +267,12 @@ export default function Home() {
           key={runKey}
           opts={opts}
           loadInfo={ch
-            ? { mode: "challenge", artId: "trial", kicker: `주간 시련 · 제 ${ch.no}회`, title: ch.title, desc: ch.mods[0].lore, danger: 0, heroId: char.id, heroLevel: CHALLENGE_LEVEL, trial: ch }
+            ? { mode: "challenge", artId: "trial", kicker: t("주간 시련 · 제 {n}회", { n: ch.no }), title: t(ch.title), desc: t(ch.mods[0].lore), danger: 0, heroId: char.id, heroLevel: CHALLENGE_LEVEL, trial: ch }
             : survivalRun
-              ? { mode: "survival", artId: "plain", kicker: "오래 생존하기", title: "태초의 왕국", desc: "포탈 없는 무한의 전장 — 150초마다 보스가 강림하고, 버틸수록 적이 강해집니다.", danger: 0, heroId: char.id, heroLevel: save.charLevel[char.id] ?? 1 }
-              : { mode: "stage", artId: stage.id, kicker: `제 ${STAGES.findIndex((s) => s.id === stage.id) + 1} 전장`, title: stage.name, desc: stage.desc, danger: stage.difficulty, heroId: char.id, heroLevel: save.charLevel[char.id] ?? 1 }}
+              ? { mode: "survival", artId: "plain", kicker: t("오래 생존하기"), title: t("태초의 왕국"), desc: t("포탈 없는 무한의 전장 — 150초마다 보스가 강림하고, 버틸수록 적이 강해집니다."), danger: 0, heroId: char.id, heroLevel: save.charLevel[char.id] ?? 1 }
+              : { mode: "stage", artId: stage.id, kicker: t("제 {n} 전장", { n: STAGES.findIndex((s) => s.id === stage.id) + 1 }), title: stage.name, desc: stage.desc, danger: stage.difficulty, heroId: char.id, heroLevel: save.charLevel[char.id] ?? 1 }}
           challenge={ch}
-          rankLabel={ch ? "주간 도전 순위" : undefined}
+          rankLabel={ch ? t("주간 도전 순위") : undefined}
           sensitivity={save.sensitivity}
           onSensitivity={(v) => setSave(setSensitivity(v))}
           onStart={() => beginRun({ charId: char.id, mode: runMode, stageId: ch ? ch.week : survivalRun ? "survival" : stage.id })}
@@ -307,13 +312,13 @@ export default function Home() {
       <div className="relative z-30 -mt-5 flex w-full flex-wrap items-center justify-between gap-2">
         <h1 className={screen === "menu" ? "invisible" : ""}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/ui/logo-pandus.webp" alt="팬더스" draggable={false} className="h-14 w-auto select-none sm:h-16" />
+          <img src="/ui/logo-pandus.webp" alt={t("팬더스")} draggable={false} className="h-14 w-auto select-none sm:h-16" />
         </h1>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <div data-tour="resources"><TopResources gold={save.gold} tickets={save.tickets} shards={(progress ?? loadProgress()).shards} name={user ? (user.isAdmin ? "관리자" : user.displayName) : null} /></div>
+          <div data-tour="resources"><TopResources gold={save.gold} tickets={save.tickets} shards={(progress ?? loadProgress()).shards} name={user ? (user.isAdmin ? t("관리자") : user.displayName) : null} /></div>
           {/* 로그아웃 + 그 아래 세로로 가이드·복구 코드·사운드(레이아웃을 밀지 않도록 겹쳐 띄움) */}
           <div className="relative">
-            <FrameButton src="/ui/btn-logout.webp" size="46px" onClick={handleLogout} title="로그아웃" glow="rgba(255,120,40,0.6)" />
+            <LogoutButton onClick={handleLogout} />
             <div className="absolute left-1/2 top-full z-30 mt-1.5 flex -translate-x-1/2 flex-col items-center gap-1.5">
               {screen === "menu" && <div data-tour="guide"><GuideButton onClick={() => setScreen("guide")} /></div>}
               {screen === "menu" && <RecoveryButton onClick={reissueRecovery} />}
@@ -334,7 +339,7 @@ export default function Home() {
           <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-3">
             <div className="pointer-events-auto grid w-full max-w-xl grid-cols-4 gap-1.5 sm:gap-2 lg:max-w-5xl lg:grid-cols-8">
               {MENU_ITEMS.map((m) => (
-                <MenuButton key={m.key} tour={m.key} img={`/menu-btn/v3/${m.key}.webp`} label={m.label} glowColor={m.glow}
+                <MenuButton key={m.key} tour={m.key} img={`/menu-btn/v3/${m.key}.webp`} label={t(m.label)} glowColor={m.glow}
                   sfx={m.key === "start" || m.key === "survival" ? "uiStart" : m.key === "gacha" || m.key === "runes" ? "uiMagic" : m.key === "exit" ? "uiBack" : "uiConfirm"}
                   onClick={() => {
                     switch (m.key) {
@@ -350,7 +355,7 @@ export default function Home() {
                   }} />
               ))}
             </div>
-            <p className="text-center text-[11px] font-bold text-slate-300/80 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">WASD 이동 · Space 점프 · 마우스 시점 · ESC 메뉴</p>
+            <p className="text-center text-[11px] font-bold text-slate-300/80 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)]">{t("WASD 이동 · Space 점프 · 마우스 시점 · ESC 메뉴")}</p>
             <SiteFooter variant="bar" />
           </div>
         </>
@@ -393,7 +398,7 @@ export default function Home() {
           ticketCostSingle={PULL_TICKET_SINGLE}
           ticketCostTen={PULL_TICKET_TEN}
           milestones={PULL_MILESTONES}
-          odds="일반 70% · 에픽 22% · 레전드 7.5% · 신화 0.5%"
+          odds={t("일반 70% · 에픽 22% · 레전드 7.5% · 신화 0.5%")}
           owned={save.owned}
           pity={save.pity}
           pullLog={save.pullLog}
@@ -453,19 +458,30 @@ export default function Home() {
 
 // 이미지가 있으면 그 이미지를, 로드 실패(파일 없음)하면 CSS 폴백(children)을 렌더.
 // → 유저가 아트를 넣기 전에도 레이아웃이 그대로 동작하고, 아트를 넣으면 자동 교체.
-function TryImg({ src, alt, className = "", children }: { src: string; alt: string; className?: string; children: React.ReactNode }) {
+// textArt: 그림에 한국어 글자가 그려져 있음 → 한국어가 아닌 언어에서는 HTML 폴백(children)을 쓴다.
+// overlay: 그림 위에 겹쳐 그릴 HTML(그림 속 한국어 명판을 덮는 번역 명판 등).
+function TryImg({ src, alt, className = "", textArt = false, overlay, children }: { src: string; alt: string; className?: string; textArt?: boolean; overlay?: React.ReactNode; children: React.ReactNode }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => { setFailed(false); }, [src]);
-  if (failed) return <>{children}</>;
+  if (failed || (textArt && getLang() !== "ko")) return <>{children}</>;
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt={alt} draggable={false} onError={() => setFailed(true)} className={className} />;
+  const img = <img src={src} alt={alt} draggable={false} onError={() => setFailed(true)} className={className} />;
+  return overlay ? <span className="relative flex h-full max-w-full">{img}{overlay}</span> : img;
 }
 
 // 아치 아트 — public/stages/<id>.png. 없으면 돌 명판 스타일의 CSS 폴백.
 // dim: 잠긴 스테이지는 흑백·저명도로 처리해 자연스럽게 비활성 표현.
+// 아트 하단 명판에 한국어 이름·설명·난이도가 그려져 있어, 다른 언어에서는 같은 자리를 번역한 HTML 명판으로 덮는다.
 function ArchCard({ stage, dim = false }: { stage: StageData; dim?: boolean }) {
+  const plate = getLang() !== "ko" && (
+    <span className={`pointer-events-none absolute inset-x-[6%] bottom-[0.5%] top-[71.5%] flex flex-col items-center justify-center rounded-[3px] border-[3px] border-[#4a4743] bg-[linear-gradient(180deg,#35332f,#1a1917)] px-[5%] text-center shadow-[inset_0_2px_10px_rgba(0,0,0,0.75)] [container-type:size] ${dim ? "brightness-[0.45] grayscale-[0.6]" : ""}`}>
+      <span className="font-black leading-tight text-amber-300 [text-shadow:_0_2px_4px_rgba(0,0,0,0.9)]" style={{ fontSize: "19cqh" }}>{stage.name}</span>
+      <span className="mt-[2%] font-bold leading-tight text-stone-200 [text-shadow:_0_1px_2px_rgba(0,0,0,0.9)]" style={{ fontSize: "11cqh" }}>{stage.desc}</span>
+      <span className="mt-[3%] leading-none tracking-widest" style={{ fontSize: "13cqh" }}>{"🔥".repeat(stage.difficulty)}</span>
+    </span>
+  );
   return (
-    <TryImg src={`/stages/${stage.id}.png`} alt={stage.name}
+    <TryImg src={`/stages/${stage.id}.png`} alt={stage.name} overlay={plate || undefined}
       className={`h-full w-auto max-w-full select-none object-contain drop-shadow-[0_10px_30px_rgba(0,0,0,0.7)] ${dim ? "brightness-[0.45] grayscale-[0.6]" : ""}`}>
       <div className="flex h-full w-[min(72vw,360px)] flex-col items-center justify-end rounded-[14%_14%_8%_8%/10%_10%_6%_6%] border-4 border-stone-600/70 bg-gradient-to-b from-stone-800/60 to-stone-950/90 p-5 text-center shadow-[0_10px_30px_rgba(0,0,0,0.7)]">
         <span className="text-[22vh] leading-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)]">{stage.icon}</span>
@@ -537,9 +553,9 @@ function StageNumGem({ n }: { n: number }) {
 function StageBadge({ kind }: { kind: "cleared" | "selected" }) {
   const cleared = kind === "cleared";
   const src = cleared ? "/ui/badge-cleared.png" : "/ui/badge-selected.png";
-  const label = cleared ? "클리어 ★" : "선택됨 ✓";
+  const label = cleared ? t("클리어 ★") : t("선택됨 ✓");
   return (
-    <TryImg src={src} alt={label} className="h-7 w-auto select-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.7)] sm:h-8">
+    <TryImg src={src} alt={label} textArt className="h-7 w-auto select-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.7)] sm:h-8">
       <span className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-black shadow-[0_3px_6px_rgba(0,0,0,0.6)] ${cleared
         ? "border-amber-300/70 bg-gradient-to-b from-amber-400 to-amber-600 text-stone-900"
         : "border-emerald-300/70 bg-gradient-to-b from-emerald-400 to-emerald-600 text-white"}`}>{label}</span>
@@ -551,7 +567,7 @@ function StageBadge({ kind }: { kind: "cleared" | "selected" }) {
 function NavArrow({ dir, onClick }: { dir: "prev" | "next"; onClick: () => void }) {
   const prev = dir === "prev";
   return (
-    <button onClick={onClick} aria-label={prev ? "이전 스테이지" : "다음 스테이지"}
+    <button onClick={onClick} aria-label={prev ? t("이전 스테이지") : t("다음 스테이지")}
       className="group fixed top-1/2 z-40 -translate-y-1/2 transition-transform duration-150 hover:scale-110 active:scale-95"
       style={prev ? { left: "clamp(6px,2.5vw,52px)" } : { right: "clamp(6px,2.5vw,52px)" }}>
       <TryImg src={prev ? "/ui/arrow-prev.png" : "/ui/arrow-next.png"} alt=""
@@ -595,12 +611,12 @@ function StageSelect({ stage, clearedStages, onSelect, onStart, onBack }: {
       {/* 타이틀 */}
       <div className="relative z-10 flex flex-col items-center">
         {/* 타이틀 — 장식 배너 이미지 */}
-        <TryImg src="/ui/title-stages.png" alt="스테이지 선택" className="h-16 w-auto max-w-[90vw] select-none object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] sm:h-20">
-          <h2 className="text-center text-3xl font-black tracking-wide text-amber-300 [text-shadow:_0_2px_0_#5a3a10,_0_4px_10px_rgba(0,0,0,0.8)] sm:text-4xl">스테이지 선택</h2>
+        <TryImg src="/ui/title-stages.png" alt={t("스테이지 선택")} textArt className="h-16 w-auto max-w-[90vw] select-none object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] sm:h-20">
+          <h2 className="text-center text-3xl font-black tracking-wide text-amber-300 [text-shadow:_0_2px_0_#5a3a10,_0_4px_10px_rgba(0,0,0,0.8)] sm:text-4xl">{t("스테이지 선택")}</h2>
         </TryImg>
         {/* 설명 — HTML 텍스트(선명), 타이틀 바로 밑 */}
         <p className="-mt-1 max-w-2xl px-4 text-center text-sm font-bold text-slate-200/90 [text-shadow:_0_1px_3px_rgba(0,0,0,0.95)] sm:text-base">
-          땅마다 지정 난이도가 다릅니다. 뒤쪽 스테이지일수록 몹·보스가 강해집니다.
+          {t("땅마다 지정 난이도가 다릅니다. 뒤쪽 스테이지일수록 몹·보스가 강해집니다.")}
         </p>
       </div>
 
@@ -636,7 +652,7 @@ function StageSelect({ stage, clearedStages, onSelect, onStart, onBack }: {
             <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-3"
               style={{ background: "radial-gradient(ellipse 58% 42% at 50% 46%, rgba(2,4,10,0.6) 0%, rgba(2,4,10,0.25) 55%, transparent 78%)" }}>
               <LockIcon className="h-16 w-16 drop-shadow-[0_6px_14px_rgba(0,0,0,0.85)] sm:h-20 sm:w-20" />
-              <span className="text-center text-sm font-black text-amber-100/95 [text-shadow:_0_2px_5px_rgba(0,0,0,0.95)] sm:text-base">이전 스테이지를<br />클리어하세요</span>
+              <span className="whitespace-pre-line text-center text-sm font-black text-amber-100/95 [text-shadow:_0_2px_5px_rgba(0,0,0,0.95)] sm:text-base">{t("이전 스테이지를\n클리어하세요")}</span>
             </div>
           )}
         </div>
@@ -644,16 +660,16 @@ function StageSelect({ stage, clearedStages, onSelect, onStart, onBack }: {
 
       {/* 시작 / 뒤로 버튼 */}
       <div className="relative z-10 mt-2 flex items-center justify-center gap-4">
-        <button onClick={() => { if (unlocked) onStart(); }} disabled={!unlocked} aria-label="이 스테이지로 시작"
+        <button onClick={() => { if (unlocked) onStart(); }} disabled={!unlocked} aria-label={t("이 스테이지로 시작")}
           className="group relative transition-transform duration-150 hover:scale-[1.03] active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:scale-100">
-          <TryImg src="/ui/btn-stage-start.png" alt="이 스테이지로 시작" className="h-14 w-auto select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] sm:h-16">
-            <span className="inline-flex items-center gap-2 rounded-full border border-fuchsia-300/60 bg-gradient-to-r from-fuchsia-500 via-purple-500 to-sky-500 px-8 py-3.5 text-lg font-black text-white shadow-[0_6px_18px_rgba(168,85,247,0.5)]">이 스테이지로 시작 ▶</span>
+          <TryImg src="/ui/btn-stage-start.png" alt={t("이 스테이지로 시작")} textArt className="h-14 w-auto select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] sm:h-16">
+            <span className="inline-flex items-center gap-2 rounded-full border border-fuchsia-300/60 bg-gradient-to-r from-fuchsia-500 via-purple-500 to-sky-500 px-8 py-3.5 text-lg font-black text-white shadow-[0_6px_18px_rgba(168,85,247,0.5)]">{t("이 스테이지로 시작")} ▶</span>
           </TryImg>
         </button>
-        <button onClick={onBack} aria-label="뒤로"
+        <button onClick={onBack} aria-label={t("뒤로")}
           className="group relative transition-transform duration-150 hover:scale-[1.03] active:scale-95">
-          <TryImg src="/ui/btn-stage-back.png" alt="뒤로" className="h-14 w-auto select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] sm:h-16">
-            <span className="inline-flex items-center gap-2 rounded-full border border-stone-500/60 bg-gradient-to-b from-stone-600 to-stone-800 px-8 py-3.5 text-lg font-black text-stone-100 shadow-[0_6px_18px_rgba(0,0,0,0.5)]">← 뒤로</span>
+          <TryImg src="/ui/btn-stage-back.png" alt={t("뒤로")} textArt className="h-14 w-auto select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.6)] sm:h-16">
+            <span className="inline-flex items-center gap-2 rounded-full border border-stone-500/60 bg-gradient-to-b from-stone-600 to-stone-800 px-8 py-3.5 text-lg font-black text-stone-100 shadow-[0_6px_18px_rgba(0,0,0,0.5)]">{t("← 뒤로")}</span>
           </TryImg>
         </button>
       </div>
@@ -693,15 +709,21 @@ function MenuButton({ img, label, onClick, glowColor, sfx, tour }: { img: string
 // 상단 바 작은 '가이드' 버튼 — 펼친 교본 선화 + 금테(다른 프레임 칩과 같은 높이)
 // 복구 코드 재발급(분실 대비) — 가이드 버튼과 같은 소형 명판
 function RecoveryButton({ onClick }: { onClick: () => void }) {
-  return <PlateButton icon={<PlateIcon kind="key" />} label="복구 코드" title="복구 코드 재발급" onClick={onClick} />;
+  return <PlateButton icon={<PlateIcon kind="key" />} label={t("복구 코드")} title={t("복구 코드 재발급")} onClick={onClick} />;
 }
 function GuideButton({ onClick }: { onClick: () => void }) {
-  return <PlateButton icon={<PlateIcon kind="guide" />} label="가이드" title="가이드 — 게임 하는 방법" onClick={onClick} />;
+  return <PlateButton icon={<PlateIcon kind="guide" />} label={t("가이드")} title={t("가이드 — 게임 하는 방법")} onClick={onClick} />;
+}
+// 로그아웃 — 버튼 그림(btn-logout.webp)에 한국어 「로그아웃」이 그려져 있어, 다른 언어에서는 같은 줄의 글자 명판 버튼으로
+function LogoutButton({ onClick }: { onClick: () => void }) {
+  return getLang() === "ko"
+    ? <FrameButton src="/ui/btn-logout.webp" size="46px" onClick={onClick} title={t("로그아웃")} glow="rgba(255,120,40,0.6)" />
+    : <PlateButton icon={null} label={t("로그아웃")} onClick={onClick} />;
 }
 
 // 게임 종료: 탭 닫기 시도 → 브라우저가 막으면(직접 연 탭은 스크립트로 못 닫음) 빈 페이지로 이동해 게임을 내림
 function quitGame() {
-  if (!window.confirm("게임을 종료할까요?")) return;
+  if (!window.confirm(t("게임을 종료할까요?"))) return;
   window.close();
   window.open("", "_self")?.close();   // 일부 브라우저(구형 크롬/엣지)는 이 우회로 닫힘
   window.setTimeout(() => { if (!window.closed) window.location.replace("about:blank"); }, 150);

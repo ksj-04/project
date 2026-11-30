@@ -9,6 +9,9 @@ import { applyAction, type ClaimActResult, type GameAction, type PullActResult, 
 import type { Reward } from "./quest";
 import type { GameResult3D } from "./engine3d";
 import type { Standing, WeeklyStatus } from "./weekly";
+import { t } from "@/lib/i18n";
+// 오류 문구(서버 문구 포함)는 한국어 원문으로 돌려주고, 표시하는 쪽에서 t() 한다(사전 lib/i18n/dict/app.ts).
+// 서버 문구를 끼워 넣는 합성 문장만 여기서 {자리표시자} 로 번역해 만든다.
 
 // ───────── 알림 ─────────
 type Fn<T> = (v: T) => void;
@@ -153,7 +156,7 @@ export function beginRun(info: RunStart) {
     const { status, json } = await post("/api/run", { op: "start", ...info });
     if (status === 200 && typeof json.runId === "string") return json.runId;
     if (status === 401) expired();
-    else reportError(status === 0 ? `${NET_ERR} 이번 판은 기록되지 않습니다.` : `${errText(json, "판을 시작하지 못했습니다.")} 이번 판은 기록되지 않습니다.`);
+    else reportError(t("{error} 이번 판은 기록되지 않습니다.", { error: t(status === 0 ? NET_ERR : errText(json, "판을 시작하지 못했습니다.")) }));
     return null;
   });
 }

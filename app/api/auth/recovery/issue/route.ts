@@ -6,5 +6,5 @@ import { issueRecoveryCode } from "@/lib/server/recovery";
 export async function POST() {
   const acc = await currentAccount(); if (!acc) return fail("로그인이 필요합니다.", 401);
   try { return Response.json({ recoveryCode: await issueRecoveryCode(acc.id) }); }
-  catch (e) { console.error("recovery issue failed:", e); return fail(`복구 코드 발급 실패 — ${dbErrorReason(e)}`, 500); }
+  catch (e) { console.error("recovery issue failed:", e); return fail("복구 코드 발급 실패" + " — " + dbErrorReason(e), 500); } // 앞뒤를 클라이언트가 따로 t()
 }

@@ -1,4 +1,5 @@
 import type { PlayerStats, WeaponId } from "./types";
+import { t } from "@/lib/i18n";
 
 // ---------------------------------------------------------------------------
 // Weapons
@@ -12,13 +13,13 @@ export interface WeaponMeta {
 }
 
 export const WEAPON_META: Record<WeaponId, WeaponMeta> = {
-  pistol: { name: "탕탕건", icon: "🔫", description: "가장 가까운 적을 정조준해 강하게 쏩니다.", maxLevel: 8 },
-  shotgun: { name: "산탄총", icon: "💥", description: "근거리에 부채꼴로 탄을 흩뿌립니다.", maxLevel: 8 },
-  smg: { name: "기관단총", icon: "🌀", description: "약하지만 아주 빠르게 연사합니다.", maxLevel: 8 },
-  laser: { name: "관통 레이저", icon: "⚡", description: "적을 꿰뚫는 고속 광선을 발사합니다.", maxLevel: 8 },
-  orbit: { name: "회전 칼날", icon: "🌪️", description: "몸 주위를 도는 칼날로 적을 벱니다.", maxLevel: 8 },
-  missile: { name: "유도 미사일", icon: "🚀", description: "적을 추적해 폭발하는 미사일입니다.", maxLevel: 8 },
-  frost: { name: "빙결탄", icon: "❄️", description: "명중한 적을 얼려 느리게 만듭니다.", maxLevel: 8 },
+  pistol: { name: t("탕탕건"), icon: "🔫", description: t("가장 가까운 적을 정조준해 강하게 쏩니다."), maxLevel: 8 },
+  shotgun: { name: t("산탄총"), icon: "💥", description: t("근거리에 부채꼴로 탄을 흩뿌립니다."), maxLevel: 8 },
+  smg: { name: t("기관단총"), icon: "🌀", description: t("약하지만 아주 빠르게 연사합니다."), maxLevel: 8 },
+  laser: { name: t("관통 레이저"), icon: "⚡", description: t("적을 꿰뚫는 고속 광선을 발사합니다."), maxLevel: 8 },
+  orbit: { name: t("회전 칼날"), icon: "🌪️", description: t("몸 주위를 도는 칼날로 적을 벱니다."), maxLevel: 8 },
+  missile: { name: t("유도 미사일"), icon: "🚀", description: t("적을 추적해 폭발하는 미사일입니다."), maxLevel: 8 },
+  frost: { name: t("빙결탄"), icon: "❄️", description: t("명중한 적을 얼려 느리게 만듭니다."), maxLevel: 8 },
 };
 
 export type FirePattern = "aimed" | "spread" | "orbit";
@@ -224,28 +225,28 @@ export interface StageDef {
 }
 
 export const STAGES: StageDef[] = [
-  { name: "훈련장", clearTime: 45, spawnEvery: 1100, batch: 2, maxEnemies: 40, hpMult: 1.0, speedMult: 1.0, dmgMult: 1.0,
+  { name: t("훈련장"), clearTime: 45, spawnEvery: 1100, batch: 2, maxEnemies: 40, hpMult: 1.0, speedMult: 1.0, dmgMult: 1.0,
     pool: [{ kind: "grunt", weight: 8 }, { kind: "runner", weight: 2 }], boss: "boss" },
-  { name: "폐허 거리", clearTime: 48, spawnEvery: 1000, batch: 2, maxEnemies: 50, hpMult: 1.18, speedMult: 1.04, dmgMult: 1.05,
+  { name: t("폐허 거리"), clearTime: 48, spawnEvery: 1000, batch: 2, maxEnemies: 50, hpMult: 1.18, speedMult: 1.04, dmgMult: 1.05,
     pool: [{ kind: "grunt", weight: 7 }, { kind: "runner", weight: 4 }, { kind: "swarm", weight: 3 }], boss: "boss" },
-  { name: "지하 터널", clearTime: 52, spawnEvery: 920, batch: 3, maxEnemies: 60, hpMult: 1.4, speedMult: 1.08, dmgMult: 1.1,
+  { name: t("지하 터널"), clearTime: 52, spawnEvery: 920, batch: 3, maxEnemies: 60, hpMult: 1.4, speedMult: 1.08, dmgMult: 1.1,
     pool: [{ kind: "grunt", weight: 6 }, { kind: "runner", weight: 5 }, { kind: "swarm", weight: 4 }, { kind: "tank", weight: 1 }], boss: "boss" },
-  { name: "무너진 다리", clearTime: 55, spawnEvery: 860, batch: 3, maxEnemies: 70, hpMult: 1.7, speedMult: 1.12, dmgMult: 1.16,
+  { name: t("무너진 다리"), clearTime: 55, spawnEvery: 860, batch: 3, maxEnemies: 70, hpMult: 1.7, speedMult: 1.12, dmgMult: 1.16,
     pool: [{ kind: "grunt", weight: 5 }, { kind: "runner", weight: 5 }, { kind: "swarm", weight: 5 }, { kind: "tank", weight: 2 }], boss: "boss" },
-  { name: "공장 지대", clearTime: 58, spawnEvery: 800, batch: 4, maxEnemies: 80, hpMult: 2.1, speedMult: 1.16, dmgMult: 1.22,
+  { name: t("공장 지대"), clearTime: 58, spawnEvery: 800, batch: 4, maxEnemies: 80, hpMult: 2.1, speedMult: 1.16, dmgMult: 1.22,
     pool: [{ kind: "runner", weight: 5 }, { kind: "swarm", weight: 6 }, { kind: "tank", weight: 3 }, { kind: "brute", weight: 1 }], boss: "boss" },
-  { name: "붉은 사막", clearTime: 60, spawnEvery: 760, batch: 4, maxEnemies: 90, hpMult: 2.5, speedMult: 1.2, dmgMult: 1.28,
+  { name: t("붉은 사막"), clearTime: 60, spawnEvery: 760, batch: 4, maxEnemies: 90, hpMult: 2.5, speedMult: 1.2, dmgMult: 1.28,
     pool: [{ kind: "runner", weight: 5 }, { kind: "swarm", weight: 6 }, { kind: "tank", weight: 3 }, { kind: "brute", weight: 2 }], boss: "boss" },
-  { name: "얼어붙은 항구", clearTime: 62, spawnEvery: 720, batch: 5, maxEnemies: 100, hpMult: 3.0, speedMult: 1.24, dmgMult: 1.34,
+  { name: t("얼어붙은 항구"), clearTime: 62, spawnEvery: 720, batch: 5, maxEnemies: 100, hpMult: 3.0, speedMult: 1.24, dmgMult: 1.34,
     pool: [{ kind: "runner", weight: 4 }, { kind: "swarm", weight: 7 }, { kind: "tank", weight: 4 }, { kind: "brute", weight: 2 }], boss: "boss" },
-  { name: "폭풍의 평원", clearTime: 64, spawnEvery: 680, batch: 5, maxEnemies: 110, hpMult: 3.6, speedMult: 1.28, dmgMult: 1.4,
+  { name: t("폭풍의 평원"), clearTime: 64, spawnEvery: 680, batch: 5, maxEnemies: 110, hpMult: 3.6, speedMult: 1.28, dmgMult: 1.4,
     pool: [{ kind: "runner", weight: 4 }, { kind: "swarm", weight: 7 }, { kind: "tank", weight: 5 }, { kind: "brute", weight: 3 }], boss: "boss" },
-  { name: "용암 협곡", clearTime: 66, spawnEvery: 640, batch: 6, maxEnemies: 120, hpMult: 4.3, speedMult: 1.32, dmgMult: 1.48,
+  { name: t("용암 협곡"), clearTime: 66, spawnEvery: 640, batch: 6, maxEnemies: 120, hpMult: 4.3, speedMult: 1.32, dmgMult: 1.48,
     pool: [{ kind: "swarm", weight: 7 }, { kind: "tank", weight: 5 }, { kind: "brute", weight: 4 }], boss: "boss" },
-  { name: "적의 요새", clearTime: 70, spawnEvery: 600, batch: 6, maxEnemies: 135, hpMult: 5.2, speedMult: 1.36, dmgMult: 1.56,
+  { name: t("적의 요새"), clearTime: 70, spawnEvery: 600, batch: 6, maxEnemies: 135, hpMult: 5.2, speedMult: 1.36, dmgMult: 1.56,
     pool: [{ kind: "swarm", weight: 6 }, { kind: "tank", weight: 6 }, { kind: "brute", weight: 5 }], boss: "boss" },
-  { name: "심연의 문", clearTime: 74, spawnEvery: 560, batch: 7, maxEnemies: 150, hpMult: 6.3, speedMult: 1.4, dmgMult: 1.66,
+  { name: t("심연의 문"), clearTime: 74, spawnEvery: 560, batch: 7, maxEnemies: 150, hpMult: 6.3, speedMult: 1.4, dmgMult: 1.66,
     pool: [{ kind: "swarm", weight: 6 }, { kind: "tank", weight: 6 }, { kind: "brute", weight: 6 }], boss: "boss" },
-  { name: "최후의 결전", clearTime: 80, spawnEvery: 520, batch: 7, maxEnemies: 170, hpMult: 7.6, speedMult: 1.45, dmgMult: 1.78,
+  { name: t("최후의 결전"), clearTime: 80, spawnEvery: 520, batch: 7, maxEnemies: 170, hpMult: 7.6, speedMult: 1.45, dmgMult: 1.78,
     pool: [{ kind: "swarm", weight: 5 }, { kind: "tank", weight: 7 }, { kind: "brute", weight: 7 }], boss: "boss_final" },
 ];

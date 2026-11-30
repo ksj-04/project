@@ -19,5 +19,5 @@ export async function POST(req: Request) {
     await startSession(acc.id);
     const user = publicUser({ id: acc.id, username: acc.username, displayName: acc.display_name, isAdmin: num(acc.is_admin) === 1 });
     return Response.json({ user, ...(await loadUserData(acc.id)), recoveryCode });
-  } catch (e) { console.error("recovery reset failed:", e); return fail(`비밀번호 재설정 실패 — ${dbErrorReason(e)}`, 500); }
+  } catch (e) { console.error("recovery reset failed:", e); return fail("비밀번호 재설정 실패" + " — " + dbErrorReason(e), 500); } // 앞뒤를 클라이언트가 따로 t()
 }

@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Nanum_Myeongjo } from "next/font/google";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
+import { getT } from "@/lib/i18n/server";
+import { htmlLang } from "@/lib/i18n/core";
+import { LangProvider } from "@/lib/i18n/react";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -22,24 +25,31 @@ const titleFont = Nanum_Myeongjo({
   display: "swap",
 });
 
-export const metadata: Metadata = {
-  metadataBase: new URL(SITE_URL),
-  title: SITE_NAME,
-  description: SITE_DESCRIPTION,
-  alternates: {
-    types: { "application/rss+xml": "/rss.xml" },
-  },
-  verification: {
-    other: {
-      "naver-site-verification": "4e7462b1396aa2ed29ebfc3f3abae939da4bab87",
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getT();
+  return {
+    metadataBase: new URL(SITE_URL),
+    title: t(SITE_NAME),
+    description: t(SITE_DESCRIPTION),
+    alternates: {
+      types: { "application/rss+xml": "/rss.xml" },
     },
-  },
-};
+    verification: {
+      other: {
+        "naver-site-verification": "4e7462b1396aa2ed29ebfc3f3abae939da4bab87",
+      },
+    },
+  };
+}
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+// 언어: 쿠키(로그인 화면 좌측 상단 언어 선택) → 브라우저 언어 → 한국어. 클라이언트는 <html data-lang> 을 읽는다(lib/i18n)
+// 레이아웃 방향은 게임 HUD 가 깨지지 않게 항상 ltr — 아랍어 문장은 globals.css 의 bidi 규칙과 안내 페이지 dir="rtl" 로 처리
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const { lang } = await getT();
   return (
     <html
-      lang="ko"
+      lang={htmlLang(lang)}
+      data-lang={lang}
       className={`${geistSans.variable} ${geistMono.variable} ${titleFont.variable} h-full antialiased`}
     >
       <head>
@@ -64,7 +74,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
             style={{ display: "none", visibility: "hidden" }}
           />
         </noscript>
-        {children}
+        <LangProvider lang={lang}>{children}</LangProvider>
       </body>
     </html>
   );

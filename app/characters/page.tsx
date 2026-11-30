@@ -5,11 +5,16 @@ import { SITE_NAME } from "@/lib/site";
 import { CHARACTERS, GRADE_META, GACHA_RATES, PITY_LEG, PITY_MYTH, type Grade } from "@/lib/game/content3d";
 import { TRAITS } from "@/lib/game/traits";
 import { HERO_RUNE_BY_CHAR } from "@/lib/game/progress3d";
+import { getT } from "@/lib/i18n/server";
+import type { Lang } from "@/lib/i18n/core";
 
-export const metadata: Metadata = {
-  title: `캐릭터 10종 | ${SITE_NAME}`,
-  description: "팬더스에 나오는 캐릭터 10명의 능력치, 고유 능력, 전용 특성과 플레이 팁을 정리했습니다.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getT();
+  return {
+    title: t("캐릭터 10종 | {name}", { name: t(SITE_NAME) }),
+    description: t("팬더스에 나오는 캐릭터 10명의 능력치, 고유 능력, 전용 특성과 플레이 팁을 정리했습니다."),
+  };
+}
 
 const WEAPON: Record<string, string> = { melee: "근접 대검·주먹", bolt: "소총(단발)", spread: "부채꼴 사격", orbit: "회전 구체", flame: "화염 방사", laser: "레이저" };
 
@@ -60,41 +65,56 @@ const NOTES: Record<string, { play: string; tip: string }> = {
 const GRADE_ORDER: Grade[] = ["common", "epic", "legendary", "mythic"];
 const pct = (r: number) => `${+(r * 100).toFixed(2)}%`;
 
-export default function CharactersPage() {
+// 「이름」 인용부호·목록 구분자 — 언어별 표기
+const quote = (lang: Lang, s: string) => (lang === "en" ? `“${s}”` : lang === "ar" ? `«${s}»` : `「${s}」`);
+const listSep = (lang: Lang) => (lang === "zh" || lang === "ja" ? "、" : lang === "ar" ? "، " : ", ");
+
+export default async function CharactersPage() {
+  const { t, tj, lang } = await getT();
+  const gradeList = GRADE_ORDER.map((g) => t("{grade} {n}장({rate})", { grade: t(GRADE_META[g].label), n: GRADE_META[g].copiesToUnlock, rate: pct(GACHA_RATES[g]) })).join(listSep(lang));
   return (
-    <InfoPage title="캐릭터 10종">
+    <InfoPage title={t("캐릭터 10종")}>
       <p>
-        팬더스에는 지금 캐릭터가 10명 있습니다. 등급은 일반·에픽·레전드·신화 네 단계인데, 등급이 높다고 무조건 센 건 아니고
-        플레이 스타일이 꽤 달라요. 아래는 제가 직접 플레이해 보면서 느낀 특징이랑 같이 정리한 내용입니다.
+        {t("팬더스에는 지금 캐릭터가 10명 있습니다. 등급은 일반·에픽·레전드·신화 네 단계인데, 등급이 높다고 무조건 센 건 아니고 플레이 스타일이 꽤 달라요. 아래는 제가 직접 플레이해 보면서 느낀 특징이랑 같이 정리한 내용입니다.")}
       </p>
       <p>
-        처음엔 수습 기사만 쓸 수 있고, 나머지는 뽑기로 같은 캐릭터를 여러 장 모아서 해금합니다. 등급별로 필요한 장수와 확률은
-        {" "}{GRADE_ORDER.map((g) => `${GRADE_META[g].label} ${GRADE_META[g].copiesToUnlock}장(${pct(GACHA_RATES[g])})`).join(", ")}이에요.
-        레전드 이상은 {PITY_LEG}번, 신화는 {PITY_MYTH}번 뽑으면 확정으로 나오는 천장이 있습니다. 자세한 건 <Link href="/guide">사용법</Link>에 있어요.
+        {tj("처음엔 수습 기사만 쓸 수 있고, 나머지는 뽑기로 같은 캐릭터를 여러 장 모아서 해금합니다. 등급별로 필요한 장수와 확률은 {list}이에요. 레전드 이상은 {leg}번, 신화는 {myth}번 뽑으면 확정으로 나오는 천장이 있습니다. 자세한 건 {link}에 있어요.", {
+          list: gradeList, leg: PITY_LEG, myth: PITY_MYTH,
+          link: <Link href="/guide">{t("사용법")}</Link>,
+        })}
       </p>
 
       {GRADE_ORDER.map((g) => (
         <section key={g}>
-          <h2>{GRADE_META[g].label} 등급</h2>
+          <h2>{t("{grade} 등급", { grade: t(GRADE_META[g].label) })}</h2>
           {CHARACTERS.filter((c) => c.grade === g).map((c) => {
-            const n = NOTES[c.id], legends = TRAITS.filter((t) => t.char === c.ability && t.rarity === "legendary").slice(0, 3), rune = HERO_RUNE_BY_CHAR[c.id];
+            const n = NOTES[c.id], legends = TRAITS.filter((tr) => tr.char === c.ability && tr.rarity === "legendary").slice(0, 3), rune = HERO_RUNE_BY_CHAR[c.id];
             return (
               <article key={c.id} className="mt-5 space-y-2">
-                <h3>{c.name}</h3>
-                <p><small>체력 {c.stats.maxHp} · 이동 속도 {c.stats.moveSpeed} · 공격력 ×{c.stats.damageMult} · 공격 속도 ×{c.stats.fireRateMult} · 시작 무기 {WEAPON[c.startWeapon] ?? c.startWeapon} · 고유 능력 「{c.abilityName}」</small></p>
-                {n && <p>{n.play}</p>}
-                {n && <p>{n.tip}</p>}
-                {legends.length > 0 && <p><small>전설 특성 예시: {legends.map((t) => `「${t.title}」`).join(" ")}{rune ? ` · 전용 룬 「${rune.name}」` : ""}</small></p>}
+                <h3>{t(c.name)}</h3>
+                <p><small>{t("체력 {hp} · 이동 속도 {spd} · 공격력 ×{dmg} · 공격 속도 ×{rate} · 시작 무기 {weapon} · 고유 능력 「{ability}」", {
+                  hp: c.stats.maxHp, spd: c.stats.moveSpeed, dmg: c.stats.damageMult, rate: c.stats.fireRateMult,
+                  weapon: t(WEAPON[c.startWeapon] ?? c.startWeapon), ability: t(c.abilityName),
+                })}</small></p>
+                {n && <p>{t(n.play)}</p>}
+                {n && <p>{t(n.tip)}</p>}
+                {legends.length > 0 && (
+                  <p><small>
+                    {t("전설 특성 예시: {list}", { list: legends.map((tr) => quote(lang, t(tr.title))).join(lang === "ko" ? " " : listSep(lang)) })}
+                    {rune ? <> · {t("전용 룬 「{name}」", { name: t(rune.name) })}</> : null}
+                  </small></p>
+                )}
               </article>
             );
           })}
         </section>
       ))}
 
-      <h2>강화</h2>
+      <h2>{t("강화")}</h2>
       <p>
-        캐릭터를 해금한 뒤에도 같은 캐릭터가 또 나오면 그 사본과 골드로 레벨을 올릴 수 있어요. 최대 Lv10까지 오르고, 레벨마다 공격력 8%,
-        체력 6%씩 올라갑니다. 캐릭터마다 따로 올리는 전용 룬도 있는데, 그건 <Link href="/runes">룬 성장</Link> 페이지에 정리해 뒀어요.
+        {tj("캐릭터를 해금한 뒤에도 같은 캐릭터가 또 나오면 그 사본과 골드로 레벨을 올릴 수 있어요. 최대 Lv10까지 오르고, 레벨마다 공격력 8%, 체력 6%씩 올라갑니다. 캐릭터마다 따로 올리는 전용 룬도 있는데, 그건 {link} 페이지에 정리해 뒀어요.", {
+          link: <Link href="/runes">{t("룬 성장")}</Link>,
+        })}
       </p>
     </InfoPage>
   );

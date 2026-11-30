@@ -33,6 +33,7 @@ export async function POST(req: Request) {
     return Response.json({ user: publicUser(acc), ...(await loadUserData(acc.id)) });
   } catch (e) {
     console.error("login failed:", e);
-    return fail(`로그인에 실패했습니다 — ${dbErrorReason(e)}`, 500);
+    // 「무엇 — 원인」 형식: 클라이언트(lib/game/auth3d serverError)가 앞뒤를 따로 t() 한다
+    return fail("로그인에 실패했습니다" + " — " + dbErrorReason(e), 500);
   }
 }
