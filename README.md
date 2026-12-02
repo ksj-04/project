@@ -311,12 +311,12 @@ docs/                   시스템별 개발 문서 (overview · characters · ga
 
 ## 📚 자료 출처
 
-게임 코드, 게임 규칙, 사이트의 글은 전부 직접 작성했습니다. 맵 지형과 석상 · 유적 · 나무 같은 지형물도 대부분 코드로 만들었습니다.
+게임 코드, 게임 규칙, 사이트의 글은 전부 직접 작성했습니다. 맵 지형과 석상 · 유적 · 나무 같은 지형물도 대부분 클로드와 병행해서 코드로 만들었습니다.
 
 | 분류 | 출처 |
 |---|---|
-| 일부 캐릭터 애니메이션 | [Adobe Mixamo](https://www.mixamo.com) |
-| 풀 · 꽃 · 바위 등 소품, 지형 | [Blender](https://www.blender.org) 스크립트로 생성 |
+| 일부 캐릭터 애니메이션 | [Adobe Mixamo](https://www.mixamo.com), [Unity hub](https://docs.unity.com/) |
+| 풀 · 꽃 · 바위 등 소품, 지형 | [Unity hub](https://docs.unity.com/),[Blender](https://www.blender.org) 스크립트로 생성 |
 | 나무껍질 · 잎 · 바위 텍스처 | [Poly Haven](https://polyhaven.com) (CC0) |
 | 그 밖의 무늬 · 사운드 | 게임 실행 중 코드로 생성 |
 | 글꼴 | [나눔명조](https://fonts.google.com/specimen/Nanum+Myeongjo) (SIL OFL), [Geist](https://vercel.com/font) |
